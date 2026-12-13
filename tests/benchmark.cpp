@@ -26,11 +26,29 @@ void apply_kernel_from_env(Mandelbrot& mandelbrot) {
     }
 }
 
+void apply_precision_from_env(Mandelbrot& mandelbrot) {
+    const char* const precision = std::getenv("MB_PRECISION");
+    if (precision == nullptr || std::strcmp(precision, "float64") == 0 || std::strcmp(precision, "double") == 0) {
+        return;
+    }
+    if (std::strcmp(precision, "float32") == 0 || std::strcmp(precision, "single") == 0) {
+        mandelbrot.set_precision(Mandelbrot::Precision::Float32);
+        return;
+    }
+    std::fprintf(stderr, "Unknown precision: %s\n", precision);
+    std::exit(1);
+}
+
+void apply_environment(Mandelbrot& mandelbrot) {
+    apply_kernel_from_env(mandelbrot);
+    apply_precision_from_env(mandelbrot);
+}
+
 auto measure(Mandelbrot::Schedule schedule, int width, int height, int max_iterations,
              int frames, double zoom, double center_x, double center_y) -> Measurement {
     Mandelbrot mandelbrot(width, height, max_iterations);
     mandelbrot.set_schedule(schedule);
-    apply_kernel_from_env(mandelbrot);
+    apply_environment(mandelbrot);
     mandelbrot.setView(zoom, center_x, center_y);
     static_cast<void>(generate_mat(mandelbrot)); // warm-up
 
@@ -56,7 +74,7 @@ auto measure_animation_once(Mandelbrot::Schedule schedule, int width, int height
                             int max_iterations, int frames) -> double {
     Mandelbrot mandelbrot(width, height, max_iterations);
     mandelbrot.set_schedule(schedule);
-    apply_kernel_from_env(mandelbrot);
+    apply_environment(mandelbrot);
     const auto start = std::chrono::steady_clock::now();
     for (int frame = 0; frame < frames; ++frame) {
         const double zoom = mandelbrot::animation_zoom(frame, frames);

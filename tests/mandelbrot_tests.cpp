@@ -47,23 +47,30 @@ auto parse(std::vector<std::string>& storage, RenderConfig& config) -> std::opti
 void test_known_point_iterations() {
     constexpr int max_iterations = 128;
     const double real_parts[2] = {0.0, 1.0};
+    const float real_parts_f32[2] = {0.0F, 1.0F};
     std::vector<std::array<uint8_t, 3>> color_map(max_iterations + 1);
     for (int iter = 0; iter <= max_iterations; ++iter) {
         color_map[iter] = {static_cast<uint8_t>(iter & 0xFF),
                            static_cast<uint8_t>((iter >> 8) & 0xFF),
                            static_cast<uint8_t>((iter >> 16) & 0xFF)};
     }
-    std::vector<uint8_t> buffer(2 * 3);
-    const RowContext context{.r_data=real_parts, .ci=0.0, .row_ptr=buffer.data(), .x_begin=0, .x_end=2, .max_iterations=max_iterations, .color_map=color_map.data()};
-    render_row_scalar(context);
-    const auto iteration_at = [&buffer](int index) -> int {
+    const auto iteration_at = [](const std::vector<uint8_t>& buffer, int index) -> int {
         return static_cast<int>(buffer[index * 3]) |
                (static_cast<int>(buffer[index * 3 + 1]) << 8) |
                (static_cast<int>(buffer[index * 3 + 2]) << 16);
     };
-    CHECK(iteration_at(0) == max_iterations); // (0,0) is inside the set
-    CHECK(iteration_at(1) > 0);               // (1,0) escapes
-    CHECK(iteration_at(1) < 10);              // ... quickly
+
+    std::vector<uint8_t> buffer(2 * 3);
+    const RowContext context{.r_data=real_parts, .ci=0.0, .row_ptr=buffer.data(), .x_begin=0, .x_end=2, .max_iterations=max_iterations, .color_map=color_map.data()};
+    render_row_scalar(context);
+    CHECK(iteration_at(buffer, 0) == max_iterations); // (0,0) is inside the set
+    CHECK(iteration_at(buffer, 1) > 0);               // (1,0) escapes
+    CHECK(iteration_at(buffer, 1) < 10);              // ... quickly
+
+    std::vector<uint8_t> buffer_f32(2 * 3);
+    const RowContextF context_f32{.r_data=real_parts_f32, .ci=0.0F, .row_ptr=buffer_f32.data(), .x_begin=0, .x_end=2, .max_iterations=max_iterations, .color_map=color_map.data()};
+    render_row_scalar_f32(context_f32);
+    CHECK(buffer_f32 == buffer);
 }
 
 void test_mandelbrot_known_points() {
@@ -106,12 +113,16 @@ void test_thread_pool() {
 void test_kernel_selection() {
     const KernelSelection selection = select_kernel();
     CHECK(selection.function != nullptr);
+    CHECK(selection.function_f32 != nullptr);
     CHECK(selection.name != nullptr);
     // The scalar kernel is always available; "auto" resolves to the best kernel
     // for this CPU; unknown names are rejected.
     CHECK(find_kernel("scalar").function != nullptr);
+    CHECK(find_kernel("scalar").function_f32 != nullptr);
     CHECK(find_kernel("auto").function != nullptr);
+    CHECK(find_kernel("auto").function_f32 != nullptr);
     CHECK(find_kernel("bogus").function == nullptr);
+    CHECK(find_kernel("bogus").function_f32 == nullptr);
     Mandelbrot mandelbrot(8, 8, 16);
     CHECK(mandelbrot.kernel_name() != nullptr);
     CHECK(mandelbrot.set_kernel("scalar"));
@@ -121,12 +132,14 @@ void test_kernel_selection() {
 void test_command_line_success() {
     RenderConfig config;
     CHECK(config.kernel == "auto"); // default
+    CHECK(config.precision == "float64"); // default
     CHECK(config.codec == "mp4v");
     CHECK(config.quality == -1);
-    std::vector<std::string> args = {"prog", "--size", "100x50", "--maxiter", "10", "--fps", "2", "--duration", "3", "-o", "out.mp4", "--kernel", "scalar", "--threads", "3", "--codec", "h264", "--quality", "80", "--center", "-0.5,0.5", "--start-zoom", "2", "--end-zoom", "1024"};
+    std::vector<std::string> args = {"prog", "--size", "100x50", "--maxiter", "10", "--fps", "2", "--duration", "3", "-o", "out.mp4", "--kernel", "scalar", "--precision", "float32", "--threads", "3", "--codec", "h264", "--quality", "80", "--center", "-0.5,0.5", "--start-zoom", "2", "--end-zoom", "1024"};
     auto result = parse(args, config);
     CHECK(!result.has_value());
     CHECK(config.kernel == "scalar");
+    CHECK(config.precision == "float32");
     CHECK(config.threads == 3);
     CHECK(config.codec == "h264");
     CHECK(config.quality == 80);
@@ -191,6 +204,8 @@ void test_command_line_errors() {
         {"prog", "--size", "10x-10"},
         {"prog", "--width", "abc"},
         {"prog", "--kernel", "bogus"},
+        {"prog", "--precision", "bogus"},
+        {"prog", "--precision", "float16"},
         {"prog", "--threads", "-1"},
         {"prog", "--threads", "abc"},
         {"prog", "--threads", "1025"},
@@ -229,6 +244,8 @@ void test_command_line_boundaries_accepted() {
         {"prog", "--width", "32768"},
         {"prog", "--height", "32768"},
         {"prog", "--kernel", "auto"},
+        {"prog", "--precision", "float64"},
+        {"prog", "--precision", "float32"},
         {"prog", "--threads", "0"},
         {"prog", "--threads", "1024"},
         {"prog", "--codec", "mp4v"},
@@ -289,8 +306,9 @@ void test_zoom_animation() {
                 mandelbrot::default_end_zoom(defaults.start_zoom), 1e-9));
 }
 
+template <typename T>
 struct AlignedDelete {
-    void operator()(double* ptr) const noexcept {
+    void operator()(T* ptr) const noexcept {
         operator delete(ptr, std::align_val_t(32));
     }
 };
@@ -306,7 +324,7 @@ void test_kernel_matches_scalar() {
     constexpr double delta = 4.0 / (width > height ? width : height) / 1.5;
 
     // The vector kernels use aligned loads, so r_data must be 32-byte aligned.
-    const std::unique_ptr<double, AlignedDelete> r_data(
+    const std::unique_ptr<double, AlignedDelete<double>> r_data(
         static_cast<double*>(operator new(sizeof(double) * width, std::align_val_t(32))));
     std::vector<double> i_data(height);
     std::vector<std::array<uint8_t, 3>> color_map(max_iterations + 1);
@@ -354,6 +372,62 @@ void test_kernel_matches_scalar() {
     }
 }
 
+// Same bit-exactness check as test_kernel_matches_scalar(), for the float32
+// kernels against the scalar float32 reference.
+void test_float32_kernels_match_scalar() {
+    constexpr int width = 32;
+    constexpr int height = 8;
+    constexpr int max_iterations = 200;
+    constexpr double delta = 4.0 / (width > height ? width : height) / 1.5;
+
+    const std::unique_ptr<float, AlignedDelete<float>> r_data(
+        static_cast<float*>(operator new(sizeof(float) * width, std::align_val_t(32))));
+    std::vector<float> i_data(height);
+    std::vector<std::array<uint8_t, 3>> color_map(max_iterations + 1);
+    std::vector<uint8_t> scalar_buffer(static_cast<size_t>(width) * height * 3);
+    std::vector<uint8_t> kernel_buffer(static_cast<size_t>(width) * height * 3);
+    std::vector<std::int32_t> scalar_iterations(static_cast<size_t>(width) * height);
+    std::vector<std::int32_t> kernel_iterations(static_cast<size_t>(width) * height);
+
+    for (int col = 0; col < width; ++col) {
+        r_data.get()[col] = static_cast<float>((col - width / 2) * delta - 0.5);
+    }
+    for (int row = 0; row < height; ++row) {
+        i_data[row] = static_cast<float>((row - height / 2) * delta);
+    }
+    for (int iter = 0; iter <= max_iterations; ++iter) {
+        color_map[iter] = {static_cast<uint8_t>(iter & 0xFF),
+                           static_cast<uint8_t>((iter >> 8) & 0xFF),
+                           static_cast<uint8_t>((iter >> 16) & 0xFF)};
+    }
+
+    for (int row = 0; row < height; ++row) {
+        const RowContextF context{.r_data=r_data.get(), .ci=i_data[row],
+                                  .row_ptr=scalar_buffer.data() + static_cast<size_t>(row) * width * 3,
+                                  .x_begin=0, .x_end=width, .max_iterations=max_iterations, .color_map=color_map.data(),
+                                  .iterations=scalar_iterations.data() + static_cast<size_t>(row) * width,
+                                  .iterations_step=width * sizeof(std::int32_t)};
+        render_row_scalar_f32(context);
+    }
+
+    for (const char* name : {"avx512", "avx2", "neon"}) {
+        const KernelSelection selection = find_kernel(name);
+        if (selection.function_f32 == nullptr) {
+            continue; // not compiled into this build, or unsupported by this CPU
+        }
+        for (int row = 0; row < height; ++row) {
+            const RowContextF context{.r_data=r_data.get(), .ci=i_data[row],
+                                      .row_ptr=kernel_buffer.data() + static_cast<size_t>(row) * width * 3,
+                                      .x_begin=0, .x_end=width, .max_iterations=max_iterations, .color_map=color_map.data(),
+                                      .iterations=kernel_iterations.data() + static_cast<size_t>(row) * width,
+                                      .iterations_step=width * sizeof(std::int32_t)};
+            selection.function_f32(context);
+        }
+        CHECK(kernel_buffer == scalar_buffer);
+        CHECK(kernel_iterations == scalar_iterations);
+    }
+}
+
 // Every kernel must produce the same image through the full framework
 // (coordinate setup, padding, scheduling, cropping) as the scalar kernel.
 void test_forced_kernel_rendering() {
@@ -377,6 +451,41 @@ void test_forced_kernel_rendering() {
         CHECK(std::string(forced.kernel_name()) == name);
         CHECK(cv::norm(generate_mat(forced), reference, cv::NORM_INF) == 0.0);
     }
+}
+
+// The framework must route float32 renders through the float32 kernel entry
+// points, and switching precision back and forth must keep both coordinate
+// arrays intact.
+void test_float32_rendering() {
+    Mandelbrot mandelbrot(64, 32, 64);
+    mandelbrot.setView(1.0, 0.0, 0.0);
+    CHECK(mandelbrot.precision() == Mandelbrot::Precision::Float64);
+    const cv::Mat reference = generate_mat(mandelbrot);
+
+    mandelbrot.set_precision(Mandelbrot::Precision::Float32);
+    CHECK(mandelbrot.precision() == Mandelbrot::Precision::Float32);
+    const cv::Mat single = generate_mat(mandelbrot);
+    CHECK(single.at<cv::Vec3b>(16, 32) == cv::Vec3b(0, 0, 0)); // (0,0) is in the set
+
+    Mandelbrot forced_scalar(64, 32, 64);
+    forced_scalar.setView(1.0, 0.0, 0.0);
+    CHECK(forced_scalar.set_kernel("scalar"));
+    forced_scalar.set_precision(Mandelbrot::Precision::Float32);
+    CHECK(cv::norm(generate_mat(forced_scalar), single, cv::NORM_INF) == 0.0);
+
+    for (const char* name : {"avx512", "avx2", "neon"}) {
+        if (find_kernel(name).function_f32 == nullptr) {
+            continue;
+        }
+        Mandelbrot forced(64, 32, 64);
+        forced.setView(1.0, 0.0, 0.0);
+        CHECK(forced.set_kernel(name));
+        forced.set_precision(Mandelbrot::Precision::Float32);
+        CHECK(cv::norm(generate_mat(forced), single, cv::NORM_INF) == 0.0);
+    }
+
+    mandelbrot.set_precision(Mandelbrot::Precision::Float64);
+    CHECK(cv::norm(generate_mat(mandelbrot), reference, cv::NORM_INF) == 0.0);
 }
 
 // generate_into() must render the same pixels as generate() into a
@@ -566,7 +675,7 @@ void test_kernel_rounding_ties() {
     constexpr double delta = 4.0 / width;
     constexpr int rows[] = {90, 93, 145, 160, 170, 172, 173, 181, 183, 184};
 
-    const std::unique_ptr<double, AlignedDelete> r_data(
+    const std::unique_ptr<double, AlignedDelete<double>> r_data(
         static_cast<double*>(operator new(sizeof(double) * width, std::align_val_t(32))));
     std::vector<std::array<uint8_t, 3>> color_map(max_iterations + 1);
     std::vector<uint8_t> scalar_buffer(static_cast<size_t>(width) * 3);
@@ -680,7 +789,9 @@ auto main() -> int {
     test_command_line_boundaries_accepted();
     test_zoom_animation();
     test_kernel_matches_scalar();
+    test_float32_kernels_match_scalar();
     test_forced_kernel_rendering();
+    test_float32_rendering();
     test_generate_into();
     test_iterations_and_pixel_order();
     test_video_codec_mapping();

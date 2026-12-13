@@ -57,6 +57,18 @@ typedef enum mb_image_format {
     MB_IMAGE_PNM = 1
 } mb_image_format;
 
+/* Arithmetic precision of the escape-time loop. MB_FLOAT64 is the default and
+ * the only sensible choice for deep zooms; MB_FLOAT32 doubles the SIMD lane
+ * count but float coordinates lose detail at deep zooms. */
+#ifdef __cplusplus
+typedef enum mb_precision : int {
+#else
+typedef enum mb_precision {
+#endif
+    MB_FLOAT64 = 0,
+    MB_FLOAT32 = 1
+} mb_precision;
+
 /* Library version, e.g. "0.5.0". Never NULL. */
 MB_API const char* mb_version(void);
 
@@ -93,6 +105,14 @@ MB_API mb_status mb_set_view(mb_context* ctx, double zoom, double center_x, doub
  * when the name is unknown or the CPU does not support it. */
 MB_API mb_status mb_set_kernel(mb_context* ctx, const char* name);
 
+/* Selects the CPU arithmetic precision for subsequent renders. MB_FLOAT32 is
+ * faster but is not suitable for deep zooms (the float coordinates lose
+ * detail). Unknown values return MB_INVALID_ARGUMENT. */
+MB_API mb_status mb_set_precision(mb_context* ctx, mb_precision precision);
+
+/* Current precision (MB_FLOAT64 or MB_FLOAT32); -1 for a NULL context. */
+MB_API int mb_get_precision(const mb_context* ctx);
+
 /* Rebuilds the color map in the requested channel order; affects subsequent
  * renders only. */
 MB_API mb_status mb_set_pixel_order(mb_context* ctx, mb_pixel_order order);
@@ -125,8 +145,10 @@ MB_API mb_status mb_write_image(mb_context* ctx, const char* path, mb_image_form
 MB_API void mb_cancel(mb_context* ctx);
 
 /* One-shot render parameters. Set struct_size to sizeof(mb_render_params) so
- * future fields can be added safely. The context-based API is a better fit for
- * animation sequences (it keeps the worker pool alive). */
+ * future fields can be added safely. Callers compiled against an older header
+ * may pass the older (smaller) sizeof; fields the struct does not cover keep
+ * their defaults. The context-based API is a better fit for animation
+ * sequences (it keeps the worker pool alive). */
 typedef struct mb_render_params {
     size_t struct_size;
     int width;
@@ -138,6 +160,13 @@ typedef struct mb_render_params {
     double center_y;
     const char* kernel;       /* NULL = auto */
     mb_pixel_order pixel_order;
+    /* Reserved (set to 0): keeps `precision` out of the 0.6.0 struct's tail
+     * padding, so an older caller's struct_size cannot make the library read
+     * uninitialized padding as a precision value. Ignored by the library. */
+    uint32_t reserved0;
+    /* Appended in 0.7.0: read only when struct_size covers this field, so
+     * zero-initialized older structs keep MB_FLOAT64. */
+    mb_precision precision;
 } mb_render_params;
 
 /* Renders one frame with the given parameters into the outputs. */

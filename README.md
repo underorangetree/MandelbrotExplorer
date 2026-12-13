@@ -10,6 +10,7 @@
 
 ## 特性
 - 🚀 运行时分派的 SIMD 加速 – 启动时按运行 CPU 自动选择标量 / AVX2 / AVX-512（x86）/ NEON（ARM）内核，每次迭代同时处理多个像素点。
+- ⚡ 可选 float32 内层计算 – `--precision float32` 让每个 SIMD 向量容纳两倍像素（吞吐通常提升 1.3–2×），适合浅层缩放；默认 float64。
 - 🧵 多线程渲染 – 线程池配合按行的原子任务窃取，动态均衡各行的负载。
 - 🎨 彩色可视化 – 采用近似 <6000K 黑体辐射颜色映射。
 - 🎥 视频导出 – 生成 MP4 视频，支持平滑缩放动画。
@@ -106,6 +107,7 @@ Windows 上用 vcpkg 预设构建时，OpenCV 运行库（含其第三方依赖�
 --duration <value>    时长，单位秒（默认 10）
 --threads <value>     渲染线程数，0 = 自动（默认 0）
 --kernel <name>       强制使用指定内核：auto|scalar|avx2|avx512|neon（默认 auto）
+--precision <name>    CPU 计算精度：float64|float32（默认 float64；float32 更快，仅适合浅层缩放）
 --codec <name>        输出编码器：mp4v|h264|h265|vp9|av1|mjpg（默认 mp4v）
 --quality <value>     编码质量 0-100（默认 -1，即编码器默认值）
 --center <X,Y>        动画/视角中心（默认 -0.743644,0.131826，海马谷深焦点）
@@ -121,7 +123,7 @@ MandelbrotExplorer -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
 参数会被校验：宽/高 `[1, 32768]`、`--maxiter` `[1, 1000000]`、`--fps` `[0.001, 1000]`、
 `--duration` `[0.001, 86400]`、`--threads` `[0, 1024]`、`--quality` `[0, 100]`、`--center` 坐标
 `[-10, 10]`、`--start-zoom`/`--end-zoom` `[1e-12, 1e12]`，`--codec` 限
-`mp4v|h264|h265|vp9|av1|mjpg`，且 `FPS × 时长 ≥ 1` 帧；非法输入会打印错误并退出。
+`mp4v|h264|h265|vp9|av1|mjpg`，`--precision` 限 `float64|float32`，且 `FPS × 时长 ≥ 1` 帧；非法输入会打印错误并退出。
 编码器是否可用取决于 OpenCV 的构建（FFmpeg 后端）；打不开时会报错退出，
 `--quality` 不被某编码器支持时打印警告并继续。
 
@@ -154,6 +156,7 @@ Rust、Go、Java Panama 等）；渲染核心不依赖 OpenCV。`cmake --install
 mb_context* ctx = mb_create(1920, 1080, 2000, 0);      /* threads 0 = auto */
 mb_set_view(ctx, 4.0, -0.743643887037158704752191506114774, 0.131825904205311970493132056385139);
 mb_set_pixel_order(ctx, MB_RGB);                       /* 默认 MB_BGR（OpenCV/FFmpeg 顺序） */
+mb_set_precision(ctx, MB_FLOAT32);                    /* 可选：float32 更快，仅适合浅层缩放 */
 
 size_t color_stride = (size_t)mb_storage_width(ctx) * 3;
 size_t iter_stride  = (size_t)mb_width(ctx) * sizeof(int32_t);
@@ -169,6 +172,8 @@ mb_destroy(ctx);
 也可以不建 context，用一次性参数 API：`mb_render_frame(params, colors, stride, iterations, stride)`
 与 `mb_render_image(params, path, format)`（`mb_render_params` 需填 `struct_size`）。
 一个 context 持有自己的工作线程池，**不要跨线程并发调用同一个 context**（`mb_cancel` 例外）。
+精度可用 `mb_set_precision()` 切换（`mb_render_params.precision` 与 `mb_video_params.precision` 为
+对应的可选字段；`mb_video_params` 需 `struct_size` 覆盖到该字段），默认 `MB_FLOAT64`。
 
 视频导出在独立的 OpenCV 版共享库 `mandelbrot_explorer_video` 中（核心 `mandelbrot_explorer` 保持无依赖）：
 
@@ -209,6 +214,7 @@ ctest --test-dir build --output-on-failure
 mandelbrot_benchmark             # 固定视角，对比按行与原子任务窃取调度
 mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 ```
+用环境变量选择内核/精度：`MB_KERNEL=avx2 MB_PRECISION=float32 mandelbrot_benchmark`。
 
 ## 公开 API 与版本策略
 
@@ -235,6 +241,8 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 已知限制：
 
 - 缓动曲线形状（三次贝塞尔）与每帧倍率的推算规则目前不可调，只能设置中心与两端的缩放值。
+- `--precision float32` 的坐标只有约 7 位有效十进制数字，缩放超过约 1e5（或中心坐标较大）后
+  会出现块状/失真；深缩放请保持默认的 `float64`（CLI 在动画终点缩放超过 1e4 时会打印警告）。
 - 视频导出依赖 OpenCV 的编码后端；`--quality` 是否生效由具体编码器决定。
 - Python wheel：Linux 需要 glibc >= 2.28（manylinux_2_28），macOS wheel 为 arm64 且 macOS 版本
   要求与构建 runner 一致（当前为 14+）；其余平台从源码构建。
@@ -246,7 +254,7 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 - `include/mandelbrot_explorer/mandelbrot_explorer.h` + `MandelbrotC.cpp` – C ABI 共享库：context 与一次性参数
   API、颜色（BGR/RGB）与 int32 迭代数组输出、BMP/PNM 写图、取消。
 - `MandelbrotOpenCV.h` – 可选的 OpenCV 适配（`generate_mat`/`generate_into_mat`）。
-- `MandelbrotKernel_{scalar,avx2,avx512,neon}.cpp` – 每架构的内层迭代内核。
+- `MandelbrotKernel_{scalar,avx2,avx512,neon}.cpp` – 每架构的内层迭代内核（每份都提供 float64 与 float32 两个入口）。
 - `MandelbrotKernel.cpp` – 运行时 CPU 探测与内核选择（`__cpuid`/`_xgetbv` 或 `__builtin_cpu_supports`）。
 - `ThreadPool.cpp` / `CommandLine.cpp` – 线程池与命令行解析。
 

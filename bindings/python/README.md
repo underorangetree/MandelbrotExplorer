@@ -47,13 +47,19 @@ with me.Mandelbrot(1280, 720, max_iterations=1000) as m:   # threads 0 = auto
     m.set_pixel_order("rgb")
     rgb = m.render()
     m.write_image("frame.bmp")                                      # bmp / pnm，无外部依赖
+    m.set_precision("float32")                                      # 可选：更快，仅适合浅层缩放
 ```
+
+`Mandelbrot(..., precision="float32")`、`render_frame(..., precision="float32")`、
+`render_image(..., precision="float32")` 与 `write_video(..., precision="float32")` 可切换到
+float32 内层计算（默认 `"float64"`；float32 的坐标精度约 7 位有效十进制数字，深缩放会失真）。
 
 一次调用（不需要 context）：
 
 ```python
 colors = me.render_frame(1920, 1080, max_iterations=2000, zoom=2.0, center=(-0.5, 0.0))
-me.render_image("frame.ppm", 1920, 1080, max_iterations=2000, format="pnm")
+me.render_image("frame.ppm", 1920, 1080, max_iterations=2000, format="pnm",
+                precision="float32")
 ```
 
 自定义缓冲（零拷贝，可复用）：

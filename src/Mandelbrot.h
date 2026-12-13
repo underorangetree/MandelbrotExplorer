@@ -13,6 +13,11 @@ public:
     // Work-splitting strategy. Tiled is the default; PerRow reproduces the old
     // one-task-per-row scheme and exists for benchmarking.
     enum class Schedule : std::uint8_t { Tiled, PerRow };
+    // Arithmetic precision of the escape-time loop. Float64 is the default and
+    // the only sensible choice for deep zooms; Float32 doubles the SIMD lane
+    // count (often 1.3-2x throughput) but the float coordinates lose detail
+    // once the view gets deeper than a few thousand times.
+    enum class Precision : std::uint8_t { Float64, Float32 };
     // Channel order of the rendered color frames. Bgr matches OpenCV/FFmpeg,
     // Rgb matches numpy/PIL conventions.
     enum class PixelOrder : std::uint8_t { Bgr, Rgb };
@@ -25,8 +30,9 @@ public:
         std::size_t iterations_stride = 0;
     };
 private:
+    template <typename T>
     struct AlignedDelete {
-        void operator()(double* ptr) const noexcept {
+        void operator()(T* ptr) const noexcept {
             operator delete(ptr, std::align_val_t(32));
         }
     };
@@ -39,8 +45,10 @@ private:
     double offset_x = 0.0;
     double offset_y = 0.0;
     std::vector<std::array<uint8_t, 3>> color_map;
-    std::unique_ptr<double, AlignedDelete> r_data;
-    std::unique_ptr<double, AlignedDelete> i_data;
+    std::unique_ptr<double, AlignedDelete<double>> r_data;
+    std::unique_ptr<double, AlignedDelete<double>> i_data;
+    std::unique_ptr<float, AlignedDelete<float>> r_data_f;
+    std::unique_ptr<float, AlignedDelete<float>> i_data_f;
     ThreadPool thread_pool;
     std::vector<uint8_t> image; // height x width x 3, in pixel_order_
     uint8_t* color_output_ = nullptr;
@@ -49,7 +57,9 @@ private:
     std::size_t iteration_step_ = 0;
     std::atomic<bool> cancel_requested_{false};
     PixelOrder pixel_order_ = PixelOrder::Bgr;
+    Precision precision_ = Precision::Float64;
     RowKernel kernel_ = nullptr;
+    RowKernelF kernel_f32_ = nullptr;
     const char* kernel_name_ = "unknown";
     Schedule schedule_ = Schedule::Tiled;
 public:
@@ -61,6 +71,10 @@ public:
     auto operator=(Mandelbrot&&) -> Mandelbrot& = delete;
     void setView(double new_zoom, double new_offset_x, double new_offset_y);
     void set_schedule(Schedule schedule) { schedule_ = schedule; }
+    // Selects the inner-loop arithmetic for subsequent renders. The default is
+    // Float64; Float32 is faster but is not suitable for deep zooms.
+    void set_precision(Precision precision) { precision_ = precision; }
+    [[nodiscard]] auto precision() const -> Precision { return precision_; }
     [[nodiscard]] auto kernel_name() const -> const char*;
     [[nodiscard]] auto thread_count() const -> int;
     // Overrides the runtime-selected kernel. Returns false if the name is

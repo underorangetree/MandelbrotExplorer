@@ -63,16 +63,16 @@ bool cpu_supports_avx2_fma() {
 auto select_kernel() -> KernelSelection {
 #if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
     if (cpu_supports_avx512()) {
-        return {.function=render_row_avx512, .name="avx512"};
+        return {.function=render_row_avx512, .function_f32=render_row_avx512_f32, .name="avx512"};
     }
     if (cpu_supports_avx2_fma()) {
-        return {.function=render_row_avx2, .name="avx2"};
+        return {.function=render_row_avx2, .function_f32=render_row_avx2_f32, .name="avx2"};
     }
-    return {.function=render_row_scalar, .name="scalar"};
+    return {.function=render_row_scalar, .function_f32=render_row_scalar_f32, .name="scalar"};
 #elif defined(__aarch64__)
-    return {.function=render_row_neon, .name="neon"};
+    return {.function=render_row_neon, .function_f32=render_row_neon_f32, .name="neon"};
 #else
-    return {.function=render_row_scalar, .name="scalar"};
+    return {.function=render_row_scalar, .function_f32=render_row_scalar_f32, .name="scalar"};
 #endif
 }
 
@@ -82,19 +82,19 @@ auto find_kernel(const char* name) -> KernelSelection {
         return select_kernel();
     }
     if (requested == "scalar") {
-        return {.function=render_row_scalar, .name="scalar"};
+        return {.function=render_row_scalar, .function_f32=render_row_scalar_f32, .name="scalar"};
     }
 #if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
     if (requested == "avx2" && cpu_supports_avx2_fma()) {
-        return {.function=render_row_avx2, .name="avx2"};
+        return {.function=render_row_avx2, .function_f32=render_row_avx2_f32, .name="avx2"};
     }
     if (requested == "avx512" && cpu_supports_avx512()) {
-        return {.function=render_row_avx512, .name="avx512"};
+        return {.function=render_row_avx512, .function_f32=render_row_avx512_f32, .name="avx512"};
     }
 #elif defined(__aarch64__)
     if (requested == "neon") {
-        return {.function=render_row_neon, .name="neon"};
+        return {.function=render_row_neon, .function_f32=render_row_neon_f32, .name="neon"};
     }
 #endif
-    return {.function=nullptr, .name=nullptr};
+    return {.function=nullptr, .function_f32=nullptr, .name=nullptr};
 }

@@ -5,6 +5,7 @@
 
 namespace {
 constexpr int simd_size = 8;
+constexpr int simd_size_f32 = 16;
 constexpr int chain_count = 2; // 2 independent chains hide the z = z^2 + c latency
 }
 
@@ -101,6 +102,106 @@ void render_row_avx512(const RowContext& context) {
                 for (int d = 0; d < simd_size; ++d) {
                     uint8_t* const pixel_ptr = row_ptr + (x + c * simd_size + d) * 3;
                     const uint64_t iter = static_cast<uint64_t>(iterations[c][d]);
+                    pixel_ptr[0] = color_map[iter][0];
+                    pixel_ptr[1] = color_map[iter][1];
+                    pixel_ptr[2] = color_map[iter][2];
+                }
+            }
+        }
+    }
+}
+
+// Float32 variant: same structure as the float64 kernel, with 16 lanes per
+// chain (two chains, 32 columns per iteration).
+void render_row_avx512_f32(const RowContextF& context) {
+    const int x_begin = context.x_begin;
+    const int x_end = context.x_end;
+    const int max_iterations = context.max_iterations;
+    const std::array<uint8_t, 3>* const color_map = context.color_map;
+    uint8_t* const row_ptr = context.row_ptr;
+    std::int32_t* const iteration_out = context.iterations;
+    const float* const r_data = context.r_data;
+    alignas(64) int32_t iterations[chain_count][simd_size_f32];
+    const __m512 y_vec = _mm512_set1_ps(context.ci);
+    const __m512 zeros = _mm512_setzero_ps();
+    const __m512 sixteenth = _mm512_set1_ps(1.0F / 16.0F);
+    const __m512 quarter = _mm512_set1_ps(0.25F);
+    const __m512 ones = _mm512_set1_ps(1.0F);
+    const __m512 twos = _mm512_set1_ps(2.0F);
+    const __m512 fours = _mm512_set1_ps(4.0F);
+    const __m512 y2 = _mm512_mul_ps(y_vec, y_vec);
+    const __m512 y2_over_4 = _mm512_mul_ps(y2, quarter);
+    const __m512i max_iter_vec = _mm512_set1_epi32(max_iterations);
+    const __m512i minus_one = _mm512_set1_epi32(-1);
+    for (int x = x_begin; x < x_end; x += chain_count * simd_size_f32) {
+        const __m512 x_vec_0 = _mm512_loadu_ps(r_data + x);
+        const __m512 x_vec_1 = _mm512_loadu_ps(r_data + x + simd_size_f32);
+        __m512 r_0 = zeros;
+        __m512 i_0 = zeros;
+        __m512 r_1 = zeros;
+        __m512 i_1 = zeros;
+        __m512i iteration_vec_0;
+        __m512i iteration_vec_1;
+        __mmask16 continue_mask_0;
+        __mmask16 continue_mask_1;
+        // Same cardioid / period-2 bulb skip tests as the float64 kernel.
+        {
+            const __m512 xq = _mm512_sub_ps(x_vec_0, quarter);
+            const __m512 q = _mm512_fmadd_ps(xq, xq, y2);
+            const __mmask16 in_cardioid = _mm512_cmp_ps_mask(_mm512_mul_ps(q, _mm512_add_ps(q, xq)), y2_over_4, _CMP_LE_OQ);
+            const __m512 xp1 = _mm512_add_ps(x_vec_0, ones);
+            const __mmask16 in_bulb = _mm512_cmp_ps_mask(_mm512_fmadd_ps(xp1, xp1, y2), sixteenth, _CMP_LE_OQ);
+            continue_mask_0 = static_cast<__mmask16>(~(in_cardioid | in_bulb));
+            iteration_vec_0 = _mm512_maskz_mov_epi32(static_cast<__mmask16>(~continue_mask_0), max_iter_vec);
+        }
+        {
+            const __m512 xq = _mm512_sub_ps(x_vec_1, quarter);
+            const __m512 q = _mm512_fmadd_ps(xq, xq, y2);
+            const __mmask16 in_cardioid = _mm512_cmp_ps_mask(_mm512_mul_ps(q, _mm512_add_ps(q, xq)), y2_over_4, _CMP_LE_OQ);
+            const __m512 xp1 = _mm512_add_ps(x_vec_1, ones);
+            const __mmask16 in_bulb = _mm512_cmp_ps_mask(_mm512_fmadd_ps(xp1, xp1, y2), sixteenth, _CMP_LE_OQ);
+            continue_mask_1 = static_cast<__mmask16>(~(in_cardioid | in_bulb));
+            iteration_vec_1 = _mm512_maskz_mov_epi32(static_cast<__mmask16>(~continue_mask_1), max_iter_vec);
+        }
+        for (int iter = 0; iter < max_iterations; ++iter) {
+            // One set of squares per chain, reused by the escape test and the
+            // step, so only r and i are carried between iterations.
+            {
+                const __m512 r2 = _mm512_mul_ps(r_0, r_0);
+                const __m512 i2 = _mm512_mul_ps(i_0, i_0);
+                const __m512 ri = _mm512_mul_ps(r_0, i_0);
+                continue_mask_0 = _mm512_mask_cmp_ps_mask(continue_mask_0, _mm512_add_ps(r2, i2), fours, _CMP_LT_OQ);
+                iteration_vec_0 = _mm512_mask_sub_epi32(iteration_vec_0, continue_mask_0, iteration_vec_0, minus_one);
+                i_0 = _mm512_fmadd_ps(twos, ri, y_vec);
+                r_0 = _mm512_add_ps(r2, _mm512_sub_ps(x_vec_0, i2));
+            }
+            {
+                const __m512 r2 = _mm512_mul_ps(r_1, r_1);
+                const __m512 i2 = _mm512_mul_ps(i_1, i_1);
+                const __m512 ri = _mm512_mul_ps(r_1, i_1);
+                continue_mask_1 = _mm512_mask_cmp_ps_mask(continue_mask_1, _mm512_add_ps(r2, i2), fours, _CMP_LT_OQ);
+                iteration_vec_1 = _mm512_mask_sub_epi32(iteration_vec_1, continue_mask_1, iteration_vec_1, minus_one);
+                i_1 = _mm512_fmadd_ps(twos, ri, y_vec);
+                r_1 = _mm512_add_ps(r2, _mm512_sub_ps(x_vec_1, i2));
+            }
+            if ((iter & 3) == 0 && !(continue_mask_0 | continue_mask_1)) {
+                break;
+            }
+        }
+        _mm512_store_si512(reinterpret_cast<__m512i*>(iterations[0]), iteration_vec_0);
+        _mm512_store_si512(reinterpret_cast<__m512i*>(iterations[1]), iteration_vec_1);
+        if (iteration_out != nullptr) {
+            for (int c = 0; c < chain_count; ++c) {
+                for (int d = 0; d < simd_size_f32; ++d) {
+                    iteration_out[x + c * simd_size_f32 + d] = iterations[c][d];
+                }
+            }
+        }
+        if (row_ptr != nullptr) {
+            for (int c = 0; c < chain_count; ++c) {
+                for (int d = 0; d < simd_size_f32; ++d) {
+                    uint8_t* const pixel_ptr = row_ptr + (x + c * simd_size_f32 + d) * 3;
+                    const int32_t iter = iterations[c][d];
                     pixel_ptr[0] = color_map[iter][0];
                     pixel_ptr[1] = color_map[iter][1];
                     pixel_ptr[2] = color_map[iter][2];

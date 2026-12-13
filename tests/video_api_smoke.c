@@ -67,6 +67,11 @@ int main(void) {
             return 1;
         }
         bad = params;
+        bad.precision = (mb_precision)9;
+        if (mb_write_video(&bad, "video_api_smoke.mp4") != MB_INVALID_ARGUMENT) {
+            return 1;
+        }
+        bad = params;
         bad.struct_size = 0;
         if (mb_write_video(&bad, "video_api_smoke.mp4") != MB_INVALID_ARGUMENT) {
             return 1;
@@ -149,6 +154,43 @@ int main(void) {
             return 1;
         }
         remove("video_api_smoke_old.mp4");
+    }
+
+    /* A 0.7.0-sized struct (custom view, before the precision field) must
+     * still read the view fields while keeping float64. */
+    {
+        mb_video_params view_only;
+        memset(&view_only, 0, sizeof(view_only));
+        view_only.struct_size = offsetof(mb_video_params, precision);
+        view_only.width = 160;
+        view_only.height = 120;
+        view_only.max_iterations = 8;
+        view_only.threads = 1;
+        view_only.fps = 2.0;
+        view_only.duration_seconds = 1.0;
+        view_only.kernel = "scalar";
+        view_only.pixel_order = MB_BGR;
+        view_only.center_x = -0.5;
+        view_only.center_y = 0.0;
+        view_only.start_zoom = 1.0;
+        view_only.end_zoom = 1.0;
+        if (mb_write_video(&view_only, "video_api_smoke_view_only.mp4") != MB_OK) {
+            return 1;
+        }
+        remove("video_api_smoke_view_only.mp4");
+    }
+
+    /* Float32 arithmetic renders the animation too. */
+    {
+        mb_video_params fast = params;
+        fast.width = 160;
+        fast.height = 120;
+        fast.max_iterations = 8;
+        fast.precision = MB_FLOAT32;
+        if (mb_write_video(&fast, "video_api_smoke_f32.mp4") != MB_OK) {
+            return 1;
+        }
+        remove("video_api_smoke_f32.mp4");
     }
 
     /* RGB output with the encoder-default quality. */

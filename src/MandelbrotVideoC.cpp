@@ -48,6 +48,10 @@ auto guard(Function&& function) -> mb_status {
 // The original (0.6.0) layout. Newer callers may append fields and older
 // callers may pass a smaller struct_size, as long as it covers this prefix.
 constexpr std::size_t min_video_params_size = offsetof(mb_video_params, center_x);
+// Optional field groups appended after the 0.6.0 layout.
+constexpr std::size_t view_params_size = offsetof(mb_video_params, end_zoom) + sizeof(double);
+constexpr std::size_t precision_params_size =
+    offsetof(mb_video_params, precision) + sizeof(mb_precision);
 
 auto require_params(const mb_video_params* params) -> bool {
     if (params == nullptr) {
@@ -100,7 +104,7 @@ mb_status mb_write_video(const mb_video_params* params, const char* path) {
     // start_zoom <= 0 selects the default start zoom (so a zero-initialized
     // struct works), and end_zoom <= 0 keeps the default depth factor.
     mandelbrot::ZoomAnimation animation;
-    if (params->struct_size >= sizeof(mb_video_params)) {
+    if (params->struct_size >= view_params_size) {
         if (!std::isfinite(params->center_x) || !std::isfinite(params->center_y) ||
             !std::isfinite(params->start_zoom) || !std::isfinite(params->end_zoom)) {
             last_error = "center and zoom values must be finite";
@@ -113,10 +117,20 @@ mb_status mb_write_video(const mb_video_params* params, const char* path) {
         }
         animation.end_zoom = params->end_zoom;
     }
+    const bool has_precision = params->struct_size >= precision_params_size;
+    if (has_precision && params->precision != MB_FLOAT64 && params->precision != MB_FLOAT32) {
+        last_error = "unknown precision";
+        return MB_INVALID_ARGUMENT;
+    }
     return guard([&] {
         Mandelbrot impl(params->width, params->height, params->max_iterations, params->threads);
         if (params->kernel != nullptr && !impl.set_kernel(params->kernel)) {
             throw std::invalid_argument(std::string("unknown or unsupported kernel: ") + params->kernel);
+        }
+        if (has_precision) {
+            impl.set_precision(params->precision == MB_FLOAT32
+                                   ? Mandelbrot::Precision::Float32
+                                   : Mandelbrot::Precision::Float64);
         }
         switch (params->pixel_order) {
             case MB_BGR:

@@ -3,6 +3,7 @@
 #endif
 #include "mandelbrot_explorer/mandelbrot_explorer.h"
 #include <cmath>
+#include <cstddef>
 #include <exception>
 #include <fstream>
 #include <new>
@@ -148,15 +149,34 @@ void apply_params(Mandelbrot& impl, const mb_render_params* params) {
     if (params->kernel != nullptr && !impl.set_kernel(params->kernel)) {
         throw std::invalid_argument(std::string("unknown or unsupported kernel: ") + params->kernel);
     }
+    // The precision field was appended after the initial layout: only read it
+    // when the caller's struct_size covers it.
+    if (params->struct_size >= offsetof(mb_render_params, precision) + sizeof(params->precision)) {
+        switch (params->precision) {
+            case MB_FLOAT64:
+                impl.set_precision(Mandelbrot::Precision::Float64);
+                break;
+            case MB_FLOAT32:
+                impl.set_precision(Mandelbrot::Precision::Float32);
+                break;
+            default:
+                throw std::invalid_argument("unknown precision");
+        }
+    }
     impl.setView(params->zoom, params->center_x, params->center_y);
 }
+
+// Old callers may pass the layout before the appended precision field, but it
+// must cover the original fields. `reserved0` starts right after pixel_order;
+// the 0.6.0 sizeof also includes that tail padding on 64-bit, which is fine.
+constexpr std::size_t min_render_params_size = offsetof(mb_render_params, reserved0);
 
 auto require_params(const mb_render_params* params) -> bool {
     if (params == nullptr) {
         last_error = "params must not be null";
         return false;
     }
-    if (params->struct_size < sizeof(mb_render_params)) {
+    if (params->struct_size < min_render_params_size) {
         last_error = "mb_render_params.struct_size is too small";
         return false;
     }
@@ -233,6 +253,30 @@ mb_status mb_set_kernel(mb_context* ctx, const char* name) {
         return MB_INVALID_ARGUMENT;
     }
     return MB_OK;
+}
+
+mb_status mb_set_precision(mb_context* ctx, mb_precision precision) {
+    if (!require_context(ctx)) {
+        return MB_INVALID_ARGUMENT;
+    }
+    switch (precision) {
+        case MB_FLOAT64:
+            ctx->impl.set_precision(Mandelbrot::Precision::Float64);
+            return MB_OK;
+        case MB_FLOAT32:
+            ctx->impl.set_precision(Mandelbrot::Precision::Float32);
+            return MB_OK;
+        default:
+            last_error = "unknown precision";
+            return MB_INVALID_ARGUMENT;
+    }
+}
+
+int mb_get_precision(const mb_context* ctx) {
+    if (ctx == nullptr) {
+        return -1;
+    }
+    return ctx->impl.precision() == Mandelbrot::Precision::Float32 ? MB_FLOAT32 : MB_FLOAT64;
 }
 
 mb_status mb_set_pixel_order(mb_context* ctx, mb_pixel_order order) {

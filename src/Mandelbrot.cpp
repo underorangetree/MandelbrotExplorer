@@ -49,12 +49,15 @@ Mandelbrot::Mandelbrot(int _width, int _height, int _maxIterations, int _threads
     max_iterations(validate_max_iterations(_maxIterations)),
     r_data(static_cast<double*>(operator new(static_cast<size_t>(width) * sizeof(double), std::align_val_t(32)))),
     i_data(static_cast<double*>(operator new(static_cast<size_t>(height) * sizeof(double), std::align_val_t(32)))),
+    r_data_f(static_cast<float*>(operator new(static_cast<size_t>(width) * sizeof(float), std::align_val_t(32)))),
+    i_data_f(static_cast<float*>(operator new(static_cast<size_t>(height) * sizeof(float), std::align_val_t(32)))),
     thread_pool(height, validate_thread_count(_threads)),
     image(static_cast<size_t>(height) * width * 3) {
     color_output_ = image.data();
     color_step_ = static_cast<size_t>(width) * 3;
     const KernelSelection selection = select_kernel();
     kernel_ = selection.function;
+    kernel_f32_ = selection.function_f32;
     kernel_name_ = selection.name;
     setView(zoom, offset_x, offset_y);
     rebuild_color_map();
@@ -97,31 +100,52 @@ void Mandelbrot::setView(double new_zoom, double new_offset_x, double new_offset
     offset_x = new_offset_x;
     offset_y = new_offset_y;
     for (int col = 0; col < width; ++col) {
-        r_data.get()[col] = std::fma(col - (requested_width / 2), delta, offset_x);
+        const double value = std::fma(col - (requested_width / 2), delta, offset_x);
+        r_data.get()[col] = value;
+        r_data_f.get()[col] = static_cast<float>(value);
     }
     for (int row = 0; row < height; ++row) {
-        i_data.get()[row] = std::fma(row - (height / 2), delta, offset_y);
+        const double value = std::fma(row - (height / 2), delta, offset_y);
+        i_data.get()[row] = value;
+        i_data_f.get()[row] = static_cast<float>(value);
     }
 }
 
 void Mandelbrot::render_tile(int row_index, int x_begin, int x_end) {
-    const RowContext context{
-        r_data.get(),
-        i_data.get()[row_index],
-        color_output_ != nullptr
-            ? color_output_ + (static_cast<size_t>(row_index) * color_step_)
-            : nullptr,
-        x_begin,
-        x_end,
-        max_iterations,
-        color_map.data(),
-        iteration_output_ != nullptr
-            ? reinterpret_cast<std::int32_t*>(
-                  iteration_output_ + (static_cast<size_t>(row_index) * iteration_step_))
-            : nullptr,
-        iteration_step_
-    };
-    kernel_(context);
+    uint8_t* const row_color = color_output_ != nullptr
+        ? color_output_ + (static_cast<size_t>(row_index) * color_step_)
+        : nullptr;
+    std::int32_t* const row_iterations = iteration_output_ != nullptr
+        ? reinterpret_cast<std::int32_t*>(
+              iteration_output_ + (static_cast<size_t>(row_index) * iteration_step_))
+        : nullptr;
+    if (precision_ == Precision::Float32) {
+        const RowContextF context{
+            r_data_f.get(),
+            i_data_f.get()[row_index],
+            row_color,
+            x_begin,
+            x_end,
+            max_iterations,
+            color_map.data(),
+            row_iterations,
+            iteration_step_
+        };
+        kernel_f32_(context);
+    } else {
+        const RowContext context{
+            r_data.get(),
+            i_data.get()[row_index],
+            row_color,
+            x_begin,
+            x_end,
+            max_iterations,
+            color_map.data(),
+            row_iterations,
+            iteration_step_
+        };
+        kernel_(context);
+    }
 }
 
 auto Mandelbrot::generate() -> const uint8_t* {
@@ -203,6 +227,7 @@ auto Mandelbrot::set_kernel(const char* name) -> bool {
         return false;
     }
     kernel_ = selection.function;
+    kernel_f32_ = selection.function_f32;
     kernel_name_ = selection.name;
     return true;
 }

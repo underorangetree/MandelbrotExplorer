@@ -46,7 +46,8 @@ const std::unordered_map<std::string, int> subcommand_index = {
     {"--quality", 10},
     {"--center", 11},
     {"--start-zoom", 12},
-    {"--end-zoom", 13}
+    {"--end-zoom", 13},
+    {"--precision", 14}
 };
 
 auto parse_int(const std::string& value, const std::string& arg, int min_value, int max_value) -> std::optional<int> {
@@ -102,6 +103,7 @@ void print_usage(const char* program) {
               << "  --duration <value>     Set duration in seconds (default: " << defaults.duration_seconds << ")\n"
               << "  --threads <value>      Set render thread count, 0 = auto (default: " << default_threads << ")\n"
               << "  --kernel <name>        Force a kernel: auto|scalar|avx2|avx512|neon (default: " << defaults.kernel << ")\n"
+              << "  --precision <name>     Set the CPU arithmetic precision: float64|float32 (default: " << defaults.precision << ")\n"
               << "  --codec <name>         Set video codec: mp4v|h264|h265|vp9|av1|mjpg (default: " << defaults.codec << ")\n"
               << "  --quality <value>      Set encoder quality 0-100 (default: " << defaults.quality << ", encoder default)\n"
               << "  --center <X,Y>         Set the animation center (default: " << defaults.animation.center_x << ',' << defaults.animation.center_y << ")\n"
@@ -253,6 +255,14 @@ auto parse_command_line(std::span<char* const> args, RenderConfig& config) -> st
                     config.animation.end_zoom = *parsed;
                     break;
                 }
+                case 14:
+                    if (value != "float64" && value != "float32") {
+                        std::cerr << "Unknown precision for " << arg << ": " << value
+                                  << " (expected float64 or float32)\n";
+                        return ExitStatus::InvalidArgument;
+                    }
+                    config.precision = value;
+                    break;
                 default:
                     std::cerr << "Unsolved argument: " << arg << "\nPlease report this bug.\n";
                     return ExitStatus::Bug;

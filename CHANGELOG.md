@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+### 新增
+
+- CPU float32 计算选项：CLI `--precision float32`（默认 `float64`）。所有架构内核
+  （scalar / AVX2 / AVX-512 / NEON）都新增 float32 入口，SIMD 每次迭代处理两倍像素；
+  C ABI 新增 `mb_set_precision` / `mb_get_precision` 与 `mb_render_params.precision`
+  （末尾追加的可选字段，向后兼容）、`mb_video_params.precision`；Python 绑定新增
+  `Mandelbrot(..., precision=...)`、`set_precision()`、`render_frame(..., precision=...)`、
+  `render_image(..., precision=...)` 与 `write_video(..., precision=...)`。
+  float32 只有约 7 位有效十进制数字，仅适合浅层缩放；深缩放请使用默认的 float64。
+
 ### 修复
 
 - CI：release job 为 `gh release view/create/upload` 显式传入 `--repo "$GITHUB_REPOSITORY"`

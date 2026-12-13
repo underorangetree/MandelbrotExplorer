@@ -47,6 +47,8 @@ int main(void) {
     CHECK(mb_render_outputs(NULL, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
     CHECK(mb_set_view(NULL, 1.0, 0.0, 0.0) == MB_INVALID_ARGUMENT);
     CHECK(mb_set_kernel(NULL, "scalar") == MB_INVALID_ARGUMENT);
+    CHECK(mb_set_precision(NULL, MB_FLOAT32) == MB_INVALID_ARGUMENT);
+    CHECK(mb_get_precision(NULL) == -1);
     CHECK(mb_set_pixel_order(NULL, MB_BGR) == MB_INVALID_ARGUMENT);
     CHECK(mb_write_image(NULL, "never.bmp", MB_IMAGE_BMP) == MB_INVALID_ARGUMENT);
     CHECK(mb_render_frame(NULL, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
@@ -68,6 +70,12 @@ int main(void) {
     CHECK(strcmp(mb_kernel_name(ctx), "scalar") == 0);
     CHECK(mb_set_kernel(ctx, "bogus") == MB_INVALID_ARGUMENT);
     CHECK(mb_set_kernel(ctx, NULL) == MB_INVALID_ARGUMENT);
+    CHECK(mb_get_precision(ctx) == MB_FLOAT64);
+    CHECK(mb_set_precision(ctx, MB_FLOAT32) == MB_OK);
+    CHECK(mb_get_precision(ctx) == MB_FLOAT32);
+    CHECK(mb_set_precision(ctx, (mb_precision)9) == MB_INVALID_ARGUMENT);
+    CHECK(mb_render(ctx) == MB_OK); /* float32 rendering works */
+    CHECK(mb_set_precision(ctx, MB_FLOAT64) == MB_OK);
     CHECK(mb_set_pixel_order(ctx, (mb_pixel_order)9) == MB_INVALID_ARGUMENT);
 
     /* threads = 0 selects the hardware concurrency. */
@@ -210,6 +218,36 @@ int main(void) {
         CHECK(memcmp(frame, one_shot, (size_t)32 * stride) == 0);
         free(one_shot);
 
+        /* An older struct without the appended precision field keeps float64.
+         * `reserved0` covers the old tail padding: garbage there must be
+         * ignored rather than interpreted as a precision value. */
+        {
+            mb_render_params old = params;
+            old.struct_size = offsetof(mb_render_params, precision);
+            old.reserved0 = 0xFFFFFFFFu;
+            unsigned char* old_size_frame = (unsigned char*)malloc((size_t)32 * stride);
+            CHECK(old_size_frame != NULL);
+            CHECK(mb_render_frame(&old, old_size_frame, stride, NULL, 0) == MB_OK);
+            CHECK(memcmp(frame, old_size_frame, (size_t)32 * stride) == 0);
+            free(old_size_frame);
+        }
+
+        /* The one-shot precision field matches the context setter. */
+        {
+            params.precision = MB_FLOAT32;
+            unsigned char* one_shot_f32 = (unsigned char*)malloc((size_t)32 * stride);
+            unsigned char* context_f32 = (unsigned char*)malloc((size_t)32 * stride);
+            CHECK(one_shot_f32 != NULL && context_f32 != NULL);
+            CHECK(mb_render_frame(&params, one_shot_f32, stride, NULL, 0) == MB_OK);
+            CHECK(mb_set_precision(ctx, MB_FLOAT32) == MB_OK);
+            CHECK(mb_render_into(ctx, context_f32, stride) == MB_OK);
+            CHECK(memcmp(one_shot_f32, context_f32, (size_t)32 * stride) == 0);
+            CHECK(mb_set_precision(ctx, MB_FLOAT64) == MB_OK);
+            free(context_f32);
+            free(one_shot_f32);
+            params.precision = MB_FLOAT64;
+        }
+
         /* Iterations-only output matches the context render. */
         int32_t* one_shot_iterations = (int32_t*)malloc((size_t)32 * iteration_stride);
         CHECK(one_shot_iterations != NULL);
@@ -247,6 +285,9 @@ int main(void) {
             CHECK(mb_render_frame(&bad, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
             bad = params;
             bad.pixel_order = (mb_pixel_order)9;
+            CHECK(mb_render_frame(&bad, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
+            bad = params;
+            bad.precision = (mb_precision)9;
             CHECK(mb_render_frame(&bad, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
             bad = params;
             bad.width = 0;

@@ -48,6 +48,14 @@ def main() -> int:
         check(iterations[16, 32] == 64, "the view center must be inside the set")
         check(ctx.kernel_name == "scalar", "forced kernel name")
         check(ctx.storage_width >= 64, "padded storage width")
+        check(ctx.precision == "float64", "default precision")
+
+        try:
+            ctx.set_precision("bogus")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("an unknown precision must raise ValueError")
 
         padded_colors = np.zeros((32, ctx.storage_width, 3), dtype=np.uint8)
         padded_iterations = np.zeros((32, ctx.storage_width), dtype=np.int32)
@@ -95,6 +103,18 @@ def main() -> int:
                                            center=(-0.5, 0.0), kernel="scalar")
         check(np.array_equal(one_shot, colors), "one-shot API matches the context API")
 
+        ctx.set_precision("float32")
+        check(ctx.precision == "float32", "precision setter")
+        fast_colors, fast_iterations = ctx.render(colors=True, iterations=True)
+        check(fast_iterations[16, 32] == 64, "the float32 view center must be inside the set")
+        one_shot_fast = me.render_frame(64, 32, max_iterations=64, threads=2, zoom=1.0,
+                                                center=(-0.5, 0.0), kernel="scalar",
+                                                precision="float32")
+        check(np.array_equal(one_shot_fast, fast_colors),
+              "float32 one-shot API matches the context API")
+        ctx.set_precision("float64")
+        check(ctx.precision == "float64", "precision can be switched back")
+
     # Video export uses the optional mandelbrot_explorer_video library.
     with tempfile.TemporaryDirectory() as directory:
         clip = Path(directory) / "clip.mp4"
@@ -104,7 +124,8 @@ def main() -> int:
                                    fps=5.0, duration=1.0, kernel="scalar",
                                    center=(-0.5, 0.0), start_zoom=1.0, end_zoom=2.0)
             me.write_video(still, 64, 64, max_iterations=16, threads=1,
-                                   fps=1.0, duration=1.0, start_zoom=1.5, end_zoom=1.5)
+                                   fps=1.0, duration=1.0, start_zoom=1.5, end_zoom=1.5,
+                                   precision="float32")
         except FileNotFoundError as error:
             print("mandelbrot_explorer_video not available:", error)
             return 3

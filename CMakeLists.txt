@@ -231,6 +231,11 @@ if(BUILD_TESTING)
         set_tests_properties(cli_custom_view PROPERTIES
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
             SKIP_RETURN_CODE 3)
+
+        add_test(NAME cli_float32 COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --precision float32 -o ctest_float32.mp4)
+        set_tests_properties(cli_float32 PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+            SKIP_RETURN_CODE 3)
     endif()
 endif()
 

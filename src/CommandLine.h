@@ -13,6 +13,7 @@ struct RenderConfig {
     double duration_seconds = 10.0;
     std::string output_file = "mandelbrot.mp4";
     std::string kernel = "auto"; // auto, scalar, avx2, avx512, neon
+    std::string precision = "float64"; // float64, float32
     int threads = 0;             // 0 = auto (hardware_concurrency)
     std::string codec = "mp4v";  // mp4v, h264, h265, vp9, av1, mjpg
     int quality = -1;            // 0..100, -1 = encoder default

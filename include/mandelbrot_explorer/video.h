@@ -51,6 +51,10 @@ typedef struct mb_video_params {
     double end_zoom;           /* zoom of the last frame; <= 0 keeps the default
                                 * depth factor (start_zoom * 1.05^280).
                                 * start_zoom == end_zoom renders a static view */
+    /* CPU arithmetic precision (appended after the view fields). Read only when
+     * struct_size covers it; older callers keep MB_FLOAT64. MB_FLOAT32 is
+     * faster but loses coordinate detail at deep zooms. */
+    mb_precision precision;
 } mb_video_params;
 
 /* Renders the animation and writes it to `path`. Returns MB_VIDEO_ERROR when

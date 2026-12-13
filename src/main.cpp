@@ -85,6 +85,9 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
         std::cerr << "Requested kernel '" << config.kernel << "' is not available on this CPU/build.\n";
         return static_cast<int>(ExitStatus::InvalidArgument);
     }
+    if (config.precision == "float32") {
+        mandelbrot.set_precision(Mandelbrot::Precision::Float32);
+    }
     const int fourcc = mandelbrot::video_codec_fourcc(config.codec);
     cv::VideoWriter writer(config.output_file, fourcc, config.fps, cv::Size(config.width, config.height));
     if (!writer.isOpened()) {
@@ -94,7 +97,7 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
     if (config.quality >= 0 && !writer.set(cv::VIDEOWRITER_PROP_QUALITY, static_cast<double>(config.quality))) {
         std::cerr << "Warning: the " << config.codec << " encoder does not support --quality.\n";
     }
-    std::cout << std::format("Video will be saved to {}. Using {} threads. Kernel: {}. Codec: {}.\n", config.output_file, mandelbrot.thread_count(), mandelbrot.kernel_name(), config.codec);
+    std::cout << std::format("Video will be saved to {}. Using {} threads. Kernel: {}. Precision: {}. Codec: {}.\n", config.output_file, mandelbrot.thread_count(), mandelbrot.kernel_name(), config.precision, config.codec);
 
     // Render and encode form a producer/consumer pipeline: the main thread
     // renders frame N+1 into a free buffer while the writer thread encodes frame
@@ -158,6 +161,17 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
     });
 
     const double total_frames = config.fps * config.duration_seconds;
+    if (config.precision == "float32") {
+        // float32 coordinates run out of resolution after roughly 1e4-1e5x;
+        // warn instead of silently producing blocky output.
+        const double final_zoom = mandelbrot::animation_zoom(
+            std::floor(total_frames - 1.0), total_frames, config.animation);
+        if (final_zoom > 1.0e4) {
+            std::cerr << "Warning: float32 precision is only suitable for shallow zooms; this animation "
+                      << "reaches zoom " << final_zoom
+                      << ". Use --precision float64 to avoid artifacts.\n";
+        }
+    }
     double zoom = NAN;
     double render_speed = 0.0;
     double progress_update_elapsed = 0;
