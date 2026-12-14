@@ -1,4 +1,5 @@
 #include "MandelbrotKernel.h"
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <immintrin.h>
@@ -104,12 +105,6 @@ void render_row_perturbation_avx2(const PerturbationRowContext& context) {
 // perturbation step. Glitched groups are re-rendered by the scalar BLA kernel,
 // so the result never depends on how pixels are packed into lanes.
 void render_row_perturbation_bla_avx2(const PerturbationRowContext& context) {
-    if (context.sa != nullptr) {
-        // Series approximation is implemented in the scalar prototype first;
-        // keep the result exact by using it for the whole row.
-        render_row_perturbation_bla(context);
-        return;
-    }
     if (context.bla == nullptr || context.reference_points <= context.max_iterations ||
         context.reference_points <= 1 || context.x_end - context.x_begin < 4) {
         render_row_perturbation_bla(context);
@@ -124,6 +119,10 @@ void render_row_perturbation_bla_avx2(const PerturbationRowContext& context) {
     const double row_imag =
         context.center_low_imag + ((context.row - (context.height / 2)) * context.delta);
     const __m256d dci = _mm256_set1_pd(row_imag);
+    const bool use_sa = context.sa != nullptr && context.sa->term_count > 0 &&
+                        context.sa->skip_iterations >= 1 &&
+                        context.sa->skip_iterations < context.reference_points &&
+                        context.sa->skip_iterations < context.max_iterations;
 
     int col = context.x_begin;
     for (; col + 3 < context.x_end; col += 4) {
@@ -140,6 +139,53 @@ void render_row_perturbation_bla_avx2(const PerturbationRowContext& context) {
         __m256d active = all_active;
         int iter = 0;
         bool restart_scalar = false;
+
+        if (use_sa) {
+            const mandelbrot::SeriesApproximation& sa = *context.sa;
+            const int terms = std::min(sa.term_count, mandelbrot::max_series_terms);
+            const auto& last = sa.coefficients[static_cast<std::size_t>(terms - 1)];
+            __m256d wr = _mm256_set1_pd(last.real());
+            __m256d wi = _mm256_set1_pd(last.imag());
+            for (int index = terms - 2; index >= 0; --index) {
+                const auto& coefficient = sa.coefficients[static_cast<std::size_t>(index)];
+                const __m256d cr = _mm256_set1_pd(coefficient.real());
+                const __m256d ci = _mm256_set1_pd(coefficient.imag());
+                // Same complex multiply/add order as the scalar Horner loop.
+                const __m256d next_r = _mm256_add_pd(
+                    _mm256_sub_pd(_mm256_mul_pd(wr, dcr), _mm256_mul_pd(wi, dci)), cr);
+                const __m256d next_i = _mm256_add_pd(
+                    _mm256_add_pd(_mm256_mul_pd(wr, dci), _mm256_mul_pd(wi, dcr)), ci);
+                wr = next_r;
+                wi = next_i;
+            }
+            const __m256d w_real = _mm256_sub_pd(
+                _mm256_mul_pd(wr, dcr), _mm256_mul_pd(wi, dci));
+            const __m256d w_imag = _mm256_add_pd(
+                _mm256_mul_pd(wr, dci), _mm256_mul_pd(wi, dcr));
+            const int skip = sa.skip_iterations;
+            const __m256d zr = _mm256_add_pd(
+                _mm256_set1_pd(context.reference_real[skip]), w_real);
+            const __m256d zi = _mm256_add_pd(
+                _mm256_set1_pd(context.reference_imag[skip]), w_imag);
+            const __m256d magnitude = _mm256_fmadd_pd(zr, zr, _mm256_mul_pd(zi, zi));
+            const __m256d inside = _mm256_cmp_pd(magnitude, four, _CMP_LT_OQ);
+            if (_mm256_movemask_pd(inside) != 0xF) {
+                // At least one lane is outside the approximation's valid
+                // region (or non-finite); let the scalar BLA kernel decide
+                // per pixel and restart from iter 0 if needed.
+                PerturbationRowContext group = context;
+                group.x_begin = col;
+                group.x_end = col + 4;
+                render_row_perturbation_bla(group);
+                continue;
+            }
+            dzr = w_real;
+            dzi = w_imag;
+            iter = skip;
+            for (int lane = 0; lane < 4; ++lane) {
+                iterations[lane] = iter;
+            }
+        }
 
         while (iter < context.max_iterations) {
             int active_bits = _mm256_movemask_pd(active);

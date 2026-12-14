@@ -383,7 +383,7 @@ void test_series_approximation_matches_scalar() {
     approximated.set_bla_table(table);
     approximated.set_series_approximation(approximation);
     approximated.set_perturbation_enabled(true);
-    CHECK(approximated.set_perturbation_kernel("bla-scalar"));
+    CHECK(approximated.set_perturbation_kernel("bla"));
     approximated.setView(zoom, center_x, center_y);
     const auto actual = render_iterations(approximated, height);
 

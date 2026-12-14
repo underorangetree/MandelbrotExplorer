@@ -32,9 +32,12 @@
 - CUDA 后端新增 `mandelbrot_bla_f64` BLA kernel、驱动 API 缓冲和 PTX 嵌入；
   RTX 5060 下与 CPU 标量 BLA 逐像素一致（含行带）。GPU BLA 为显式 opt-in
   （`--gpu-bla`）；1080p/4K 边界基准中 CPU BLA 仍更快，因此默认保持 CPU BLA。
-- 新增多项式级数近似（SA）原型：`SeriesApproximation` 构建器、标量 BLA 接入、
-  `MB_SERIES_APPROX` 调试开关；默认中心 `1e16`、`maxiter=2000` 时比 AVX2 BLA
-  快约 2×。当前 AVX2/AVX-512/NEON 在 SA 存在时回退标量，GPU 暂不使用 SA。
+- 新增多项式级数近似（SA）原型：`SeriesApproximation` 构建器、标量 BLA 与 AVX2 BLA
+  接入（AVX2 四路 double Horner 求值 + BLA 步进）、`MB_SERIES_APPROX` 调试开关；
+  默认中心 `1e16`、`maxiter=2000` 时比 AVX2 BLA 快约 2×；`maxiter=10000` 的周期 3
+  视角 1080p 视频中 SA+BLA 平均约 1.04 ms/帧。AVX-512/NEON 在 SA 存在时回退标量，
+  GPU 暂不使用 SA。`tools/compare_frame_times.py --sa` 支持把 direct/BLA/SA 三路耗时
+  画在同一张对比图中。
 - BLA 路径新增 glitch 检测（`|Z+z|^2 < 1e-8 |Z|^2`）并回退直接 double；真正的多参考
   rebasing 仍待实现。
 - `--end-zoom` 上限提高到 `1e300`；极深缩放时 `animation_zoom` 使用 log 空间回退，避免

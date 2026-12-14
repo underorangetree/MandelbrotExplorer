@@ -12,7 +12,7 @@ videos, CSVs, SVGs and PNGs belong in the ignored `artifacts/` directory.
 | `precision_table.py` | Generate the FP32/FP64 coordinate-resolution table | Writes `docs/precision.md`; `--check` validates float32 values against `mb_float32_min_step_ulps` |
 | `precision_compare.py` | Compare float32 and float64 CPU renders at several zooms | Manual diagnostic, not a CI gate |
 | `frame_time_chart.py` | Plot a `--frame-times` CSV as a frame-vs-render-time SVG | Python standard library only |
-| `compare_frame_times.py` | Merge pure-direct and BLA timing CSVs into one log-scale comparison chart | Python standard library only |
+| `compare_frame_times.py` | Merge pure-direct, BLA, and optional SA+BLA timing CSVs into one log-scale comparison chart | Python standard library only |
 | `maxiter_summary.py` | Summarize direct-vs-BLA time and speedup across several `maxiter` levels | Python standard library only |
 
 ## Timing workflow
@@ -43,6 +43,19 @@ MandelbrotExplorer ... --frame-times auto.csv -o auto.mp4
 python tools/compare_frame_times.py \
   --direct direct.csv --auto auto.csv --bla-zoom 2.3456e12 \
   --csv compare.csv --svg compare.svg
+```
+
+Three-way comparison with the series-approximation prototype (pass the SA
+frame-times CSV with `--sa`; `--sa-zoom` defaults to `--bla-zoom`):
+
+```bash
+MandelbrotExplorer ... --force-direct --frame-times direct.csv -o direct.mp4
+MandelbrotExplorer ... --frame-times bla.csv -o bla.mp4
+MB_SERIES_APPROX=1 MB_SERIES_APPROX_EPS=1e-8 \
+  MandelbrotExplorer ... --frame-times sa.csv -o sa.mp4
+python tools/compare_frame_times.py \
+  --direct direct.csv --auto bla.csv --sa sa.csv \
+  --bla-zoom 1e14 --csv compare.csv --svg compare.svg
 ```
 
 Multiple `maxiter` levels:

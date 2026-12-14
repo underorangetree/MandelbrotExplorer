@@ -104,8 +104,8 @@ MPFR/GMP，Windows 复制 vcpkg DLL，macOS 使用 Homebrew 的 `mpfr`/`gmp`。�
 
 - **真正的多参考 rebasing**：当前 glitch 只回退到直接 double，尚未按 glitch 重新计算
   高精度参考轨道；极深视角仍可能出现块状伪影；
-- **SA 的 SIMD/GPU 与自动策略**：当前只有标量原型；AVX2/AVX-512/NEON 在 SA 存在时
-  回退标量 BLA，GPU BLA 暂不使用 SA；
+- **SA 的 AVX-512/NEON/GPU 与自动策略**：当前已接入标量 BLA 与 AVX2 BLA；
+  AVX-512/NEON 在 SA 存在时回退标量 BLA，GPU BLA 暂不使用 SA；
 - **C ABI / Python 的高精度字符串中心 API**：目前只有 CLI 和 C++ 核心接口；库调用者仍使用
   `double` 中心；
 - **逐像素变精度**：不打算实现，精度按序列固定，必要时按帧切换；
@@ -165,7 +165,9 @@ a_{k,n+1}=2Z_n a_{k,n}+\sum_{i=1}^{k-1}a_{i,n}a_{k-i,n}
 - 默认要求 `skip >= max(32, maxiter/16)`，避免边界视角只有几十步时反而变慢；
 - 每像素用 Horner 法求 `w(skip)`，检查 `|Z_skip + w|^2 < 4`；不满足则从 0 重新
   跑普通 perturb/BLA（防止 SA 跳过提前逃逸）；
-- 原型只在标量 BLA 内核中接入；AVX2/AVX-512/NEON 检测到 SA 时回退标量 BLA；
+- 原型在标量 BLA 与 AVX2 BLA 内核中接入；AVX2 用四路 double 同时执行 Horner 求值
+  和后续 BLA 步进，任一路 `|Z_skip + w|^2 >= 4` 或非有限时，该 4 像素组回退标量 BLA
+  逐像素判定；AVX-512/NEON 检测到 SA 时回退标量 BLA；
   `--gpu-bla` 在 SA 存在时自动走 CPU。
 
 调试开关：
@@ -175,7 +177,9 @@ MB_SERIES_APPROX=1 MB_SERIES_APPROX_EPS=1e-8 MB_SERIES_APPROX_TERMS=6 \
   ./build/linux-gcc/strategy_benchmark perf 640 360 2000 3 1e16 <center> ...
 ```
 
-首轮结果（640×360，`maxiter=2000`，单线程，默认中心 `1e16`）：
+基准结果：
+
+640×360，`maxiter=2000`，单线程，默认中心 `1e16`：
 
 | 策略 | 时间 |
 |---|---:|
@@ -183,12 +187,26 @@ MB_SERIES_APPROX=1 MB_SERIES_APPROX_EPS=1e-8 MB_SERIES_APPROX_TERMS=6 \
 | AVX2 BLA | 5.92 ms |
 | SA + scalar BLA | **2.99 ms** |
 
-该视角 SA skip 为 1999，误差约 `2e-29`；比 AVX2 BLA 快约 2×。边界 `c=i` 在
-`maxiter=2000` 下 SA skip 只有约 41，被最小 skip 门槛拒绝；`maxiter=256` 时
-skip≈41，64×64 SA+BLA 相对标量扰动仍为 100% exact。
+该视角 SA skip 为 1999，误差约 `2e-29`。边界 `c=i` 在 `maxiter=2000` 下 SA skip
+只有约 41，被最小 skip 门槛拒绝；`maxiter=256` 时 skip≈41，64×64 SA+BLA 相对标量
+扰动仍为 100% exact。
 
-限制：尚未 SIMD 化/GPU 化；视频只构建最深视角的 SA，跨很宽缩放区间时浅层扰动帧
-需要抽查准确性；`epsilon`/最小 skip 仍需更多视角扫描。
+640×360，`maxiter=10000`，单线程，周期 3 抛物点 `-1.7548776662466927,0`、`1e16`：
+
+| 策略 | 时间 |
+|---|---:|
+| direct float64 | 766.15 ms |
+| AVX2 BLA | 1903.12 ms |
+| AVX2 SA+BLA | **0.65 ms** |
+
+该视角 SA skip 为 9999，误差约 `2.9e-96`，SA+BLA 比 AVX2 BLA 快约 2900×。
+1920×1080、600 帧、`maxiter=10000`（`1e14 -> 1e20`）视频中三种策略平均帧耗时
+分别为 direct 511.8 ms、BLA 2117.2 ms、SA+BLA 1.04 ms，三份视频逐字节一致；
+`tools/compare_frame_times.py --sa` 可将三路耗时画在同一张对数图中。
+
+限制：SA 目前只 SIMD 化到 AVX2，AVX-512/NEON/GPU 尚未实现；视频只构建最深视角
+的 SA，跨很宽缩放区间时浅层扰动帧需要抽查准确性；`epsilon`/最小 skip 仍需更多视角扫描。
+
 ## 固定精度还是变精度
 
 对渲染序列建议**固定精度**：
