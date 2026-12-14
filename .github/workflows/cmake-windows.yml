@@ -65,7 +65,11 @@ jobs:
         $name = "MandelbrotExplorer-0.7.0-windows-x64"
         $stage = "dist/stage/$name"
         cmake --install build --config Release --prefix $stage
-        Copy-Item "$env:OPENCV_BIN\*.dll" "$stage\bin" -Force
+        # The choco package ships release and debug DLLs; only the release set
+        # is needed at runtime.
+        Get-ChildItem "$env:OPENCV_BIN\*.dll" |
+          Where-Object { $_.Name -notmatch 'd\.dll$' } |
+          Copy-Item -Destination "$stage\bin" -Force
         foreach ($dll in "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll",
                          "vcruntime140.dll", "vcruntime140_1.dll", "concrt140.dll") {
           $src = Join-Path $env:WINDIR "System32\$dll"
@@ -76,6 +80,15 @@ jobs:
         Copy-Item -Path packaging/windows/RUNNING.txt -Destination "$stage\RUNNING.txt" -Force
         New-Item -ItemType Directory "$stage\docs" -Force | Out-Null
         Copy-Item -Path docs/precision.md, docs/c-api.md -Destination "$stage\docs" -Force
+        # Smoke-test the staged package without the OpenCV bin on PATH so a
+        # missing runtime DLL is detected here rather than by users.
+        $savedPath = $env:PATH
+        $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -and $_ -ne $env:OPENCV_BIN }) -join ';'
+        & "$stage\bin\MandelbrotExplorer.exe" --version
+        if ($LASTEXITCODE -ne 0) { throw "packaged executable failed to start" }
+        & "$stage\bin\MandelbrotExplorer.exe" -s 64x64 --maxiter 8 --fps 2 --duration 1 -o "$env:TEMP\package_test.mp4"
+        if ($LASTEXITCODE -ne 0) { throw "packaged executable failed to render" }
+        $env:PATH = $savedPath
         New-Item -ItemType Directory dist -Force | Out-Null
         Compress-Archive -Path $stage -DestinationPath "dist/$name.zip" -CompressionLevel Optimal
         tar -czf "dist/$name.tar.gz" -C dist/stage $name
