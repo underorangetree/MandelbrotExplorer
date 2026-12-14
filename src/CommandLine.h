@@ -20,6 +20,11 @@ struct RenderConfig {
     std::string codec = "mp4v";  // mp4v, h264, h265, vp9, av1, mjpg
     int quality = -1;            // 0..100, -1 = encoder default
     mandelbrot::ZoomAnimation animation; // defaults reproduce the original animation
+    // Full-precision decimal center text. `animation.center_x/y` hold the
+    // rounded double used by the direct kernels; the high-precision reference
+    // orbit path preserves these strings.
+    std::string center_x_text = mandelbrot::animation_center_x_text;
+    std::string center_y_text = mandelbrot::animation_center_y_text;
 };
 
 // Parses command-line arguments into config.

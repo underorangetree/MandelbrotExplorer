@@ -1,3 +1,13 @@
+MandelbrotExplorer application packages built with the optional high-precision
+deep-zoom path include or dynamically link MPFR (https://www.mpfr.org/) and GMP
+(https://gmplib.org/), both distributed under the GNU Lesser General Public
+License v3.0 or later (https://www.gnu.org/licenses/lgpl-3.0.html). Their source
+code is available from those project sites. Windows/Linux packages bundle the
+libraries; macOS packages use Homebrew mpfr/gmp. The Python wheel does not bundle
+MPFR/GMP.
+
+===========================================================================================
+
 MandelbrotExplorer Python wheels bundle the Vulkan Loader
 (libvulkan.so.1 on Linux, vulkan-1.dll on Windows):
 Copyright (c) 2015-2026 The Khronos Group Inc.

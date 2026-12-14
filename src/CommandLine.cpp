@@ -28,7 +28,7 @@ constexpr double max_fps = 1000.0;
 constexpr double min_duration = 0.001;
 constexpr double max_duration = 86400.0;
 constexpr double min_zoom = 1e-12;
-constexpr double max_zoom = 1e12;
+constexpr double max_zoom = 1e300;
 constexpr double min_center = -10.0;
 constexpr double max_center = 10.0;
 
@@ -112,7 +112,8 @@ void print_usage(const char* program) {
               << "  --device <index>       GPU device index for gpu/vulkan/cuda/auto, -1 = default (default: " << defaults.device << ")\n"
               << "  --codec <name>         Set video codec: mp4v|h264|h265|vp9|av1|mjpg (default: " << defaults.codec << ")\n"
               << "  --quality <value>      Set encoder quality 0-100 (default: " << defaults.quality << ", encoder default)\n"
-              << "  --center <X,Y>         Set the animation center (default: " << defaults.animation.center_x << ',' << defaults.animation.center_y << ")\n"
+              << "  --center <X,Y>         Set the animation center (default: " << defaults.animation.center_x << ',' << defaults.animation.center_y
+              << "); decimal strings keep full precision for deep zooms\n"
               << "  --start-zoom <value>   Set the zoom of the first frame (default: " << defaults.animation.start_zoom << ")\n"
               << "  --end-zoom <value>     Set the zoom of the last frame (default: start-zoom * 1.05^280; equal to\n"
               << "                         start-zoom for a static video)\n";
@@ -243,6 +244,8 @@ auto parse_command_line(std::span<char* const> args, RenderConfig& config) -> st
                     }
                     config.animation.center_x = *center_x;
                     config.animation.center_y = *center_y;
+                    config.center_x_text = value.substr(0, comma);
+                    config.center_y_text = value.substr(comma + 1);
                     break;
                 }
                 case 12: {
@@ -305,6 +308,14 @@ auto parse_command_line(std::span<char* const> args, RenderConfig& config) -> st
     if (config.fps * config.duration_seconds < 1.0) {
         std::cerr << "FPS * duration must be at least 1 frame, got: " << config.fps * config.duration_seconds << "\n";
         return ExitStatus::InvalidArgument;
+    }
+    if (config.animation.end_zoom <= 0.0) {
+        const double default_end = mandelbrot::default_end_zoom(config.animation.start_zoom);
+        if (!std::isfinite(default_end) || default_end <= 0.0) {
+            std::cerr << "The default end zoom overflows for --start-zoom " << config.animation.start_zoom
+                      << "; please pass an explicit --end-zoom.\n";
+            return ExitStatus::InvalidArgument;
+        }
     }
     return std::nullopt;
 }

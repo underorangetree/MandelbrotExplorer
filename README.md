@@ -14,6 +14,7 @@
 - 🚀 运行时分派的 SIMD 加速 – 启动时按运行 CPU 自动选择标量 / AVX2 / AVX-512（x86）/ NEON（ARM）内核，每次迭代同时处理多个像素点。
 - ⚡ 可选 float32 内层计算 – `--precision float32` 让每个 SIMD 向量容纳两倍像素（吞吐通常提升 1.3–2×），适合浅层缩放；默认 float64。
 - 🎮 可选 Vulkan/CUDA GPU 后端 – `--backend gpu|vulkan|cuda|auto` 用计算着色器/内核渲染，CPU 内核作为回退；支持 `--device` 多 GPU 选择与显存受限时的行带分块；消费级显卡的 FP64 很慢时会自动警告/回退。
+- 🔬 可选高精度深缩放 – 超过 `double` 坐标分辨率时，用 Boost.Multiprecision `mpfr_float` 计算参考轨道，再以 `double` 偏移量做扰动迭代（`-DMANDELBROT_EXPLORER_WITH_HP=ON`；见 [docs/high-precision.md](docs/high-precision.md)）。
 - 🧵 多线程渲染 – 线程池配合按行的原子任务窃取，动态均衡各行的负载。
 - 🎨 彩色可视化 – 采用近似 <6000K 黑体辐射颜色映射。
 - 🎥 视频导出 – 生成 MP4 视频，支持平滑缩放动画。
@@ -36,6 +37,8 @@
 消费级 GPU 的 FP64 吞吐通常远低于 FP32，默认 `float64` 时 `auto` 可能选择 CPU；需要 GPU
 渲染时加 `--precision float32`（仅适合浅层缩放）。Windows/Linux 包自带运行库，macOS 包使用
 Homebrew 的 OpenCV 与 MoltenVK；Linux 包的 glibc 符号下限记录在包内 `glibc_requirement.txt`。
+`0.7.0` 发布包尚未包含高精度深缩放（该功能在 0.7.0 tag 之后加入）；需要时按下方
+「启用高精度中心与参考轨道」从源码构建。后续发布包会启用并捆绑/依赖 MPFR/GMP。
 解压后运行 `bin/MandelbrotExplorer`（Windows 为 `bin\MandelbrotExplorer.exe`）。
 
 ### Python
@@ -131,6 +134,33 @@ CUDA 后端在构建期用 nvcc 将内核编译为 PTX 并嵌入二进制，运�
 `nvcuda.dll`/`libcuda.so.1` 动态加载 CUDA Driver API，因此**不需要 cudart 运行库**，只需要 NVIDIA
 驱动。PTX 默认目标为 `compute_75`，可用 `-DMANDELBROT_CUDA_PTX_ARCH=compute_XX` 覆盖。
 
+### 启用高精度中心与参考轨道（可选）
+
+超过 `double` 坐标分辨率的深缩放需要高精度参考轨道。该功能默认关闭；启用后 CLI 使用
+**Boost.Multiprecision 的 `mpfr_float` 后端**（MPFR/GMP），核心库和 C ABI 仍然不链接 MPFR：
+
+```bash
+# Windows（vcpkg）
+vcpkg install boost-multiprecision:x64-windows mpfr:x64-windows
+cmake --preset windows-msvc-vs2026 -DMANDELBROT_EXPLORER_WITH_HP=ON
+cmake --build --preset windows-msvc-vs2026-release
+
+# Linux
+sudo apt install libboost-dev libmpfr-dev libgmp-dev
+cmake --preset linux-gcc -DMANDELBROT_EXPLORER_WITH_HP=ON
+cmake --build --preset linux-gcc-release
+
+# macOS
+brew install boost mpfr gmp
+cmake --preset macos-brew -DMANDELBROT_EXPLORER_WITH_HP=ON
+cmake --build --preset macos-brew-release
+```
+
+启用后 `--center` 的十进制字符串会保留完整有效数字，启动时按最深视角计算一条参考轨道；
+`float64` 坐标间距低于 4 ULP 的帧改用 CPU 扰动渲染。参考轨道长度等于 `--maxiter`，当前动画
+中心固定，因此整段视频只需计算一次。C ABI/Python 的高精度字符串中心 API 尚未提供。
+设计、限制和测试见 [docs/high-precision.md](docs/high-precision.md)。
+
 ## 从源码安装
 
 构建完成后可安装 CLI、共享库、头文件与 CMake 包：
@@ -177,7 +207,8 @@ Windows 上用 vcpkg 预设构建时，OpenCV 运行库（含其第三方依赖�
 --device <index>      GPU 设备索引（默认 -1 = MB_GPU_DEVICE/MB_CUDA_DEVICE 或自动选择）
 --codec <name>        输出编码器：mp4v|h264|h265|vp9|av1|mjpg（默认 mp4v）
 --quality <value>     编码质量 0-100（默认 -1，即编码器默认值）
---center <X,Y>        动画/视角中心（默认 -0.743644,0.131826，海马谷深焦点）
+--center <X,Y>        动画/视角中心（默认 -0.743644,0.131826，海马谷深焦点）；
+                      十进制字符串保留完整有效数字（HP 构建的深缩放需要）
 --start-zoom <value>  起始缩放（默认 0.8）
 --end-zoom <value>    结束缩放（默认 = 起始缩放 × 1.05^280；与起始相等即静态视角）
 ```
@@ -189,7 +220,7 @@ MandelbrotExplorer -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
 
 参数会被校验：宽/高 `[1, 32768]`、`--maxiter` `[1, 1000000]`、`--fps` `[0.001, 1000]`、
 `--duration` `[0.001, 86400]`、`--threads` `[0, 1024]`、`--quality` `[0, 100]`、`--device` `[-1, 255]`、`--center` 坐标
-`[-10, 10]`、`--start-zoom`/`--end-zoom` `[1e-12, 1e12]`，`--codec` 限
+`[-10, 10]`、`--start-zoom`/`--end-zoom` `[1e-12, 1e300]`，`--codec` 限
 `mp4v|h264|h265|vp9|av1|mjpg`，`--precision` 限 `float64|float32`，`--backend` 限
 `cpu|gpu|vulkan|cuda|auto`，且 `FPS × 时长 ≥ 1` 帧；非法输入会打印错误并退出。
 编码器是否可用取决于 OpenCV 的构建（FFmpeg 后端）；打不开时会报错退出，
@@ -356,6 +387,11 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
   float32 坐标，在相邻像素落到同一 float（0 ULP）或间距小于 2 ULP 时打印警告；深缩放请用
   `float64` 或减小 `--end-zoom`。不同中心量级/分辨率的完整对照表见
   [docs/precision.md](docs/precision.md)。
+- 超过 `double` 坐标分辨率的深缩放需要 `-DMANDELBROT_EXPLORER_WITH_HP=ON`（Boost.Multiprecision
+  `mpfr_float` + MPFR/GMP）；未启用时 CLI 会明确报错而不是静默降级。当前扰动路径是标量 CPU，
+  使用 double 偏移，实际可靠到约 `1e30`；更深的视角需要 double-double/高精度偏移（尚未实现）。
+  也尚未实现 glitch 检测/rebasing、级数近似与 SIMD/GPU 扰动；C ABI/Python 也还没有高精度字符串
+  中心 API。细节见 [docs/high-precision.md](docs/high-precision.md)。
 - Vulkan/CUDA 后端当前是 GPU-only + CPU 回退，没有 CPU+GPU 混合调度；对低迭代/浅缩放场景，
   GPU 传输与回读开销可能使其不如 CPU。
 - 消费级 GPU 的 FP64 吞吐通常远低于 FP32（实测比例因卡而异）；`--backend auto` 会在比例低于
@@ -386,6 +422,8 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 第三方依赖：[OpenCV](https://opencv.org/)（Apache-2.0 许可证），发布二进制时请一并保留其许可声明。
 可选 GPU 后端使用 Vulkan Headers/Loader（Apache-2.0）；`glslang` 仅在重新生成 SPIR-V 时需要。
 CUDA 后端构建时需要 NVIDIA CUDA Toolkit（遵循 NVIDIA 的许可），运行期只需要 NVIDIA 驱动。
+可选高精度深缩放使用 MPFR/GMP（LGPL-3.0-or-later）；应用发布包会在
+`THIRD_PARTY_NOTICES.txt` 中附带说明和项目链接。
 Python wheel 内含 `THIRD_PARTY_NOTICES.txt`（Vulkan loader 的 Apache-2.0 文本）。
 
 变更记录见 [CHANGELOG.md](CHANGELOG.md)，通往 1.0 的计划见 [ROADMAP.md](ROADMAP.md)。

@@ -6,11 +6,12 @@ Run:
     bin\MandelbrotExplorer.exe -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
 
 The CLI defaults to --backend auto: it tries CUDA (if built), then Vulkan, and
-falls back to the CPU. This release package includes the Vulkan backend and
-vulkan-1.dll; CUDA is not included. On consumer GPUs float64 may fall back to
-the CPU by the FP64 policy; use --precision float32 for GPU preview/export.
+falls back to the CPU. This release package includes the Vulkan backend,
+vulkan-1.dll, and the high-precision deep-zoom path (bundled MPFR/GMP); CUDA is
+not included. On consumer GPUs float64 may fall back to the CPU by the FP64
+policy; use --precision float32 for GPU preview/export.
 
-The OpenCV runtime and the Visual C++ runtime DLLs are bundled in bin\.
+The OpenCV runtime, MPFR/GMP and the Visual C++ runtime DLLs are bundled in bin\.
 Library users: the C ABI/video DLLs, headers and CMake package files are under
 bin\, include\ and lib\cmake\.
 

@@ -1,5 +1,7 @@
 # FP32 / FP64 精度与深度对照表
 
+> 超过 `double` 的深缩放路径见 [高精度中心与参考轨道](high-precision.md)。
+
 本文回答两个不同的问题：
 
 1. **坐标分辨率**：在当前中心和分辨率下，float32 / float64 的相邻像素坐标还能不能区分？
@@ -136,5 +138,7 @@ python tools/precision_compare.py --width 640 --height 360 --max-iterations 1000
 - 表 A 只描述**坐标分辨率**；f64 的迭代舍入和边界混沌可能在更浅的深度就开始影响像素。
   可以用 `mpmath` 对少量边界像素做 50 位参考迭代，作为 f64 的实测补充（尚未加入仓库）。
 - 表 C 依赖具体视角的边界密度与 `maxiter`；换视角/提高 maxiter 后比例会变化，但趋势一致。
-- 0.8 的 double-single / 扰动 + 系列近似会在同一框架下扩展这张表；当前 f64 仍是导出精度。
+- 超过 f64 的深缩放见 [高精度中心与参考轨道](high-precision.md)：可选 HP 构建使用
+  Boost.Multiprecision `mpfr_float` 参考轨道 + `double` 扰动；glitch/rebasing、级数近似与
+  double-single 仍在计划中。当前 f64 仍是默认导出精度。
 - 运行时请以 `float32_min_step_ulps` 的警告为准；本文表格用于选型和文档，不替代实际检查。

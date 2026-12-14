@@ -140,7 +140,110 @@ auto Mandelbrot::float32_min_step_ulps() const -> double {
     return minimum;
 }
 
+auto Mandelbrot::float64_min_step_ulps() const -> double {
+    double minimum = std::numeric_limits<double>::infinity();
+    const auto scan = [&minimum](const double* values, int count) {
+        for (int index = 1; index < count; ++index) {
+            double low = values[index - 1];
+            double high = values[index];
+            if (low == high) {
+                minimum = 0.0;
+                return;
+            }
+            if (high < low) {
+                std::swap(low, high);
+            }
+            const double next = std::nextafter(low, std::numeric_limits<double>::infinity());
+            const double ulp = next - low;
+            if (ulp > 0.0) {
+                minimum = std::min(minimum, (high - low) / ulp);
+            }
+        }
+    };
+    scan(r_data.get(), width);
+    if (minimum == 0.0) {
+        return 0.0;
+    }
+    scan(i_data.get(), height);
+    return minimum;
+}
+
+void Mandelbrot::render_perturbation_tile(int row_index, int x_begin, int x_end) {
+    const mandelbrot::ReferenceOrbit& orbit = *reference_orbit_;
+    const int orbit_points = static_cast<int>(orbit.size());
+    const double row_offset = (row_index - (height / 2)) * delta;
+    const double center_real = orbit_points >= 2 ? orbit.real[1] : orbit.center_high_real;
+    const double center_imag = orbit_points >= 2 ? orbit.imag[1] : orbit.center_high_imag;
+    uint8_t* const row_color = color_output_ != nullptr
+        ? color_output_ + (static_cast<size_t>(row_index) * color_step_)
+        : nullptr;
+    std::int32_t* const row_iterations = iteration_output_ != nullptr
+        ? reinterpret_cast<std::int32_t*>(
+              iteration_output_ + (static_cast<size_t>(row_index) * iteration_step_))
+        : nullptr;
+
+    for (int col = x_begin; col < x_end; ++col) {
+        const double delta_real = orbit.center_low_real + ((col - (requested_width / 2)) * delta);
+        const double delta_imag = orbit.center_low_imag + row_offset;
+        double dzr = 0.0;
+        double dzi = 0.0;
+        int iter = 0;
+
+        while (iter < max_iterations) {
+            const double zr = orbit.real[iter] + dzr;
+            const double zi = orbit.imag[iter] + dzi;
+            if ((zr * zr) + (zi * zi) >= 4.0) {
+                break;
+            }
+
+            if (iter + 1 >= orbit_points) {
+                // No Z_{n+1} is stored; switch to direct double iteration
+                // starting at the current absolute position.
+                const double cr = center_real + delta_real;
+                const double ci = center_imag + delta_imag;
+                double next_zr = zr;
+                double next_zi = zi;
+                while (iter < max_iterations && (next_zr * next_zr) + (next_zi * next_zi) < 4.0) {
+                    const double zr2 = next_zr * next_zr;
+                    const double zi2 = next_zi * next_zi;
+                    next_zi = (2.0 * next_zr * next_zi) + ci;
+                    next_zr = zr2 - zi2 + cr;
+                    ++iter;
+                }
+                break;
+            }
+
+            const double two_zr = 2.0 * orbit.real[iter];
+            const double two_zi = 2.0 * orbit.imag[iter];
+            double next_dzr = std::fma(two_zr, dzr, delta_real);
+            next_dzr = std::fma(-two_zi, dzi, next_dzr);
+            next_dzr = std::fma(dzr, dzr, next_dzr);
+            next_dzr = std::fma(-dzi, dzi, next_dzr);
+            double next_dzi = std::fma(two_zr, dzi, delta_imag);
+            next_dzi = std::fma(two_zi, dzr, next_dzi);
+            next_dzi = std::fma(2.0 * dzr, dzi, next_dzi);
+            dzr = next_dzr;
+            dzi = next_dzi;
+            ++iter;
+        }
+
+        if (row_iterations != nullptr) {
+            row_iterations[col] = iter;
+        }
+        if (row_color != nullptr) {
+            uint8_t* const pixel_ptr = row_color + (col * 3);
+            pixel_ptr[0] = color_map[iter][0];
+            pixel_ptr[1] = color_map[iter][1];
+            pixel_ptr[2] = color_map[iter][2];
+        }
+    }
+}
+
 void Mandelbrot::render_tile(int row_index, int x_begin, int x_end) {
+    if (perturbation_enabled_ && reference_orbit_ != nullptr && !reference_orbit_->empty()) {
+        render_perturbation_tile(row_index, x_begin, x_end);
+        return;
+    }
     uint8_t* const row_color = color_output_ != nullptr
         ? color_output_ + (static_cast<size_t>(row_index) * color_step_)
         : nullptr;
@@ -203,7 +306,8 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
     color_step_ = targets.bgr_stride;
     iteration_output_ = reinterpret_cast<uint8_t*>(targets.iterations);
     iteration_step_ = targets.iterations_stride;
-    if (backend_ != nullptr && !backend_failed_) {
+    const bool use_perturbation = perturbation_enabled_ && has_reference_orbit();
+    if (!use_perturbation && backend_ != nullptr && !backend_failed_) {
         const bool single = precision_ == Precision::Float32;
         const void* const i_base = single ? static_cast<const void*>(i_data_f.get())
                                           : static_cast<const void*>(i_data.get());

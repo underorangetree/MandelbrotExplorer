@@ -5,6 +5,20 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 可选高精度深缩放（`-DMANDELBROT_EXPLORER_WITH_HP=ON`）：CLI `--center` 保留十进制字符串，
+  使用 Boost.Multiprecision 的 `mpfr_float` 后端（MPFR/GMP）按最深视角计算参考轨道；`float64`
+  坐标间距不足 4 ULP 的帧改用标量 CPU 扰动。参考轨道只依赖普通 `double` 数组，核心库与 C ABI
+  不链接 MPFR。
+- `Mandelbrot::float64_min_step_ulps()`：与 float32 诊断对应，报告相邻 double 坐标的 ULP 间距。
+- `--end-zoom` 上限提高到 `1e300`；极深缩放时 `animation_zoom` 使用 log 空间回退，避免
+  `end_zoom / start_zoom` 溢出。
+
+### 变更
+
+- C ABI/Python 的高精度字符串中心 API 尚未提供；库调用者仍使用 `double` 中心。
+
 ## [0.7.0] - 2026-12-14
 
 ### 新增

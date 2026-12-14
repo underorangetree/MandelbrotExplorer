@@ -13,6 +13,9 @@ A single executable with runtime-dispatched SIMD (scalar / AVX2 / NEON) and mult
 - Optional: vcpkg (the Windows presets use it to provide OpenCV)
 - Optional GPU backend: Vulkan 1.2 headers + loader (`vulkan-headers`, `vulkan-loader` in vcpkg)
 - Optional CUDA backend: NVIDIA CUDA Toolkit (nvcc) at build time; runtime uses only the NVIDIA driver
+- Optional high-precision deep zoom: Boost.Multiprecision headers + MPFR/GMP
+  (vcpkg: `boost-multiprecision mpfr`; Linux: `libboost-dev libmpfr-dev libgmp-dev`;
+  macOS: `brew install boost mpfr gmp`)
 
 ## Build and test
 Prefer the CMake presets in `CMakePresets.json`.
@@ -25,6 +28,14 @@ ctest --test-dir build/windows-msvc-vs2026 -C Release --output-on-failure
 ```
 
 Add `-DMANDELBROT_EXPLORER_WITH_GPU=ON` to the configure step to build the optional Vulkan backend; the CLI then links it. Add `-DMANDELBROT_EXPLORER_WITH_CUDA=ON` for the optional CUDA backend (requires CUDA Toolkit/nvcc; the kernel is embedded as PTX and the driver API is loaded dynamically). Vulkan/CUDA tests and `cli_vulkan`/`cli_cuda` skip when no device/backend is available.
+
+Add `-DMANDELBROT_EXPLORER_WITH_HP=ON` for high-precision center/reference-orbit support
+(Boost.Multiprecision `mpfr_float` + MPFR/GMP). It builds a separate
+`mandelbrot_explorer_hp` static library linked only into the CLI and the
+`high_precision` test; the core and C ABI stay free of MPFR/GMP runtime
+dependencies. The CLI accepts full decimal `--center` strings and uses a
+reference orbit plus scalar CPU perturbation when float64 pixel spacing drops
+below 4 ULP.
 
 Linux (system OpenCV):
 ```
@@ -57,7 +68,8 @@ Before handing off, make sure the build succeeds and `ctest` passes. `cli_small_
 - `include/mandelbrot_explorer/mandelbrot_explorer.h` + `src/MandelbrotC.cpp` - C ABI (`mb_*`) shared library target `mandelbrot_explorer` for FFI callers (Python ctypes, P/Invoke, ...): contexts plus a one-shot `mb_render_frame` parameter API, color (BGR/RGB) and int32 iteration outputs, dependency-free BMP/PNM image writing, cancellation. Handles are opaque, errors are status codes, exceptions never cross the boundary.
 - `src/MandelbrotOpenCV.h` - optional OpenCV adapters (`generate_mat`, `generate_into_mat`) used by the app, tests and benchmark.
 - `include/mandelbrot_explorer/video.h` + `src/MandelbrotVideoC.cpp` - OpenCV-based video export shared library `mandelbrot_explorer_video` (`mb_write_video` with the app's animation); the core `mandelbrot` library stays dependency-free.
-- `src/ViewSequence.h` / `src/VideoCodec.h` - parameterized zoom animation (`ZoomAnimation`: center + start/end zoom, cubic ease, per-frame base derived from the frame count) and codec name -> fourcc mapping used by the app, the benchmark and the video API.
+- `src/ViewSequence.h` / `src/VideoCodec.h` - parameterized zoom animation (`ZoomAnimation`: center + start/end zoom, cubic ease, per-frame base derived from the frame count) and codec name -> fourcc mapping used by the app, the benchmark and the video API. The animation also keeps the default center as full-precision decimal text for deep zooms.
+- `src/HighPrecision.{h,cpp}` - optional Boost.Multiprecision `mpfr_float` (MPFR/GMP) reference-orbit generation; CLI-only. `src/ReferenceOrbit.h` is the plain double-array orbit consumed by the core perturbation path.
 - `cmake/MandelbrotExplorerConfig.cmake.in` - package config template; the install exports `MandelbrotExplorer::mandelbrot_explorer` and (with video) `MandelbrotExplorer::mandelbrot_explorer_video` for `find_package`.
 - `bindings/python/` - ctypes + numpy binding for the C ABI (`selftest.py` is registered as the `python_binding` ctest when a Python interpreter is found); `pyproject.toml`, `stage_libraries.py` and `retag_wheel.py` bundle the native library into platform-tagged wheels; `manylinux_build.sh` builds the Linux wheel inside the manylinux image and `check_version.py` guards releases against version mismatches.
 - `tools/precision_table.py` - generates the FP32/FP64 precision/depth table; `--check` validates its float32 values against `mb_float32_min_step_ulps` (manual check, not a CI gate). `tools/precision_compare.py` - manual f32-vs-f64 boundary-difference script.
@@ -72,7 +84,7 @@ Before handing off, make sure the build succeeds and `ctest` passes. `cli_small_
 - `src/CommandLine.{h,cpp}` - CLI parsing and `RenderConfig`.
 - `src/MandelbrotLimits.h` - single source of truth for dimension/iteration bounds.
 - `src/ExitStatus.h` - process exit codes.
-- `tests/mandelbrot_tests.cpp` - unit and CLI tests; `tests/benchmark.cpp` - benchmark; `tests/c_api_smoke.c` - C ABI smoke test; `tests/gpu_tests.cpp` - GPU/CPU output consistency test for Vulkan and CUDA (skips backends that are unavailable).
+- `tests/mandelbrot_tests.cpp` - unit and CLI tests; `tests/benchmark.cpp` - benchmark; `tests/c_api_smoke.c` - C ABI smoke test; `tests/high_precision_tests.cpp` - HP center/orbit/perturbation tests (only with `MANDELBROT_EXPLORER_WITH_HP=ON`); `tests/gpu_tests.cpp` - GPU/CPU output consistency test for Vulkan and CUDA (skips backends that are unavailable).
 
 ## Conventions and gotchas
 - Comments are in English; identifiers use `lower_snake_case`; 4-space indentation; `#pragma once` in headers; keep the return-type style of the file you are editing.
@@ -86,6 +98,8 @@ Before handing off, make sure the build succeeds and `ctest` passes. `cli_small_
 - Backend failure: when `RenderBackend::render` returns false, `Mandelbrot` records `last_error()`, sets `backend_failed()`, disables the backend for subsequent frames (CPU fallback) until `set_backend` is called again. The CLI warns once; the C ABI exposes `mb_backend_failed`/`mb_backend_error` and Python exposes the matching properties. Do not re-attempt a failed backend on every frame.
 - CUDA: the kernel is compiled to PTX at build time (`nvcc -ptx -arch=compute_75`, configurable via `MANDELBROT_CUDA_PTX_ARCH`) and embedded by `cmake/embed_cuda_ptx.cmake`; `CudaBackend.cpp` loads the CUDA Driver API dynamically and must not link cudart. Runtime needs only the NVIDIA driver. Bump the PTX arch if a future toolkit drops the default target.
 - float32 coordinate accuracy is limited by the ULP at the coordinate magnitude, not by the pixel delta alone: `setView` computes coordinates in double and rounds once to float, and `float32_min_step_ulps()` reports the actual adjacent-coordinate spacing (0 = collapsed, <2 = severe quantization). The CLI uses it to warn at the tightest animation view; `mb_float32_min_step_ulps`/Python `float32_min_step_ulps` expose the same diagnostic. Do not replace this with a fixed zoom threshold.
+- High-precision deep zoom: `--center` keeps the original decimal text; `HighPrecision.cpp` splits it into a double-rounded high part `C_hi` and a residual `C_lo`, computes the reference orbit \(Z_0=0, Z_{n+1}=Z_n^2+C_{hi}\) at MPFR bits chosen from the deepest view (`high_precision_bits`), and `Mandelbrot` consumes only plain double arrays. `Mandelbrot` adds `C_lo` to every pixel offset; this preserves about double-double center precision (~32 decimal digits), so the current double-offset path is reliable to about `1e30`, not `1e300`. `float64_min_step_ulps()` selects the perturbation path below 4 ULP; a perturbed frame bypasses the GPU backend and uses scalar CPU double offsets. The reference orbit starts at `Z_0 = 0` (not the center) so iteration counts match the direct kernels. `--end-zoom` is capped at `1e300` and `animation_zoom` falls back to log-space interpolation only beyond the normal ratio range; the CLI warns above `1e30`.
+- High-precision is optional: `MANDELBROT_EXPLORER_WITH_HP` defaults OFF and only the CLI/tests link `mandelbrot_explorer_hp`; the C ABI and Python wheel must remain MPFR-free. Do not add `<boost/multiprecision/mpfr.hpp>` to core headers. The HP test is registered only when the option is ON; it checks reference-orbit values/escape behavior and compares perturbation with the direct f64 path.
 - Width padding and cropping: the framework pads the width to a multiple of 32 (the widest kernel block is 16 columns for float64 and 32 columns for AVX-512 float32, so 32 stays a safe multiple); `generate()` returns an ROI cropped to the requested width (possibly a non-continuous `cv::Mat`; the video writer handles `step`).
 - Frame buffers: `generate_into(buffer, stride)` needs a BGR8 buffer with `height` rows of at least `storage_width() * 3` bytes (stride in bytes); the OpenCV adapter (`MandelbrotOpenCV.h`) validates `CV_8UC3` targets. `main.cpp` rotates a small pool so the writer thread can encode one frame while the next is being rendered, and never reuses a buffer before its frame has been consumed.
 - Validation: both the CLI and the `Mandelbrot` constructor validate inputs; invalid constructor arguments throw `std::invalid_argument` rather than calling `std::exit`.
@@ -102,12 +116,13 @@ Before handing off, make sure the build succeeds and `ctest` passes. `cli_small_
 - `.github/workflows/cmake-macos.yml` - macOS arm64 (Homebrew OpenCV, `macos-brew` preset).
 - `.github/workflows/gpu.yml` - optional GPU backends: Vulkan built and tested against Mesa lavapipe (software Vulkan, including `gpu_tests` and a benchmark smoke), plus a CUDA compile/C ABI job in the NVIDIA CUDA devel container (no GPU attached; GPU tests skip). CI has **no real GPU**: device-lost handling, real CUDA execution, real drivers and performance baselines are manual/self-hosted checks; do not add jobs that assume a GPU.
 - `.github/workflows/python-wheels.yml` - Linux (manylinux container)/Windows/macOS wheels on tags or manually; attaches them to the GitHub release and publishes to PyPI (Trusted Publishing) for `v*` tags. Linux/Windows wheels are built with `MANDELBROT_EXPLORER_WITH_GPU=ON`: manylinux bundles the Vulkan loader via auditwheel and Windows bundles `vulkan-1.dll` through `stage_libraries.py --vulkan`; macOS wheels stay CPU-only. `manylinux_build.sh` installs `vulkan-devel`/`vulkan-loader` and verifies the linked/bundled loader.
-- CI packaging: platform workflows upload GPU-enabled (Vulkan) `package-*` artifacts on `main` pushes (not PRs); the Python-wheels workflow builds GPU-enabled (Vulkan, macOS MoltenVK) packages on `v*` tags and attaches them to the Release. Its `publish` job depends on `release`, so a packaging/asset failure blocks PyPI. Release notes are auto-generated only when the release is first created; manual edits (e.g. from `CHANGELOG.md`) survive asset re-uploads. See `packaging/README.md`.
+- CI packaging: platform workflows upload GPU-enabled (Vulkan) `package-*` artifacts on `main` pushes (not PRs); the Python-wheels workflow builds GPU-enabled (Vulkan, macOS MoltenVK) packages on `v*` tags and attaches them to the Release. All app package jobs also enable `MANDELBROT_EXPLORER_WITH_HP=ON` (Boost.Multiprecision `mpfr_float` + MPFR/GMP): Linux bundles the libraries through `package_linux_app.sh`, Windows copies the vcpkg DLLs, macOS requires Homebrew `mpfr`/`gmp`. Its `publish` job depends on `release`, so a packaging/asset failure blocks PyPI. Release notes are auto-generated only when the release is first created; manual edits (e.g. from `CHANGELOG.md`) survive asset re-uploads. See `packaging/README.md`.
 
 ## Docs
 - `README.md` is user-facing; keep it in sync when CLI behavior changes.
 - `docs/c-api.md` - C ABI tutorial (Chinese, user-facing); keep it in sync with the headers.
 - `docs/precision.md` - FP32/FP64 precision/depth table; regenerate it with `tools/precision_table.py` when the coordinate formula changes.
+- `docs/high-precision.md` - high-precision center/reference-orbit/perturbation design, dependencies, limitations, and the 0.8 roadmap for glitch handling/series approximation.
 - `CHANGELOG.md` - user-facing release notes (Keep a Changelog); add entries when releasing.
 - `ROADMAP.md` - the plan to 1.0; update the current-status section and release checklists when a version ships.
 - `LICENSE` - MIT.

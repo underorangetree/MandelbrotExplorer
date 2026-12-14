@@ -156,8 +156,23 @@ void test_command_line_success() {
     CHECK(config.output_file == "out.mp4");
     CHECK(config.animation.center_x == -0.5);
     CHECK(config.animation.center_y == 0.5);
+    CHECK(config.center_x_text == "-0.5");
+    CHECK(config.center_y_text == "0.5");
     CHECK(config.animation.start_zoom == 2.0);
     CHECK(config.animation.end_zoom == 1024.0);
+}
+
+void test_command_line_high_precision_center_text() {
+    const std::string x = "-0.743643887037158704752191506114774";
+    const std::string y = "0.131825904205311970493132056385139";
+    RenderConfig config;
+    std::vector<std::string> args = {"prog", "--center", x + "," + y};
+    const auto result = parse(args, config);
+    CHECK(!result.has_value());
+    CHECK(config.center_x_text == x);
+    CHECK(config.center_y_text == y);
+    CHECK(config.animation.center_x == std::stod(x));
+    CHECK(config.animation.center_y == std::stod(y));
 }
 
 void test_command_line_help() {
@@ -225,10 +240,10 @@ void test_command_line_errors() {
         {"prog", "--start-zoom", "0"},
         {"prog", "--start-zoom", "-1"},
         {"prog", "--start-zoom", "abc"},
-        {"prog", "--start-zoom", "1e13"},
+        {"prog", "--start-zoom", "2e300"},
         {"prog", "--end-zoom", "0"},
         {"prog", "--end-zoom", "nan"},
-        {"prog", "--end-zoom", "1e13"},
+        {"prog", "--end-zoom", "2e300"},
         {"prog", "--codec", "bogus"},
         {"prog", "--quality", "101"},
         {"prog", "--quality", "-1"},
@@ -267,8 +282,10 @@ void test_command_line_boundaries_accepted() {
         {"prog", "--center", "10,10"},
         {"prog", "--start-zoom", "1e-12"},
         {"prog", "--start-zoom", "1e12"},
+        {"prog", "--start-zoom", "1e300", "--end-zoom", "1e300"},
         {"prog", "--end-zoom", "1e-12"},
-        {"prog", "--end-zoom", "1e12"}
+        {"prog", "--end-zoom", "1e12"},
+        {"prog", "--end-zoom", "1e300"}
     };
     for (const auto& args : valid) {
         RenderConfig config;
@@ -1079,6 +1096,7 @@ auto main() -> int {
     test_thread_pool();
     test_kernel_selection();
     test_command_line_success();
+    test_command_line_high_precision_center_text();
     test_command_line_help();
     test_command_line_version();
     test_command_line_errors();

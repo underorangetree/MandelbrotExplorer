@@ -70,6 +70,10 @@ target_link_libraries(app PRIVATE MandelbrotExplorer::mandelbrot_explorer_video)
 `mb_float32_min_step_ulps(ctx)` 返回当前视角下相邻 float32 坐标在 ULP 度量下的最小间距：
 `0` 表示相邻像素落到同一个 float（画面块状），小于约 `2` 表示量化明显；`NULL` 返回 -1。
 
+超过 `double` 的深缩放（高精度中心 + 参考轨道 + 扰动）目前只在 CLI 中提供，需要
+`-DMANDELBROT_EXPLORER_WITH_HP=ON`；C ABI/Python 的 `center_x/center_y` 仍是 `double`，
+尚未暴露高精度字符串中心 API。设计见 [high-precision.md](high-precision.md)。
+
 ### GPU
 
 默认 `MB_BACKEND_CPU`；`mb_set_backend(ctx, backend)` 选择 `MB_BACKEND_CPU`、`MB_BACKEND_GPU`

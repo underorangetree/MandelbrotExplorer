@@ -11,6 +11,10 @@ namespace mandelbrot {
 
 inline constexpr double animation_center_x = -0.743643887037158704752191506114774;
 inline constexpr double animation_center_y = 0.131825904205311970493132056385139;
+// The same center as a decimal string: double literals only keep ~16 digits,
+// which is not enough for the high-precision reference orbit at deep zooms.
+inline constexpr const char* animation_center_x_text = "-0.743643887037158704752191506114774";
+inline constexpr const char* animation_center_y_text = "0.131825904205311970493132056385139";
 inline constexpr double animation_start_zoom = 0.8;
 inline constexpr double animation_rate = 1.05;
 inline constexpr double animation_exponent = 280.0;
@@ -47,7 +51,19 @@ inline auto animation_zoom(double frame, double frame_count, const ZoomAnimation
     const double end_zoom = animation.end_zoom > 0.0 ? animation.end_zoom : default_end_zoom(start_zoom);
     const double progress = std::min(frame / (frame_count - 1.0), 1.0);
     const double eased = smoothstep(0.0, 1.0, progress, 1.0);
-    return start_zoom * std::pow(end_zoom / start_zoom, eased);
+    // Preserve the historical expression for ordinary zooms (it is exact for
+    // start_zoom == end_zoom and matches the documented cache/Bezier curve).
+    // Fall back to log-space interpolation only when the direct ratio would
+    // overflow/underflow for very deep zooms (up to 1e300).
+    const double ratio = end_zoom / start_zoom;
+    if (std::isfinite(ratio) && ratio > 0.0) {
+        const double factor = std::pow(ratio, eased);
+        const double result = start_zoom * factor;
+        if (std::isfinite(result) && result > 0.0) {
+            return result;
+        }
+    }
+    return std::exp(std::log(start_zoom) + ((std::log(end_zoom) - std::log(start_zoom)) * eased));
 }
 
 } // namespace mandelbrot

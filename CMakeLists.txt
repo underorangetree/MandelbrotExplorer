@@ -18,6 +18,7 @@ endif()
 option(MANDELBROT_EXPLORER_WITH_VIDEO "Build the OpenCV-based video API and the CLI application" ON)
 option(MANDELBROT_EXPLORER_WITH_GPU "Build the optional Vulkan compute backend" OFF)
 option(MANDELBROT_EXPLORER_WITH_CUDA "Build the optional CUDA compute backend" OFF)
+option(MANDELBROT_EXPLORER_WITH_HP "Build high-precision center/reference orbit support (Boost.Multiprecision mpfr_float + MPFR/GMP)" OFF)
 
 if(MANDELBROT_EXPLORER_WITH_VIDEO)
     find_package(OpenCV REQUIRED COMPONENTS core videoio)
@@ -35,6 +36,7 @@ add_library(mandelbrot_explorer_core STATIC
     src/MandelbrotKernel.h
     src/MandelbrotKernel_scalar.cpp
     src/RenderBackend.h
+    src/ReferenceOrbit.h
     src/ThreadPool.cpp
     src/ThreadPool.h
 )
@@ -162,6 +164,52 @@ if(MANDELBROT_EXPLORER_WITH_CUDA)
     set_target_properties(mandelbrot_explorer_cuda PROPERTIES POSITION_INDEPENDENT_CODE ON)
 endif()
 
+# Optional high-precision reference orbit support. It is a separate static
+# library linked only into the CLI/tests, so the core and the C ABI shared
+# library stay free of MPFR/GMP runtime dependencies.
+if(MANDELBROT_EXPLORER_WITH_HP)
+    find_path(MANDELBROT_BOOST_INCLUDE_DIR boost/multiprecision/mpfr.hpp
+        HINTS /opt/homebrew/opt/boost/include /usr/local/opt/boost/include)
+    find_path(MANDELBROT_MPFR_INCLUDE_DIR mpfr.h
+        HINTS /opt/homebrew/opt/mpfr/include /usr/local/opt/mpfr/include)
+    find_path(MANDELBROT_GMP_INCLUDE_DIR gmp.h
+        HINTS /opt/homebrew/opt/gmp/include /usr/local/opt/gmp/include
+        PATH_SUFFIXES x86_64-linux-gnu aarch64-linux-gnu)
+    find_library(MANDELBROT_MPFR_LIBRARY NAMES mpfr
+        HINTS /opt/homebrew/opt/mpfr/lib /usr/local/opt/mpfr/lib
+        PATH_SUFFIXES x86_64-linux-gnu aarch64-linux-gnu)
+    find_library(MANDELBROT_GMP_LIBRARY NAMES gmp
+        HINTS /opt/homebrew/opt/gmp/lib /usr/local/opt/gmp/lib
+        PATH_SUFFIXES x86_64-linux-gnu aarch64-linux-gnu)
+    if(NOT MANDELBROT_BOOST_INCLUDE_DIR OR NOT MANDELBROT_MPFR_INCLUDE_DIR OR
+       NOT MANDELBROT_GMP_INCLUDE_DIR OR NOT MANDELBROT_MPFR_LIBRARY OR
+       NOT MANDELBROT_GMP_LIBRARY)
+        message(FATAL_ERROR
+            "MANDELBROT_EXPLORER_WITH_HP requires Boost.Multiprecision headers and "
+            "the MPFR/GMP libraries (vcpkg: boost-multiprecision mpfr; "
+            "Linux: libboost-dev libmpfr-dev libgmp-dev; macOS: brew install boost mpfr gmp)")
+    endif()
+    add_library(mandelbrot_explorer_hp STATIC
+        src/HighPrecision.cpp
+        src/HighPrecision.h
+        src/ReferenceOrbit.h)
+    target_include_directories(mandelbrot_explorer_hp SYSTEM PRIVATE
+        ${MANDELBROT_BOOST_INCLUDE_DIR}
+        ${MANDELBROT_MPFR_INCLUDE_DIR}
+        ${MANDELBROT_GMP_INCLUDE_DIR})
+    target_link_libraries(mandelbrot_explorer_hp PUBLIC mandelbrot_explorer_core)
+    target_link_libraries(mandelbrot_explorer_hp PRIVATE
+        ${MANDELBROT_MPFR_LIBRARY}
+        ${MANDELBROT_GMP_LIBRARY})
+    target_compile_definitions(mandelbrot_explorer_hp PUBLIC MANDELBROT_EXPLORER_WITH_HP=1)
+    if(MSVC)
+        # Boost/GMP headers produce level-4 conversion/unsigned-negation
+        # warnings that are not actionable in this wrapper.
+        target_compile_options(mandelbrot_explorer_hp PRIVATE /wd4146 /wd4267)
+    endif()
+    set_target_properties(mandelbrot_explorer_hp PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
+
 # Shared library with a C ABI, callable from other languages through FFI.
 add_library(mandelbrot_explorer SHARED
     src/MandelbrotC.cpp
@@ -235,6 +283,9 @@ if(MANDELBROT_EXPLORER_WITH_VIDEO)
         target_link_libraries(${PROJECT_NAME} PRIVATE mandelbrot_explorer_cuda)
         target_compile_definitions(${PROJECT_NAME} PRIVATE MANDELBROT_EXPLORER_WITH_CUDA=1)
     endif()
+    if(MANDELBROT_EXPLORER_WITH_HP)
+        target_link_libraries(${PROJECT_NAME} PRIVATE mandelbrot_explorer_hp)
+    endif()
     install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     # On Windows the OpenCV runtime and its own dependencies must sit next to
     # the executable. With the vcpkg toolchain, enabling
@@ -271,6 +322,9 @@ endif()
 if(MANDELBROT_EXPLORER_WITH_CUDA)
     list(APPEND _mandelbrot_targets mandelbrot_explorer_cuda)
 endif()
+if(MANDELBROT_EXPLORER_WITH_HP)
+    list(APPEND _mandelbrot_targets mandelbrot_explorer_hp)
+endif()
 if(MANDELBROT_EXPLORER_WITH_VIDEO)
     list(APPEND _mandelbrot_targets mandelbrot_explorer_video ${PROJECT_NAME})
 endif()
@@ -303,6 +357,14 @@ if(BUILD_TESTING)
     target_link_libraries(c_api_smoke PRIVATE mandelbrot_explorer)
     set_target_properties(c_api_smoke PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
     add_test(NAME c_api COMMAND c_api_smoke)
+
+    if(MANDELBROT_EXPLORER_WITH_HP)
+        add_executable(high_precision_tests tests/high_precision_tests.cpp)
+        target_link_libraries(high_precision_tests PRIVATE
+            mandelbrot_explorer_core
+            mandelbrot_explorer_hp)
+        add_test(NAME high_precision COMMAND high_precision_tests)
+    endif()
 
     # Python binding self-test (skipped with exit code 3 when numpy is absent or
     # the optional video library was not built).
@@ -419,6 +481,16 @@ if(BUILD_TESTING)
         # in main.cpp reports either quantization (<2 ULP) or collapsed pixels.
         add_test(NAME cli_float32_quantized COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --precision float32 --center -0.5,0 --start-zoom 1000000 --end-zoom 1000000 -o ctest_float32_quantized.mp4)
         add_test(NAME cli_float32_collapse COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --precision float32 --center -0.5,0 --start-zoom 100000000 --end-zoom 100000000 -o ctest_float32_collapse.mp4)
+
+        # Deep zoom with the optional MPFR reference orbit and perturbation path.
+        if(MANDELBROT_EXPLORER_WITH_HP)
+            add_test(NAME cli_high_precision
+                     COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 64 --fps 1 --duration 1
+                             --start-zoom 1e16 --end-zoom 1e16 -o ctest_hp.mp4)
+            set_tests_properties(cli_high_precision PROPERTIES
+                WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+                SKIP_RETURN_CODE 3)
+        endif()
 
         # Ask the encoder for a quality it may not support and for an output
         # path that cannot be opened; both must fail gracefully.

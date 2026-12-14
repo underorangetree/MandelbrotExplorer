@@ -14,6 +14,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 #include <opencv2/core.hpp>
 #include <opencv2/videoio.hpp>
@@ -23,6 +24,9 @@
 #include "Mandelbrot.h"
 #include "VideoCodec.h"
 #include "ViewSequence.h"
+#ifdef MANDELBROT_EXPLORER_WITH_HP
+#include "HighPrecision.h"
+#endif
 #ifdef MANDELBROT_EXPLORER_WITH_GPU
 #include "VulkanBackend.h"
 #endif
@@ -168,6 +172,53 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
             backend_description = std::string(gpu_backend->name()) + " (" + gpu_backend->device_name() + ")";
         }
     }
+
+    const double total_frames = config.fps * config.duration_seconds;
+    const double last_frame = std::max(0.0, std::ceil(total_frames) - 1.0);
+    const double start_zoom = mandelbrot::animation_zoom(0.0, total_frames, config.animation);
+    const double end_zoom = mandelbrot::animation_zoom(last_frame, total_frames, config.animation);
+    const double deepest_zoom = std::max(start_zoom, end_zoom);
+    mandelbrot.setView(deepest_zoom, config.animation.center_x, config.animation.center_y);
+    const double f64_min_step = mandelbrot.float64_min_step_ulps();
+    bool has_hp_orbit = false;
+    if (f64_min_step < 4.0) {
+#ifdef MANDELBROT_EXPLORER_WITH_HP
+        try {
+            const auto bits = mandelbrot::high_precision_bits(
+                deepest_zoom,
+                std::max(std::fabs(config.animation.center_x), std::fabs(config.animation.center_y)));
+            auto orbit = std::make_shared<mandelbrot::ReferenceOrbit>(
+                mandelbrot::compute_reference_orbit(
+                    {config.center_x_text, config.center_y_text}, config.max_iterations, bits));
+            const std::size_t points = orbit->size();
+            const bool escaped = orbit->escaped;
+            mandelbrot.set_reference_orbit(std::move(orbit));
+            has_hp_orbit = true;
+            std::cout << "High-precision reference orbit: " << points << " points at " << bits
+                      << " bits";
+            if (escaped) {
+                std::cout << " (escaped early; deeper pixels fall back to double).";
+            }
+            std::cout << "\n";
+            if (deepest_zoom > 1e30) {
+                std::cerr << "Warning: the current double-offset perturbation path is reliable to "
+                             "about 1e30; deeper views may lose center precision. Use a less deep "
+                             "zoom or wait for the high-precision offset backend.\n";
+            }
+        } catch (const std::bad_alloc&) {
+            throw;
+        } catch (const std::exception& error) {
+            std::cerr << "High-precision center/reference orbit failed: " << error.what() << "\n";
+            return static_cast<int>(ExitStatus::InvalidArgument);
+        }
+#else
+        std::cerr << "This view needs high-precision rendering, but this build has no "
+                     "high-precision support. Rebuild with -DMANDELBROT_EXPLORER_WITH_HP=ON "
+                     "(Boost.Multiprecision mpfr_float + MPFR/GMP) or reduce --end-zoom.\n";
+        return static_cast<int>(ExitStatus::InvalidArgument);
+#endif
+    }
+
     const int fourcc = mandelbrot::video_codec_fourcc(config.codec);
     cv::VideoWriter writer(config.output_file, fourcc, config.fps, cv::Size(config.width, config.height));
     if (!writer.isOpened()) {
@@ -242,16 +293,12 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
         }
     });
 
-    const double total_frames = config.fps * config.duration_seconds;
-    if (config.precision == "float32") {
+    if (config.precision == "float32" && !has_hp_orbit) {
         // The hard limit is the float ULP at the coordinate magnitude, not an
         // absolute pixel spacing: adding a tiny delta to a large center loses
         // low bits when rounding to float. Check the actual float32 coordinate
         // arrays at both ends of the animation (the tightest zoom is one of
         // them) instead of using a fixed zoom threshold.
-        const double last_frame = std::max(0.0, std::ceil(total_frames) - 1.0);
-        const double start_zoom = mandelbrot::animation_zoom(0.0, total_frames, config.animation);
-        const double end_zoom = mandelbrot::animation_zoom(last_frame, total_frames, config.animation);
         mandelbrot.setView(start_zoom, config.animation.center_x, config.animation.center_y);
         double min_step = mandelbrot.float32_min_step_ulps();
         mandelbrot.setView(end_zoom, config.animation.center_x, config.animation.center_y);
@@ -290,6 +337,12 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
             }
             zoom = mandelbrot::animation_zoom(frame, total_frames, config.animation);
             mandelbrot.setView(zoom, config.animation.center_x, config.animation.center_y);
+            if (has_hp_orbit) {
+                const double frame_min_step = config.precision == "float32"
+                    ? mandelbrot.float32_min_step_ulps()
+                    : mandelbrot.float64_min_step_ulps();
+                mandelbrot.set_perturbation_enabled(frame_min_step < 4.0);
+            }
             TimePoint start = std::chrono::steady_clock::now();
             mandelbrot.generate_into(frame_buffers[static_cast<std::size_t>(index)].storage.data,
                                      frame_buffers[static_cast<std::size_t>(index)].storage.step);

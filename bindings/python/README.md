@@ -107,6 +107,10 @@ me.write_video("custom.mp4", 1280, 720, fps=30, duration=5,
 不传 `center`/`start_zoom`/`end_zoom` 时使用与 CLI 相同的默认动画；每帧倍率由帧数推算，
 最后一帧精确到达 `end_zoom`。
 
+超过 `double` 的深缩放（高精度中心 + `mpfr_float` 参考轨道 + 扰动）目前只在 CLI 中提供
+（`-DMANDELBROT_EXPLORER_WITH_HP=ON`）；Python/C ABI 的 `center` 仍是 `double`，尚未暴露
+高精度字符串中心 API。
+
 ## 库的查找顺序
 
 `m.set_...` 之前无需设置路径，绑定按以下顺序查找：

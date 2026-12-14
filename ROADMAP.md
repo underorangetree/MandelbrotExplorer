@@ -12,7 +12,8 @@ wheel 与现有 CI 不受影响。
 - 里程碑 A（GPU 后端）已完成，细节见下节；0.7 的 wheel 带 Vulkan（Linux/Windows，macOS wheel
   仍为 CPU-only），release 应用包带 Vulkan（macOS 经 MoltenVK）。
 - 下一步进入里程碑 B（0.8）：double-single、扰动理论/系列近似、渐进细化、CPU 预览与 GPU
-  实时渲染。
+  实时渲染。高精度中心、`mpfr_float` 参考轨道与标量扰动路径已落地，下一步是 glitch/rebasing、
+  级数近似和 double-single。
 - CPU 提供 float32 内层计算选项（`--precision float32`），全部架构内核都有 float32 入口；
   CLI 默认 `--backend auto`（优先 CUDA/Vulkan，失败或 FP64 过慢时回退 CPU），C ABI/Python
   默认仍为 `cpu`。
@@ -49,7 +50,11 @@ wheel 与现有 CI 不受影响。
 ## 里程碑 B：预览、实时渲染与深缩放精度（0.8）
 
 - [ ] double-single 仿真（两个 FP32，约 48 位）与 double-double 参考轨道，用于消费级 GPU 的精度折中
-- [ ] 扰动理论 + 系列近似：高精度参考轨道、glitch 检测与 rebasing、BLA，支撑超深缩放
+- [x] 高精度中心输入 + 参考轨道：CLI `--center` 十进制字符串，Boost.Multiprecision `mpfr_float`
+      （MPFR/GMP）按最深视角自动选位数；可选 `MANDELBROT_EXPLORER_WITH_HP=ON`，核心库/C ABI 零依赖
+- [x] 标量 CPU 扰动路径：参考轨道 \(Z_0=0\)，每像素 `double` 偏移迭代；按 f64/f32 ULP 自动切换，
+      参考轨道提前逃逸时回退 `double`
+- [ ] 扰动完善：glitch 检测与 rebasing、级数近似/BLA，支撑极深视角；double-double/高精度偏移以突破当前约 1e30 的 double 偏移上限
 - [ ] 渐进细化渲染路径：低分辨率草稿 → 逐级细化，支持随时取消/更换视角（复用现有取消机制）
 - [ ] CPU 预览：窗口内观看缩放动画，可暂停/继续/跳转
 - [ ] GPU 实时渲染：交互帧率下的平移/缩放（受精度限制的深度上限；超出时提示或切 CPU 精细渲染）
@@ -85,7 +90,8 @@ wheel 与现有 CI 不受影响。
 ## 0.8 发布条件（计划）
 
 - [ ] 版本升到 `0.8.0`：`CMakeLists.txt`、Python `__version__`、`CHANGELOG`
-- [ ] double-single 与扰动/系列近似通过 CPU/GPU 一致性和深缩放精度测试
+- [x] 高精度中心输入、`mpfr_float` 参考轨道与标量扰动路径可复现（`high_precision` 测试）
+- [ ] double-single 与 glitch/rebasing、级数近似通过 CPU/GPU 一致性和深缩放精度测试
 - [ ] 渐进细化、CPU 预览与 GPU 实时渲染可取消/切换视角，并在真实 GPU 上完成人工验收
 - [ ] 全平台 CI 绿灯后打 `v0.8.0` tag，复用现有 wheel + GPU 应用包 + Release/PyPI 流程
 

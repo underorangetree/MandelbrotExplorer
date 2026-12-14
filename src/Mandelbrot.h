@@ -6,9 +6,11 @@
 #include <memory>
 #include <new>
 #include <string>
+#include <utility>
 #include <vector>
 #include "ThreadPool.h"
 #include "MandelbrotKernel.h"
+#include "ReferenceOrbit.h"
 #include "RenderBackend.h"
 class Mandelbrot {
 public:
@@ -67,6 +69,8 @@ private:
     RenderBackend* backend_ = nullptr;
     bool backend_failed_ = false;
     std::string backend_error_;
+    std::shared_ptr<const mandelbrot::ReferenceOrbit> reference_orbit_;
+    bool perturbation_enabled_ = false;
 public:
     // _threads = 0 selects std::thread::hardware_concurrency() render threads.
     Mandelbrot(int _width = 1920, int _height = 1080, int _maxIterations = 2000, int _threads = 0);
@@ -97,6 +101,28 @@ public:
     // Float64; Float32 is faster but is not suitable for deep zooms.
     void set_precision(Precision precision) { precision_ = precision; }
     [[nodiscard]] auto precision() const -> Precision { return precision_; }
+    // Installs a high-precision reference orbit for perturbation rendering.
+    // The orbit is immutable plain double data, so the core stays independent
+    // of Boost/MPFR. Pass nullptr to clear it and disable perturbation.
+    void set_reference_orbit(std::shared_ptr<const mandelbrot::ReferenceOrbit> orbit) {
+        reference_orbit_ = std::move(orbit);
+        if (reference_orbit_ == nullptr || reference_orbit_->empty()) {
+            perturbation_enabled_ = false;
+        }
+    }
+    [[nodiscard]] auto has_reference_orbit() const -> bool {
+        return reference_orbit_ != nullptr && !reference_orbit_->empty();
+    }
+    // Enables the perturbed delta iteration for subsequent renders. It is only
+    // used when a non-empty reference orbit is installed; the GPU backend is
+    // bypassed for perturbed frames (deep frames fall back to the CPU).
+    void set_perturbation_enabled(bool enabled) {
+        perturbation_enabled_ = enabled && has_reference_orbit();
+    }
+    [[nodiscard]] auto perturbation_enabled() const -> bool { return perturbation_enabled_; }
+    // Minimum spacing between adjacent float64 coordinates of the current view,
+    // measured in ULPs; 0 means adjacent pixels collapse to the same double.
+    [[nodiscard]] auto float64_min_step_ulps() const -> double;
     [[nodiscard]] auto kernel_name() const -> const char*;
     [[nodiscard]] auto thread_count() const -> int;
     // Overrides the runtime-selected kernel. Returns false if the name is
@@ -113,6 +139,7 @@ public:
     }
 private:
     void render_tile(int row_index, int x_begin, int x_end);
+    void render_perturbation_tile(int row_index, int x_begin, int x_end);
     void rebuild_color_map();
 public:
     // Rebuilds the color map in the requested channel order; affects subsequent

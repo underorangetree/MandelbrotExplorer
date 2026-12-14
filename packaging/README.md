@@ -11,12 +11,12 @@ is used automatically and CPU fallback works everywhere.
 2. **`v*` tags (Python wheels workflow)** — GPU packages built by the release
    jobs and attached to the GitHub Release together with the wheels:
    - `package-linux-x86_64`: `MandelbrotExplorer-0.7.0-linux-x86_64.tar.gz`
-     (Vulkan + bundled loader/OpenCV/FFmpeg)
+     (Vulkan + bundled loader/OpenCV/FFmpeg/MPFR/GMP)
    - `package-windows-x64`: `...-windows-x64.zip` / `.tar.gz`
-     (Vulkan + `vulkan-1.dll`; CUDA is not included)
+     (Vulkan + `vulkan-1.dll` + bundled MPFR/GMP; CUDA is not included)
    - `package-macos-arm64`: `...-macos-arm64.tar.gz` / `.zip`
-     (macOS 15+ arm64; Vulkan via MoltenVK; requires
-     `brew install opencv vulkan-loader molten-vk`)
+     (macOS 15+ arm64; Vulkan via MoltenVK; high-precision via Homebrew MPFR/GMP;
+     requires `brew install opencv vulkan-loader molten-vk mpfr gmp`)
 
 Each package contains `RUNNING.txt`, `LICENSE`, `README.md`, `CHANGELOG.md`,
 `THIRD_PARTY_NOTICES.txt` and `docs/`. Each platform also uploads a separate
@@ -48,6 +48,11 @@ existing release body untouched.
 On consumer GPUs float64 may still choose the CPU by the FP64 policy; use
 `--precision float32` for GPU preview/export. The Windows/Linux packages bundle
 their Vulkan loader; the macOS package uses the Homebrew loader/MoltenVK.
+
+All package jobs enable `MANDELBROT_EXPLORER_WITH_HP=ON`. Linux bundles
+MPFR/GMP through `package_linux_app.sh`, Windows copies the vcpkg DLLs, and
+macOS uses the Homebrew `mpfr`/`gmp` runtime. The v0.7.0 release assets predate
+the HP integration; the next tag builds include it.
 
 ## Manual upload
 

@@ -6,10 +6,11 @@ Run:
     ./bin/MandelbrotExplorer -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
 
 The CLI defaults to --backend auto: it tries CUDA (if built), then Vulkan, and
-falls back to the CPU. This release package includes the Vulkan backend and the
-bundled Vulkan loader; a usable GPU driver/ICD is required for GPU rendering.
-On consumer GPUs float64 may fall back to the CPU by the FP64 policy; use
---precision float32 for GPU preview/export.
+falls back to the CPU. This release package includes the Vulkan backend, the
+bundled Vulkan loader, and the high-precision deep-zoom path (bundled MPFR/GMP)
+used when float64 pixel spacing becomes too small. A usable GPU driver/ICD is
+required for GPU rendering. On consumer GPUs float64 may fall back to the CPU
+by the FP64 policy; use --precision float32 for GPU preview/export.
 
 The OpenCV/FFmpeg and Vulkan runtime libraries are bundled in lib/; the
 executable and bundled libraries use $ORIGIN RUNPATHs, so no LD_LIBRARY_PATH
