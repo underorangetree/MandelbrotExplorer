@@ -76,6 +76,56 @@ auto select_kernel() -> KernelSelection {
 #endif
 }
 
+auto select_perturbation_kernel() -> PerturbationKernelSelection {
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+    if (cpu_supports_avx2_fma()) {
+        return {.function=render_row_perturbation_avx2, .name="avx2"};
+    }
+#endif
+    return {.function=render_row_perturbation_scalar, .name="scalar"};
+}
+
+auto find_perturbation_kernel(const char* name) -> PerturbationKernelSelection {
+    const std::string_view requested{name};
+    if (requested == "auto") {
+        return select_perturbation_kernel();
+    }
+    if (requested == "scalar") {
+        return {.function=render_row_perturbation_scalar, .name="scalar"};
+    }
+    if (requested == "bla-scalar") {
+        return {.function=render_row_perturbation_bla, .name="bla-scalar"};
+    }
+    if (requested == "bla") {
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+        // AVX-512 is opt-in: an eight-lane group is more conservative about
+        // committing blocks than the four-lane AVX2 kernel.
+        if (cpu_supports_avx2_fma()) {
+            return {.function=render_row_perturbation_bla_avx2, .name="bla"};
+        }
+#elif defined(__aarch64__)
+        return {.function=render_row_perturbation_bla_neon, .name="bla"};
+#endif
+        return {.function=render_row_perturbation_bla, .name="bla"};
+    }
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+    if (requested == "avx2" && cpu_supports_avx2_fma()) {
+        return {.function=render_row_perturbation_avx2, .name="avx2"};
+    }
+    if (requested == "bla-avx2" && cpu_supports_avx2_fma()) {
+        return {.function=render_row_perturbation_bla_avx2, .name="bla-avx2"};
+    }
+    if (requested == "bla-avx512" && cpu_supports_avx512()) {
+        return {.function=render_row_perturbation_bla_avx512, .name="bla-avx512"};
+    }
+#elif defined(__aarch64__)
+    if (requested == "bla-neon") {
+        return {.function=render_row_perturbation_bla_neon, .name="bla-neon"};
+    }
+#endif
+    return {};
+}
+
 auto find_kernel(const char* name) -> KernelSelection {
     const std::string_view requested{name};
     if (requested == "auto") {

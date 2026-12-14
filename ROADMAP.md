@@ -12,8 +12,8 @@ wheel 与现有 CI 不受影响。
 - 里程碑 A（GPU 后端）已完成，细节见下节；0.7 的 wheel 带 Vulkan（Linux/Windows，macOS wheel
   仍为 CPU-only），release 应用包带 Vulkan（macOS 经 MoltenVK）。
 - 下一步进入里程碑 B（0.8）：double-single、扰动理论/系列近似、渐进细化、CPU 预览与 GPU
-  实时渲染。高精度中心、`mpfr_float` 参考轨道与标量扰动路径已落地，下一步是 glitch/rebasing、
-  级数近似和 double-single。
+  实时渲染。高精度中心、`mpfr_float` 参考轨道、AVX2/标量扰动、BLA 跳块与 glitch
+  检测已落地，下一步是真正的多参考 rebasing、独立多项式近似和 double-single。
 - CPU 提供 float32 内层计算选项（`--precision float32`），全部架构内核都有 float32 入口；
   CLI 默认 `--backend auto`（优先 CUDA/Vulkan，失败或 FP64 过慢时回退 CPU），C ABI/Python
   默认仍为 `cpu`。
@@ -52,9 +52,17 @@ wheel 与现有 CI 不受影响。
 - [ ] double-single 仿真（两个 FP32，约 48 位）与 double-double 参考轨道，用于消费级 GPU 的精度折中
 - [x] 高精度中心输入 + 参考轨道：CLI `--center` 十进制字符串，Boost.Multiprecision `mpfr_float`
       （MPFR/GMP）按最深视角自动选位数；可选 `MANDELBROT_EXPLORER_WITH_HP=ON`，核心库/C ABI 零依赖
-- [x] 标量 CPU 扰动路径：参考轨道 \(Z_0=0\)，每像素 `double` 偏移迭代；按 f64/f32 ULP 自动切换，
-      参考轨道提前逃逸时回退 `double`
-- [ ] 扰动完善：glitch 检测与 rebasing、级数近似/BLA，支撑极深视角；double-double/高精度偏移以突破当前约 1e30 的 double 偏移上限
+- [x] 扰动路径：参考轨道 \(Z_0=0\)，每像素 `double` 偏移迭代；按 f64/f32 ULP 自动切换，
+      参考轨道提前逃逸时回退 `double`；标量参考实现 + AVX2 四路内核
+- [x] 策略基准：`strategy_benchmark` 比较 direct f64/f32 与扰动的准确性和性能（相对 MPFR 参考），
+      初始结果显示 AVX2 扰动比标量扰动快约 4.5–4.9 倍，相对 SIMD f64 慢约 2.3–3.5 倍
+- [x] BLA（bivariate linear approximation）表 + CPU BLA 行内核（标量参考、AVX2 四路、
+      AVX-512 八路 opt-in、NEON 两路）：长参考轨道/长迭代视角自动启用；默认中心 `1e16`、
+      `maxiter=1000` 时约 0.41 ms，比 direct f64 快约 20×；AVX2 BLA 比标量 BLA 快约
+      6.4–8.1 倍，测试视角迭代数一致
+- [x] glitch 检测（`|Z+z|^2 < 1e-8 |Z|^2`）并回退直接 double（BLA 路径）；真正多参考 rebasing 未完成
+- [ ] 扰动完善：真正的多参考 rebasing、独立多项式级数近似、Vulkan/CUDA BLA 数据通路；
+      double-double/高精度偏移以突破当前约 1e30 的 double 偏移上限
 - [ ] 渐进细化渲染路径：低分辨率草稿 → 逐级细化，支持随时取消/更换视角（复用现有取消机制）
 - [ ] CPU 预览：窗口内观看缩放动画，可暂停/继续/跳转
 - [ ] GPU 实时渲染：交互帧率下的平移/缩放（受精度限制的深度上限；超出时提示或切 CPU 精细渲染）
@@ -90,8 +98,9 @@ wheel 与现有 CI 不受影响。
 ## 0.8 发布条件（计划）
 
 - [ ] 版本升到 `0.8.0`：`CMakeLists.txt`、Python `__version__`、`CHANGELOG`
-- [x] 高精度中心输入、`mpfr_float` 参考轨道与标量扰动路径可复现（`high_precision` 测试）
-- [ ] double-single 与 glitch/rebasing、级数近似通过 CPU/GPU 一致性和深缩放精度测试
+- [x] 高精度中心输入、`mpfr_float` 参考轨道与 SIMD BLA 扰动路径可复现（`high_precision` 测试）
+- [x] BLA 表与 glitch 检测接入（默认长迭代视角），相对 MPFR 边界视角 serious=0
+- [ ] 真正的多参考 rebasing、独立多项式 SA、Vulkan/CUDA BLA，以及 double-single 一致性/精度测试
 - [ ] 渐进细化、CPU 预览与 GPU 实时渲染可取消/切换视角，并在真实 GPU 上完成人工验收
 - [ ] 全平台 CI 绿灯后打 `v0.8.0` tag，复用现有 wheel + GPU 应用包 + Release/PyPI 流程
 

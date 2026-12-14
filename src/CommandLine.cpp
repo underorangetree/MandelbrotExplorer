@@ -29,6 +29,8 @@ constexpr double min_duration = 0.001;
 constexpr double max_duration = 86400.0;
 constexpr double min_zoom = 1e-12;
 constexpr double max_zoom = 1e300;
+constexpr double min_perturbation_threshold = 1.0;
+constexpr double max_perturbation_threshold = 1e9;
 constexpr double min_center = -10.0;
 constexpr double max_center = 10.0;
 
@@ -51,7 +53,8 @@ const std::unordered_map<std::string, int> subcommand_index = {
     {"--end-zoom", 13},
     {"--precision", 14},
     {"--backend", 15},
-    {"--device", 16}
+    {"--device", 16},
+    {"--perturbation-threshold", 17}
 };
 
 auto parse_int(const std::string& value, const std::string& arg, int min_value, int max_value) -> std::optional<int> {
@@ -116,7 +119,10 @@ void print_usage(const char* program) {
               << "); decimal strings keep full precision for deep zooms\n"
               << "  --start-zoom <value>   Set the zoom of the first frame (default: " << defaults.animation.start_zoom << ")\n"
               << "  --end-zoom <value>     Set the zoom of the last frame (default: start-zoom * 1.05^280; equal to\n"
-              << "                         start-zoom for a static video)\n";
+              << "                         start-zoom for a static video)\n"
+              << "  --perturbation-threshold <ulps>\n"
+              << "                         Switch to perturbation below this float64/float32 ULP spacing\n"
+              << "                         when a high-precision orbit is available (default: " << defaults.perturbation_threshold_ulps << ")\n";
 }
 
 } // namespace
@@ -287,6 +293,15 @@ auto parse_command_line(std::span<char* const> args, RenderConfig& config) -> st
                         return ExitStatus::InvalidArgument;
                     }
                     config.device = *parsed;
+                    break;
+                }
+                case 17: {
+                    auto parsed = parse_double(value, arg, min_perturbation_threshold,
+                                               max_perturbation_threshold);
+                    if (!parsed) {
+                        return ExitStatus::InvalidArgument;
+                    }
+                    config.perturbation_threshold_ulps = *parsed;
                     break;
                 }
                 default:

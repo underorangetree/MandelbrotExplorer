@@ -108,4 +108,51 @@ auto compute_reference_orbit(const HighPrecisionCenter& center,
     return orbit;
 }
 
+auto compute_pixel_iterations(const HighPrecisionCenter& center,
+                              double offset_real,
+                              double offset_imag,
+                              int max_iterations,
+                              std::uint32_t bits) -> int {
+    if (center.x.empty() || center.y.empty()) {
+        throw std::invalid_argument("high-precision center coordinates must not be empty");
+    }
+    if (max_iterations < 0) {
+        throw std::invalid_argument("max_iterations must not be negative");
+    }
+    if (bits < min_bits || bits > max_bits) {
+        throw std::invalid_argument("high-precision bits must be in [64, 4096]");
+    }
+    if (!std::isfinite(offset_real) || !std::isfinite(offset_imag)) {
+        throw std::invalid_argument("pixel offset must be finite");
+    }
+
+    const unsigned digits = bits_to_digits10(bits);
+    mpfr_float::default_precision(digits);
+    mpfr_float parsed_real(center.x.c_str(), digits);
+    mpfr_float parsed_imag(center.y.c_str(), digits);
+    mpfr_float cr(0, digits);
+    mpfr_float ci(0, digits);
+    cr = parsed_real + offset_real;
+    ci = parsed_imag + offset_imag;
+
+    mpfr_float zr(0, digits);
+    mpfr_float zi(0, digits);
+    int iteration = 0;
+    while (iteration < max_iterations) {
+        mpfr_float magnitude_squared(0, digits);
+        magnitude_squared = zr * zr + zi * zi;
+        if (magnitude_squared >= 4) {
+            break;
+        }
+        mpfr_float next_real(0, digits);
+        mpfr_float next_imag(0, digits);
+        next_real = zr * zr - zi * zi + cr;
+        next_imag = 2 * zr * zi + ci;
+        zr = std::move(next_real);
+        zi = std::move(next_imag);
+        ++iteration;
+    }
+    return iteration;
+}
+
 } // namespace mandelbrot

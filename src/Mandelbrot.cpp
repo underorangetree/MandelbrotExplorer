@@ -60,6 +60,9 @@ Mandelbrot::Mandelbrot(int _width, int _height, int _maxIterations, int _threads
     kernel_ = selection.function;
     kernel_f32_ = selection.function_f32;
     kernel_name_ = selection.name;
+    const PerturbationKernelSelection perturbation = select_perturbation_kernel();
+    perturbation_kernel_ = perturbation.function;
+    perturbation_kernel_name_ = perturbation.name;
     setView(zoom, offset_x, offset_y);
     rebuild_color_map();
 }
@@ -170,10 +173,6 @@ auto Mandelbrot::float64_min_step_ulps() const -> double {
 
 void Mandelbrot::render_perturbation_tile(int row_index, int x_begin, int x_end) {
     const mandelbrot::ReferenceOrbit& orbit = *reference_orbit_;
-    const int orbit_points = static_cast<int>(orbit.size());
-    const double row_offset = (row_index - (height / 2)) * delta;
-    const double center_real = orbit_points >= 2 ? orbit.real[1] : orbit.center_high_real;
-    const double center_imag = orbit_points >= 2 ? orbit.imag[1] : orbit.center_high_imag;
     uint8_t* const row_color = color_output_ != nullptr
         ? color_output_ + (static_cast<size_t>(row_index) * color_step_)
         : nullptr;
@@ -181,61 +180,28 @@ void Mandelbrot::render_perturbation_tile(int row_index, int x_begin, int x_end)
         ? reinterpret_cast<std::int32_t*>(
               iteration_output_ + (static_cast<size_t>(row_index) * iteration_step_))
         : nullptr;
-
-    for (int col = x_begin; col < x_end; ++col) {
-        const double delta_real = orbit.center_low_real + ((col - (requested_width / 2)) * delta);
-        const double delta_imag = orbit.center_low_imag + row_offset;
-        double dzr = 0.0;
-        double dzi = 0.0;
-        int iter = 0;
-
-        while (iter < max_iterations) {
-            const double zr = orbit.real[iter] + dzr;
-            const double zi = orbit.imag[iter] + dzi;
-            if ((zr * zr) + (zi * zi) >= 4.0) {
-                break;
-            }
-
-            if (iter + 1 >= orbit_points) {
-                // No Z_{n+1} is stored; switch to direct double iteration
-                // starting at the current absolute position.
-                const double cr = center_real + delta_real;
-                const double ci = center_imag + delta_imag;
-                double next_zr = zr;
-                double next_zi = zi;
-                while (iter < max_iterations && (next_zr * next_zr) + (next_zi * next_zi) < 4.0) {
-                    const double zr2 = next_zr * next_zr;
-                    const double zi2 = next_zi * next_zi;
-                    next_zi = (2.0 * next_zr * next_zi) + ci;
-                    next_zr = zr2 - zi2 + cr;
-                    ++iter;
-                }
-                break;
-            }
-
-            const double two_zr = 2.0 * orbit.real[iter];
-            const double two_zi = 2.0 * orbit.imag[iter];
-            double next_dzr = std::fma(two_zr, dzr, delta_real);
-            next_dzr = std::fma(-two_zi, dzi, next_dzr);
-            next_dzr = std::fma(dzr, dzr, next_dzr);
-            next_dzr = std::fma(-dzi, dzi, next_dzr);
-            double next_dzi = std::fma(two_zr, dzi, delta_imag);
-            next_dzi = std::fma(two_zi, dzr, next_dzi);
-            next_dzi = std::fma(2.0 * dzr, dzi, next_dzi);
-            dzr = next_dzr;
-            dzi = next_dzi;
-            ++iter;
-        }
-
-        if (row_iterations != nullptr) {
-            row_iterations[col] = iter;
-        }
-        if (row_color != nullptr) {
-            uint8_t* const pixel_ptr = row_color + (col * 3);
-            pixel_ptr[0] = color_map[iter][0];
-            pixel_ptr[1] = color_map[iter][1];
-            pixel_ptr[2] = color_map[iter][2];
-        }
+    const PerturbationRowContext context{
+        .reference_real = orbit.real.data(),
+        .reference_imag = orbit.imag.data(),
+        .reference_points = static_cast<int>(orbit.size()),
+        .max_iterations = max_iterations,
+        .width = requested_width,
+        .height = height,
+        .row = row_index,
+        .delta = delta,
+        .center_low_real = orbit.center_low_real,
+        .center_low_imag = orbit.center_low_imag,
+        .row_ptr = row_color,
+        .iterations = row_iterations,
+        .color_map = color_map.data(),
+        .x_begin = x_begin,
+        .x_end = x_end,
+        .bla = bla_table_.get(),
+    };
+    if (perturbation_kernel_ != nullptr) {
+        perturbation_kernel_(context);
+    } else {
+        render_row_perturbation_scalar(context);
     }
 }
 
@@ -411,5 +377,15 @@ auto Mandelbrot::set_kernel(const char* name) -> bool {
     kernel_ = selection.function;
     kernel_f32_ = selection.function_f32;
     kernel_name_ = selection.name;
+    return true;
+}
+
+auto Mandelbrot::set_perturbation_kernel(const char* name) -> bool {
+    const PerturbationKernelSelection selection = find_perturbation_kernel(name);
+    if (selection.function == nullptr) {
+        return false;
+    }
+    perturbation_kernel_ = selection.function;
+    perturbation_kernel_name_ = selection.name;
     return true;
 }

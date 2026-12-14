@@ -75,10 +75,14 @@ MPFR/GMP，Windows 复制 vcpkg DLL，macOS 使用 Homebrew 的 `mpfr`/`gmp`。�
   \]
   并限制在 `[64, 4096]`。64 位是保护位；实际误差仍需通过对比测试验证。
 - 启动时计算一次参考轨道，之后每一帧根据当前视角判断：
-  - `float64` 的相邻像素坐标间距 `< 4 ULP` 时，使用扰动路径；
+  - `float64` 的相邻像素坐标间距低于 `--perturbation-threshold`（默认 4）ULP 时，使用扰动路径；
   - 否则使用现有 `float64` SIMD 内核（或 GPU 后端）。
 - `--precision float32` 只影响浅层直接渲染；扰动路径固定使用 `double` 偏移量。
 - 参考轨道长度覆盖 `Z_0..Z_maxiter`；中心在集合内时轨道覆盖所有迭代。
+- 环境变量 `MB_PERTURBATION_KERNEL=bla|bla-scalar|bla-avx2|bla-avx512|bla-neon|avx2|scalar`
+  可覆盖自动选择的扰动内核；`maxiter >= 256`、参考轨道未提前逃逸时默认使用 BLA
+  （x86 自动选 AVX2 四路，AArch64 自动选 NEON 两路，否则标量；AVX-512 需显式
+  `bla-avx512`）。
 
 ## 当前实现与限制
 
@@ -86,18 +90,39 @@ MPFR/GMP，Windows 复制 vcpkg DLL，macOS 使用 Homebrew 的 `mpfr`/`gmp`。�
 
 - 高精度中心字符串解析和自动位数选择；
 - `mpfr_float` 参考轨道计算，以及 `Mandelbrot` 的参考轨道接入；
-- 标量 CPU 扰动渲染路径，按行复用现有线程池和颜色表；
-- 高精度测试：中心字符串解析、参考轨道数值与逃逸行为、扰动与直接 f64 渲染对比。
+- AVX2 CPU 扰动渲染路径（标量参考实现/回退），按行复用现有线程池和颜色表；
+- BLA（bivariate linear approximation）表与 CPU BLA 行内核：标量参考、AVX2 四路
+  （x86 默认）、AVX-512 八路（`bla-avx512` opt-in）、NEON 两路（AArch64 默认）；
+  长参考轨道且 `maxiter >= 256` 时自动启用，跳过线性近似有效的迭代块；
+- BLA 路径的 glitch 检测（`|Z+z|^2 < 1e-8 |Z|^2`）与直接 double 回退；
+- 高精度测试：中心字符串解析、参考轨道数值与逃逸行为、扰动/AVX2/BLA 与直接 f64 渲染对比，
+  以及 AVX2/AVX-512/NEON BLA 与标量 BLA 的逐像素迭代数一致性。
 
 尚未实现：
 
-- **glitch 检测与 rebasing**：极深视角、参考轨道选择不佳时可能出现块状伪影；
-- **级数近似 / BLA**：深缩放每像素仍要跑完整迭代；
-- **SIMD / GPU 扰动内核**：目前是标量 double，比普通 f64 内核慢；GPU 后端只在浅层帧使用；
+- **真正的多参考 rebasing**：当前 glitch 只回退到直接 double，尚未按 glitch 重新计算
+  高精度参考轨道；极深视角仍可能出现块状伪影；
+- **独立的多项式级数近似**：当前用 BLA 线性块跳过迭代，尚未实现二变量/多项式 SA；
+- **GPU BLA 内核（Vulkan/CUDA）**：GPU 后端目前只处理直接帧；BLA 需要上传参考轨道和
+  BLA 表、新的 shader/kernel 与 per-pixel 分块循环，扰动帧仍走 CPU；
 - **C ABI / Python 的高精度字符串中心 API**：目前只有 CLI 和 C++ 核心接口；库调用者仍使用
   `double` 中心；
 - **逐像素变精度**：不打算实现，精度按序列固定，必要时按帧切换；
 - **double-double / double-single 内核**：后续用于消费级 GPU 的性能路径。
+
+## GPU BLA（尚未实现）
+
+Vulkan/CUDA 目前只处理直接帧，扰动帧固定走 CPU。GPU BLA 不能直接复用现有 direct
+shader/kernel，需要新增一条数据通路：
+
+- 把参考轨道（real/imag `double` 数组）与 BLA entries/by_start 上传到设备缓冲；
+- 新的 compute shader/kernel，按像素执行与 CPU 相同的块查找、跳块、逃逸检查和 glitch 回退；
+- 在 `RenderBackend`/`FrameJob` 中增加 BLA 数据，或为扰动路径增加专用 backend 接口；
+- 无 FP64 支持、资源分配失败或设备丢失时回退 CPU。
+
+预计主要成本是 warp/wavefront 分歧和 BLA 表的随机访问；先用 lavapipe 做正确性测试、
+再在真实 GPU 上做性能基准，之后决定是否作为默认路径。当前优先级低于真正的多参考
+rebasing 与独立多项式级数近似。
 
 ## 固定精度还是变精度
 
@@ -114,9 +139,202 @@ MPFR/GMP，Windows 复制 vcpkg DLL，macOS 使用 Homebrew 的 `mpfr`/`gmp`。�
 
 - 参考轨道：一次 MPFR 迭代，长度最多 `maxiter`；相对于整段视频可忽略。
 - 扰动路径：每像素一次 double 迭代链，但每次迭代要读参考轨道并多做几次乘加；
-  当前标量实现预计比普通 f64 内核慢，具体倍数需在目标机器上测量。
+  当前 AVX2 实现相对标量扰动快约 4.5–4.9 倍，相对 SIMD f64 仍慢约 2.3–3.5 倍。
+- BLA 路径在长参考轨道、长期迭代的内部视角可以跳过大量迭代：`1e16` 默认中心、
+  `maxiter=1000` 时 AVX2 BLA 比 direct f64 快一个数量级；边界视角可能因回退而变慢。
 - 浅层帧仍走原有 SIMD/GPU 路径，不会被高精度库拖慢。
-- 真正的性能提升来自后续的 glitch 处理、级数近似、SIMD 扰动内核和 double-single GPU 路径。
+- 真正的性能提升来自后续的 AVX-512/NEON BLA/扰动、级数近似、glitch 重参考和
+  double-single GPU 路径。
+
+## 策略基准
+
+启用 HP 后还会构建 `strategy_benchmark`，用于比较直接 float64、直接 float32 和扰动路径：
+
+```bash
+# 性能：同一视角、同一分辨率，重复取最小值
+./build/linux-gcc/strategy_benchmark perf 640 360 1000 3 1e6 \
+  "-0.743643887037158704752191506114774" "0.131825904205311970493132056385139"
+
+# 准确性：以直接 MPFR 迭代为参考，统计 exact / <=1 / serious / maxdiff / meanabs
+./build/linux-gcc/strategy_benchmark accuracy 32 32 128 1e16 \
+  "-0.743643887037158704752191506114774" "0.131825904205311970493132056385139"
+```
+
+- `perf` 分别输出 ms/frame、相对直接 float64 的加速比、按 `width*height*maxiter`
+  估算的 Miter/s，以及迭代数 checksum；参考轨道构建时间单独输出，不计入每帧时间。
+  基准只写迭代数、不写颜色，用于隔离内层循环；颜色表查找对所有策略近似相同。
+  设置 `MB_KERNEL=scalar` 可以把直接路径限制为标量内核，用于区分 SIMD 与扰动算法本身的开销；
+  `MB_PERTURBATION_KERNEL=scalar|avx2|bla|bla-scalar|bla-avx2|bla-avx512|bla-neon`
+  可以固定扰动内核（默认 auto；`bla` 在 x86 上选择 AVX2 BLA，在 AArch64 上选择 NEON BLA，
+  `bla-avx512` 是八路 opt-in，`bla-scalar` 是标量参考；BLA 需要该模式自行构建表）。
+- `accuracy` 的 `serious` 是一边在集合内（`iter == maxiter`）、另一边逃逸的像素数；
+  `exact` / `<=1` 是相对 MPFR 参考的精确/±1 迭代比例。`meanabs` 对集合内像素也计入
+  `maxiter` 差值，因此极深视角下应结合 `serious` 看。
+- 参考轨道在基准中只构建一次；`perf` 的所有策略复用同一个 `Mandelbrot` 配置的线程数。
+
+### 初始结果（Intel Core Ultra 9 275HX，WSL2，24 线程，仅作相对参考）
+
+准确性：Misiurewicz 点 `-0.10109636384562,0.95628651080914`，32×32，`maxiter=128`，
+MPFR 256 位；表中 `exact` 是百分比，`serious` 是像素数（总数 1024）：
+
+| zoom | direct float64 | direct float32 | perturbation f64 |
+|---:|---:|---:|---:|
+| 1e12 | 98.73% / 2 | 0.00% / 14 | 100% / 0 |
+| 1e13 | 96.09% / 10 | 0.00% / 22 | 100% / 0 |
+| 1e14 | 90.23% / 18 | 0.00% / 64 | 100% / 0 |
+| 1e15 | 73.54% / 71 | 0.00% / 188 | 100% / 0 |
+| 1e16 | 66.41% / 209 | 0.00% / 596 | 100% / 0 |
+
+默认中心 `1e3`、64×64 的对照：direct f64 100% / 0，direct f32 98.93% / 12，
+perturbation 100% / 0。
+
+性能：默认中心，640×360，`maxiter=1000`，线程自动（扰动默认 AVX2）：
+
+| zoom | direct f64 | direct f32 | perturbation f64 |
+|---:|---:|---:|---:|
+| 1e3 | 1.46 ms | 0.89 ms (1.65×) | 3.37 ms (0.43×) |
+| 1e6 | 7.23 ms | 3.55 ms (2.04×) | 20.7 ms (0.35×) |
+| 1e9 | 5.62 ms | 2.64 ms (2.13×) | 16.5 ms (0.34×) |
+
+Misiurewicz 点，640×360，`maxiter=128`，`1e16`：
+
+| threads | direct f64 | direct f32 | perturbation f64 |
+|---:|---:|---:|---:|
+| 1 | 12.8 ms | 3.45 ms | 65.9 ms |
+| 8 | 1.82 ms | 0.46 ms | 7.19 ms |
+| auto (24) | 1.19 ms | 0.42 ms | 3.63 ms |
+
+参考轨道构建时间在这些视角为 0.05–0.4 ms，相对于整段视频可以忽略。
+
+这里的“内部视角”和“边界视角”描述的是有限 `maxiter` 下的帧行为，不是画面中心/边缘：
+
+- **内部型视角**：采样帧内所有像素在 `maxiter` 内都未逃逸。测试使用默认中心、`1e16`、
+  `maxiter=1000`，640×360 的 230400 个像素全部返回 `maxiter`（0 个逃逸像素）。
+- **边界型视角**：视野内同时包含快速逃逸、慢速逃逸和可能未逃逸的像素，逃逸迭代数分布很宽。
+  测试使用 Misiurewicz 区域中心 `-0.10109636384562,0.95628651080914`；64×64、`maxiter=128`
+  时，`1e9/1e12/1e14/1e16` 的逃逸像素分别为 4094/4062/3857/1702（共 4096）。
+
+数学上的“集合内部”仍按轨道是否有界定义；有限 `maxiter` 下看起来在内部的中心，
+提高 `maxiter` 后仍可能逃逸（默认中心的参考轨道在约 8009 次迭代后逃逸）。
+这些标签只用于说明基准帧的逃逸比例和 BLA 块的有效性，不代表中心点的严格拓扑位置。
+
+BLA 结果（`MB_PERTURBATION_KERNEL=bla`，`epsilon=1e-4`，`c_max=3/zoom`）：
+
+- 准确性：`1e16`、32×32、`maxiter=128` 相对 MPFR `100%` exact；128×128 为
+  `99.99%` exact、`serious=0`、`maxdiff=1`。
+- **性能对比的前提**：BLA 要求参考轨道覆盖 `maxiter`。Misiurewicz 截断中心
+  `-0.10109636384562,0.95628651080914` 的参考轨道在约 130 次迭代后逃逸，所以
+  `maxiter=128` 时 BLA 可用；`maxiter>=256` 时会回退到标量路径，此时测到的是回退耗时，
+  不能当作 BLA 性能。等 `maxiter`、同分辨率的对比需要选参考轨道有界的边界点（如 `c=i`）。
+- 内部型视角（默认中心，`1e16`，640×360，所有像素达到 `maxiter`），direct vs BLA：
+
+  | maxiter | 线程 | direct | BLA | BLA 相对 direct |
+  |---:|---:|---:|---:|---:|
+  | 256 | 1 | 18.78 ms | 1.74 ms | 10.8× |
+  | 1000 | 1 | 70.37 ms | 1.96 ms | 35.9× |
+  | 256 | 24 | 2.60 ms | 0.58 ms | 4.46× |
+  | 1000 | 24 | 8.56 ms | 0.56 ms | 15.4× |
+
+- 边界型视角（`c=i`，`1e16`，640×360，4095/4096 像素逃逸），direct vs BLA：
+
+  | maxiter | 线程 | direct | BLA | BLA 相对 direct |
+  |---:|---:|---:|---:|---:|
+  | 256 | 1 | 9.98 ms | 7.92 ms | 1.26× |
+  | 1000 | 1 | 21.29 ms | 3.96 ms | 5.38× |
+  | 256 | 24 | 1.19 ms | 0.83 ms | 1.42× |
+  | 1000 | 24 | 1.84 ms | 0.88 ms | 2.09× |
+
+  同视角 64×64、512-bit MPFR：direct `45.36%` exact、337 serious；BLA `99.73%` exact、
+  0 serious、`maxdiff=3`。
+- 截断 Misiurewicz 边界、`1e16`、640×360、`maxiter=128`（24 线程）：BLA 1.59 ms，
+  direct f64 1.3–1.6 ms；该视角像素逃逸分布很硬，短 `maxiter` 下 BLA 的跳块收益不足以
+  抵消开销，但 BLA 相对 MPFR 为 100% exact，而 direct f64 只有 66.4% exact。
+- `1e9` 默认中心：AVX2 BLA 约 8.9 ms，与 direct f64（约 7–8 ms）基本持平；该视角
+  direct f64 仍可用，不会进入扰动路径。
+
+视频生成实测（默认 mp4v，24 线程，`maxiter=1000`，zoom `1e14→1e16`，300 帧/10 秒）：
+
+| 分辨率 | 视角 | BLA 总时间 | 平均吞吐 | 同分辨率浅层基线（编码参考） |
+|---|---|---:|---:|---:|
+| 640×360 | 内部型 | 238 ms | 1261 FPS | 224 ms / 1339 FPS |
+| 640×360 | 边界 `c=i` | 249 ms | 1205 FPS | 224 ms / 1339 FPS |
+| 1920×1080 | 内部型 | 1851 ms | 162 FPS | 1754 ms / 171 FPS |
+| 1920×1080 | 边界 `c=i` | 1459 ms | 206 FPS | 1754 ms / 171 FPS |
+
+1080p 深帧渲染约 3.1 ms/frame；视频生成速度主要受编码器和画面内容影响，而不是
+BLA 渲染。这里的 FPS 是处理吞吐，不是视频播放帧率；codec/画质设置会改变编码开销。
+按 direct 的单帧渲染时间投影（direct 在深帧并不准确，仅作性能参照）：内部型在
+640p/1080p 约为 117/13 FPS，BLA 快约 10–12×；边界 `c=i` 约为 543/60 FPS，
+BLA 快约 2–3.4×。
+
+全范围 `1e6→1e16`（300 帧）时，640p/1080p 分别为 939 ms（320 FPS）和 7667 ms
+（39 FPS）：耗时主要来自浅层 direct 帧（1080p 约 35–42 ms/frame），BLA 深帧约
+3 ms/frame。BLA 只加速深层段；如果视频从浅层开始，整体墙钟时间仍由浅层 direct
+渲染和编码主导。
+
+视频只构建一次 BLA 表（使用最深视角的 `c_max`）。如果动画跨越很宽的扰动区间，
+浅层扰动帧的块 radius 是按最深视角的 `c_max` 假设的，准确性建议单独抽查；
+更保守的做法是按最浅扰动帧的 `c_max` 建表或分档重建。
+
+默认动画（`start_zoom=0.8`、`end_zoom≈6.86e5`、1920×1080、`maxiter=2000`）
+不会进入扰动路径：默认终点约 1.1e8 ULP，远高于 4 ULP 阈值，因此全程 direct，
+不会构建 BLA 表。BLA 要生效，默认中心下 `--end-zoom` 在 1080p 大约需要 ≥2e13，
+640×360 下大约需要 ≥6e13；浅层帧仍走 direct，BLA 只加速深段。
+
+全范围动画 `1e6→1e16`（300 帧）时，640p/1080p 分别为 939 ms（320 FPS）和
+7667 ms（39 FPS）：耗时主要来自浅层 direct 帧（1080p 约 35–42 ms/frame），
+BLA 深帧约 3 ms/frame。也就是说，BLA 只加速深层段；如果视频从浅层开始，
+整体墙钟时间仍由浅层 direct 渲染和编码主导。
+
+AVX2 BLA vs 标量 BLA（`MB_PERTURBATION_KERNEL=bla-scalar`，640×360，单线程，其余条件相同）：
+
+| 视角 | 标量 BLA | AVX2 BLA | 加速 |
+|---|---:|---:|---:|
+| 1e16 默认中心，`maxiter=1000` | 12.2 ms | 1.92 ms | 6.4× |
+| 1e16 Misiurewicz，`maxiter=128` | 82.6 ms | 10.2 ms | 8.1× |
+
+AVX2 内核每四列一组共享参考轨道索引；只有四个仍活跃的像素都满足块的 radius 且块内不逃逸时
+才提交跳块，否则这一组走普通扰动步。glitch 组回退到标量 BLA 重算。这样结果不依赖像素如何
+分组；测试覆盖的内部和边界视角上，逐像素迭代数与标量 BLA 完全一致。
+
+CLI 的自动策略：只有 `maxiter >= 256`、参考轨道未提前逃逸且 BLA 表有有效跳块时默认使用
+BLA；其他深层视角使用 AVX2 扰动。glitch 检测阈值为 `|Z+z|^2 < 1e-8 |Z|^2`，命中时回退到
+直接 double 迭代（保守 rebase；真正的多参考 rebase 仍待实现）。
+
+AVX2 扰动 vs 标量扰动（`MB_PERTURBATION_KERNEL=scalar`，其余条件相同）：
+
+| 视角 | 标量扰动 | AVX2 扰动 | 加速 |
+|---|---:|---:|---:|
+| 1e9 默认中心 | 80.9 ms | 16.5 ms | 4.9× |
+| 1e16 Misiurewicz | 17.2 ms | 3.84 ms | 4.5× |
+
+对照标量直接渲染：`1e9` 时 scalar direct 61.3 ms，AVX2 扰动 16.5 ms；`1e16` 时
+scalar direct 4.18 ms，AVX2 扰动 3.84 ms。也就是说，SIMD 扰动已经快于标量直接路径，
+但仍比 SIMD 直接路径慢约 2.3–3.5 倍。
+
+初步结论：
+
+- **AVX2 扰动内核相对标量扰动快约 4.5–4.9 倍**，且与标量逐像素迭代结果完全一致；
+  当前相对 SIMD 直接路径慢约 2.3–3.5 倍。
+- **AVX2 BLA 内核相对标量 BLA 快约 6.4–8.1 倍**，且逐像素迭代数完全一致；
+  匹配 `maxiter` 时，内部型视角比 direct f64 快约 4.5–36×，边界型视角快约 1.3–5.4×；
+  但短 `maxiter`（如 128）的硬边界视角可能慢于 direct。
+- **AVX-512/NEON BLA 已加入**：AVX-512 为八路 opt-in（`bla-avx512`），NEON 为 AArch64
+  两路默认内核；两者沿用相同的“所有活跃 lane 都能用块才提交”规则。AVX-512 在 SDE
+  仿真下、NEON 在 qemu-aarch64 下通过内部/边界视角的逐像素一致性检查，尚未在真实
+  AVX-512/ARM 硬件上做性能基准。
+- **BLA 的收益取决于参考轨道覆盖、`maxiter` 和帧内逃逸分布**，不是简单的“内部/边界”二分：
+  长 `maxiter`、参考轨道有界、像素扰动保持在块 radius 内时收益最大；参考轨道提前逃逸
+  会回退到标量路径。因此按 `maxiter/reference` 自动选择，而不是全局替换。
+- 相对标量直接路径，SIMD 扰动在 `1e16` 已基本持平/略快；BLA 在适合的视角更快。
+- glitch 检测已经接入 BLA 路径，但当前只回退直接 double；真正的多参考 rebasing 是下一步。
+- float32 快 1.3–2.8 倍，但在 `1e9` 的边界视角已经基本不可用；只适合预览。
+- float64 的 serious 误差在坐标 ULP 塌缩之前就会出现：`1e14` 时 32×32 的坐标间距
+  仍有 11 ULP，但已有 1.8% serious 像素；因此只按 4 ULP 切换偏晚。若要求低误差导出，
+  阈值可能需要提高到 8–16 ULP，或改成基于误差估计的自适应策略。当前可用
+  `--perturbation-threshold` 调整默认阈值，便于继续做扫描。
+- 下一步优先级：Vulkan/CUDA BLA 数据通路、真正的多参考 rebasing、多项式级数近似，
+  以及在不同中心/分辨率上扫描阈值；再决定是否引入 double-double/float-float。
 
 ## 复现与测试
 
@@ -133,4 +351,7 @@ ctest --test-dir build/linux-gcc --output-on-failure -R high_precision
 - 十进制中心字符串解析与 double 近似；
 - 参考轨道前若干项与直接迭代的语义/数值一致；
 - 集合内中心（如 `0`、`-1`）的轨道长度和逃逸标志；
-- 浅层/中等深度下扰动渲染与直接 f64 渲染的迭代数差异在容差内。
+- 浅层/中等深度下扰动渲染与直接 f64 渲染的迭代数差异在容差内；
+- AVX2 扰动与对应标量内核的逐像素迭代数完全一致（内部与边界视角）；
+- AVX2/AVX-512/NEON BLA 与标量 BLA 的逐像素迭代数一致（对应内核在当前 CPU 可用时运行；
+  AVX-512 通过 SDE、NEON 通过 qemu-aarch64 做过开发期验证）。

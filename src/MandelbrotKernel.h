@@ -2,6 +2,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include "BlaTable.h"
 
 // Everything a kernel needs to render one row of the image. The framework
 // prepares this (coordinates, output pointers, color map) and the per-architecture
@@ -37,6 +38,54 @@ using RowContextF = RowContextT<float>;
 
 using RowKernel = void (*)(const RowContext&);
 using RowKernelF = void (*)(const RowContextF&);
+
+// Everything the perturbation row loop needs. The reference orbit is stored as
+// plain doubles; the row kernel computes delta = center_low + pixel offset and
+// iterates the perturbed orbit. Reference orbit must cover max_iterations.
+struct PerturbationRowContext {
+    const double* reference_real = nullptr;
+    const double* reference_imag = nullptr;
+    int reference_points = 0;
+    int max_iterations = 0;
+    int width = 0;                 // requested width (for centering)
+    int height = 0;
+    int row = 0;
+    double delta = 0.0;
+    double center_low_real = 0.0;
+    double center_low_imag = 0.0;
+    uint8_t* row_ptr = nullptr;
+    std::int32_t* iterations = nullptr;
+    const std::array<std::uint8_t, 3>* color_map = nullptr;
+    int x_begin = 0;
+    int x_end = 0;
+    const mandelbrot::BlaTable* bla = nullptr;
+};
+
+using PerturbationRowKernel = void (*)(const PerturbationRowContext&);
+
+struct PerturbationKernelSelection {
+    PerturbationRowKernel function = nullptr;
+    const char* name = nullptr;
+};
+
+void render_row_perturbation_scalar(const PerturbationRowContext& context);
+void render_row_perturbation_bla(const PerturbationRowContext& context);
+#if defined(_M_X64) || defined(_M_IX86) || defined(__x86_64__) || defined(__i386__)
+void render_row_perturbation_avx2(const PerturbationRowContext& context);
+void render_row_perturbation_bla_avx2(const PerturbationRowContext& context);
+void render_row_perturbation_bla_avx512(const PerturbationRowContext& context);
+#elif defined(__aarch64__)
+void render_row_perturbation_bla_neon(const PerturbationRowContext& context);
+#endif
+
+// Runtime perturbation dispatch. "auto" picks AVX2+FMA when available, then
+// scalar; "avx2" requires AVX2+FMA; "scalar" is always available. "bla" picks
+// the AVX2 BLA kernel on x86, NEON BLA on AArch64, and scalar BLA otherwise;
+// AVX-512 BLA is opt-in via "bla-avx512" because its wider lane group is more
+// conservative about committing blocks. "bla-scalar"/"bla-avx2"/"bla-avx512"/
+// "bla-neon" force a specific BLA kernel.
+[[nodiscard]] auto select_perturbation_kernel() -> PerturbationKernelSelection;
+[[nodiscard]] auto find_perturbation_kernel(const char* name) -> PerturbationKernelSelection;
 
 struct KernelSelection {
     RowKernel function = nullptr;

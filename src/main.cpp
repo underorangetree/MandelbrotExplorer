@@ -4,6 +4,8 @@
 #include <csignal>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <exception>
 #include <format>
@@ -181,7 +183,7 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
     mandelbrot.setView(deepest_zoom, config.animation.center_x, config.animation.center_y);
     const double f64_min_step = mandelbrot.float64_min_step_ulps();
     bool has_hp_orbit = false;
-    if (f64_min_step < 4.0) {
+    if (f64_min_step < config.perturbation_threshold_ulps) {
 #ifdef MANDELBROT_EXPLORER_WITH_HP
         try {
             const auto bits = mandelbrot::high_precision_bits(
@@ -192,6 +194,43 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
                     {config.center_x_text, config.center_y_text}, config.max_iterations, bits));
             const std::size_t points = orbit->size();
             const bool escaped = orbit->escaped;
+            const char* const requested_kernel = std::getenv("MB_PERTURBATION_KERNEL");
+            const bool explicit_bla =
+                requested_kernel != nullptr &&
+                (std::strcmp(requested_kernel, "bla") == 0 ||
+                 std::strcmp(requested_kernel, "bla-scalar") == 0 ||
+                 std::strcmp(requested_kernel, "bla-avx2") == 0 ||
+                 std::strcmp(requested_kernel, "bla-avx512") == 0 ||
+                 std::strcmp(requested_kernel, "bla-neon") == 0);
+            const bool auto_bla = requested_kernel == nullptr && !escaped &&
+                                  config.max_iterations >= 256 &&
+                                  points > static_cast<std::size_t>(config.max_iterations);
+            bool bla_enabled = false;
+            if ((explicit_bla || auto_bla) && !escaped &&
+                points > static_cast<std::size_t>(config.max_iterations)) {
+                auto table = mandelbrot::build_bla_table(*orbit, 3.0 / deepest_zoom, 1e-4);
+                if (table != nullptr && table->max_length > 1) {
+                    mandelbrot.set_bla_table(std::move(table));
+                    bla_enabled = mandelbrot.set_perturbation_kernel(
+                        explicit_bla ? requested_kernel : "bla");
+                    if (bla_enabled) {
+                        std::cout << "Perturbation kernel: BLA (max skip "
+                                  << mandelbrot.bla_table()->max_length << ").\n";
+                    }
+                }
+            }
+            if (requested_kernel != nullptr && !explicit_bla) {
+                if (!mandelbrot.set_perturbation_kernel(requested_kernel)) {
+                    std::cerr << "Unknown perturbation kernel: " << requested_kernel << "\n";
+                    return static_cast<int>(ExitStatus::InvalidArgument);
+                }
+            } else if (explicit_bla && !bla_enabled) {
+                if (!mandelbrot.set_perturbation_kernel(requested_kernel)) {
+                    std::cerr << "Unknown perturbation kernel: " << requested_kernel << "\n";
+                    return static_cast<int>(ExitStatus::InvalidArgument);
+                }
+                std::cerr << "BLA is not available for this view; using scalar perturbation.\n";
+            }
             mandelbrot.set_reference_orbit(std::move(orbit));
             has_hp_orbit = true;
             std::cout << "High-precision reference orbit: " << points << " points at " << bits
@@ -341,7 +380,7 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
                 const double frame_min_step = config.precision == "float32"
                     ? mandelbrot.float32_min_step_ulps()
                     : mandelbrot.float64_min_step_ulps();
-                mandelbrot.set_perturbation_enabled(frame_min_step < 4.0);
+                mandelbrot.set_perturbation_enabled(frame_min_step < config.perturbation_threshold_ulps);
             }
             TimePoint start = std::chrono::steady_clock::now();
             mandelbrot.generate_into(frame_buffers[static_cast<std::size_t>(index)].storage.data,

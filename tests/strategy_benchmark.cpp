@@ -1,0 +1,311 @@
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <string>
+#include <vector>
+#include "HighPrecision.h"
+#include "BlaTable.h"
+#include "Mandelbrot.h"
+#include "ReferenceOrbit.h"
+#include "ViewSequence.h"
+
+namespace {
+
+constexpr int default_width = 640;
+constexpr int default_height = 360;
+constexpr int default_max_iterations = 1000;
+constexpr int default_reps = 3;
+constexpr int default_accuracy_size = 32;
+constexpr int default_accuracy_iterations = 128;
+constexpr double default_zoom = 1e6;
+
+struct Measurement {
+    double seconds = 0.0;
+    unsigned long long checksum = 0;
+    std::vector<std::int32_t> iterations;
+    int storage_width = 0;
+};
+
+auto render_once(Mandelbrot& mandelbrot, std::vector<std::int32_t>& iterations) -> void {
+    const int storage_width = mandelbrot.storage_width();
+    mandelbrot.generate_frame({
+        .bgr = nullptr,
+        .bgr_stride = 0,
+        .iterations = iterations.data(),
+        .iterations_stride = static_cast<std::size_t>(storage_width) * sizeof(std::int32_t),
+    });
+}
+
+auto measure(Mandelbrot& mandelbrot, int reps) -> Measurement {
+    Measurement result;
+    result.storage_width = mandelbrot.storage_width();
+    result.iterations.assign(
+        static_cast<std::size_t>(result.storage_width) * mandelbrot.frame_height(), 0);
+    render_once(mandelbrot, result.iterations); // warm-up
+
+    const auto start = std::chrono::steady_clock::now();
+    for (int rep = 0; rep < reps; ++rep) {
+        render_once(mandelbrot, result.iterations);
+    }
+    const auto end = std::chrono::steady_clock::now();
+    result.seconds = std::chrono::duration<double>(end - start).count() / reps;
+
+    for (const std::int32_t value : result.iterations) {
+        result.checksum += static_cast<unsigned long long>(value);
+    }
+    return result;
+}
+
+auto make_reference_orbit(const std::string& center_x, const std::string& center_y,
+                          int max_iterations, double zoom,
+                          double* build_seconds = nullptr) -> std::shared_ptr<mandelbrot::ReferenceOrbit> {
+    const double magnitude = std::max(std::fabs(std::stod(center_x)), std::fabs(std::stod(center_y)));
+    const auto bits = mandelbrot::high_precision_bits(zoom, magnitude);
+    const auto start = std::chrono::steady_clock::now();
+    auto orbit = std::make_shared<mandelbrot::ReferenceOrbit>(
+        mandelbrot::compute_reference_orbit({center_x, center_y}, max_iterations, bits));
+    const auto end = std::chrono::steady_clock::now();
+    if (build_seconds != nullptr) {
+        *build_seconds = std::chrono::duration<double>(end - start).count();
+    }
+    return orbit;
+}
+
+auto configure_direct(Mandelbrot& mandelbrot, double zoom, double center_x, double center_y,
+                      bool float32) -> void {
+    if (const char* kernel = std::getenv("MB_KERNEL")) {
+        if (!mandelbrot.set_kernel(kernel)) {
+            std::fprintf(stderr, "Unknown kernel: %s\n", kernel);
+            std::exit(1);
+        }
+    }
+    if (float32) {
+        mandelbrot.set_precision(Mandelbrot::Precision::Float32);
+    }
+    mandelbrot.setView(zoom, center_x, center_y);
+}
+
+auto configure_perturbation(Mandelbrot& mandelbrot,
+                            const std::shared_ptr<mandelbrot::ReferenceOrbit>& orbit,
+                            double zoom, double center_x, double center_y) -> void {
+    if (const char* kernel = std::getenv("MB_PERTURBATION_KERNEL")) {
+        if (std::strncmp(kernel, "bla", 3) == 0) {
+            // 3/zoom covers the corner radius of the 4/zoom-wide view.
+            mandelbrot.set_bla_table(mandelbrot::build_bla_table(*orbit, 3.0 / zoom, 1e-4));
+        }
+        if (!mandelbrot.set_perturbation_kernel(kernel)) {
+            std::fprintf(stderr, "Unknown perturbation kernel: %s\n", kernel);
+            std::exit(1);
+        }
+    }
+    mandelbrot.set_reference_orbit(orbit);
+    mandelbrot.set_perturbation_enabled(true);
+    mandelbrot.setView(zoom, center_x, center_y);
+}
+
+auto print_usage(const char* program) -> void {
+    std::printf(
+        "Usage:\n"
+        "  %s perf [width height maxiter reps zoom center_x center_y [threads]]\n"
+        "  %s accuracy [width height maxiter zoom center_x center_y [mpfr_bits]]\n",
+        program, program);
+}
+
+struct Accuracy {
+    int exact = 0;
+    int within_one = 0;
+    int serious = 0;
+    int max_difference = 0;
+    double mean_abs_difference = 0.0;
+    int escaped = 0;
+};
+
+auto compare_accuracy(const std::vector<std::int32_t>& actual, int storage_width,
+                      const std::vector<std::int32_t>& reference, int width, int height,
+                      int max_iterations) -> Accuracy {
+    Accuracy result;
+    long long sum_abs = 0;
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            const int expected = reference[static_cast<std::size_t>(row) * width + col];
+            const int value = actual[static_cast<std::size_t>(row) * storage_width + col];
+            const int difference = std::abs(value - expected);
+            if (difference == 0) {
+                ++result.exact;
+            }
+            if (difference <= 1) {
+                ++result.within_one;
+            }
+            if ((value == max_iterations) != (expected == max_iterations)) {
+                ++result.serious;
+            }
+            result.max_difference = std::max(result.max_difference, difference);
+            sum_abs += difference;
+            if (expected < max_iterations) {
+                ++result.escaped;
+            }
+        }
+    }
+    const int pixels = width * height;
+    result.mean_abs_difference = static_cast<double>(sum_abs) / pixels;
+    return result;
+}
+
+auto run_performance(int argc, char** argv) -> int {
+    const int width = argc > 2 ? std::atoi(argv[2]) : default_width;
+    const int height = argc > 3 ? std::atoi(argv[3]) : default_height;
+    const int max_iterations = argc > 4 ? std::atoi(argv[4]) : default_max_iterations;
+    const int reps = argc > 5 ? std::max(1, std::atoi(argv[5])) : default_reps;
+    const double zoom = argc > 6 ? std::atof(argv[6]) : default_zoom;
+    const std::string center_x = argc > 7 ? argv[7] : mandelbrot::animation_center_x_text;
+    const std::string center_y = argc > 8 ? argv[8] : mandelbrot::animation_center_y_text;
+    const int threads = argc > 9 ? std::max(0, std::atoi(argv[9])) : 0;
+    const double center_x_double = std::stod(center_x);
+    const double center_y_double = std::stod(center_y);
+
+    std::printf("performance: %dx%d, maxiter %d, zoom %g, reps %d, threads %d\n",
+                width, height, max_iterations, zoom, reps, threads);
+    std::printf("center: %s,%s\n", center_x.c_str(), center_y.c_str());
+
+    double orbit_seconds = 0.0;
+    const auto orbit = make_reference_orbit(center_x, center_y, max_iterations, zoom, &orbit_seconds);
+    std::printf("reference orbit: %zu points, %u bits, escaped=%s, build %.3f ms\n",
+                orbit->size(), orbit->bits, orbit->escaped ? "yes" : "no", orbit_seconds * 1000.0);
+
+    Mandelbrot direct64(width, height, max_iterations, threads);
+    configure_direct(direct64, zoom, center_x_double, center_y_double, false);
+    std::printf("direct kernel: %s\n", direct64.kernel_name());
+    const Measurement f64 = measure(direct64, reps);
+
+    Mandelbrot direct32(width, height, max_iterations, threads);
+    configure_direct(direct32, zoom, center_x_double, center_y_double, true);
+    const Measurement f32 = measure(direct32, reps);
+
+    Mandelbrot perturbed(width, height, max_iterations, threads);
+    configure_perturbation(perturbed, orbit, zoom, center_x_double, center_y_double);
+    std::printf("perturbation kernel: %s\n", perturbed.perturbation_kernel_name());
+    const Measurement perturbation = measure(perturbed, reps);
+
+    const double pixels = static_cast<double>(width) * height;
+    const double iteration_work = pixels * max_iterations;
+    const auto print_row = [&](const char* name, const Measurement& measurement) {
+        const double speedup = measurement.seconds > 0.0 ? f64.seconds / measurement.seconds : 0.0;
+        const double miter_per_second = measurement.seconds > 0.0
+            ? iteration_work / measurement.seconds / 1e6
+            : 0.0;
+        std::printf("  %-18s %9.3f ms/frame  %6.3fx  %8.1f Miter/s  checksum %llu\n",
+                    name, measurement.seconds * 1000.0, speedup, miter_per_second,
+                    measurement.checksum);
+    };
+    print_row("direct float64", f64);
+    print_row("direct float32", f32);
+    print_row("perturbation f64", perturbation);
+    return 0;
+}
+
+auto run_accuracy(int argc, char** argv) -> int {
+    const int width = argc > 2 ? std::atoi(argv[2]) : default_accuracy_size;
+    const int height = argc > 3 ? std::atoi(argv[3]) : default_accuracy_size;
+    const int max_iterations = argc > 4 ? std::atoi(argv[4]) : default_accuracy_iterations;
+    const double zoom = argc > 5 ? std::atof(argv[5]) : default_zoom;
+    const std::string center_x = argc > 6 ? argv[6] : mandelbrot::animation_center_x_text;
+    const std::string center_y = argc > 7 ? argv[7] : mandelbrot::animation_center_y_text;
+    const double center_x_double = std::stod(center_x);
+    const double center_y_double = std::stod(center_y);
+    const double magnitude = std::max(std::fabs(center_x_double), std::fabs(center_y_double));
+    const int requested_bits = argc > 8 ? std::atoi(argv[8]) : 256;
+    const std::uint32_t minimum_bits = static_cast<std::uint32_t>(
+        std::clamp(requested_bits, 128, 4096));
+    const std::uint32_t bits = std::max(minimum_bits, mandelbrot::high_precision_bits(zoom, magnitude));
+
+    std::printf("accuracy: %dx%d, maxiter %d, zoom %g, reference MPFR %u bits\n",
+                width, height, max_iterations, zoom, bits);
+    std::printf("center: %s,%s\n", center_x.c_str(), center_y.c_str());
+
+    Mandelbrot direct64(width, height, max_iterations, 0);
+    configure_direct(direct64, zoom, center_x_double, center_y_double, false);
+    std::printf("float64 min step: %.3f ULP; float32 min step: ",
+                direct64.float64_min_step_ulps());
+    Measurement f64;
+    f64.storage_width = direct64.storage_width();
+    f64.iterations.resize(static_cast<std::size_t>(f64.storage_width) * height);
+    render_once(direct64, f64.iterations);
+
+    Mandelbrot direct32(width, height, max_iterations, 0);
+    configure_direct(direct32, zoom, center_x_double, center_y_double, true);
+    std::printf("%.3f ULP\n", direct32.float32_min_step_ulps());
+    Measurement f32;
+    f32.storage_width = direct32.storage_width();
+    f32.iterations.resize(static_cast<std::size_t>(f32.storage_width) * height);
+    render_once(direct32, f32.iterations);
+
+    const auto orbit = make_reference_orbit(center_x, center_y, max_iterations, zoom);
+    Mandelbrot perturbed(width, height, max_iterations, 0);
+    configure_perturbation(perturbed, orbit, zoom, center_x_double, center_y_double);
+    std::printf("perturbation kernel: %s\n", perturbed.perturbation_kernel_name());
+    Measurement perturbation;
+    perturbation.storage_width = perturbed.storage_width();
+    perturbation.iterations.resize(static_cast<std::size_t>(perturbation.storage_width) * height);
+    render_once(perturbed, perturbation.iterations);
+
+    const double delta = 4.0 / std::max(width, height) / zoom;
+    std::vector<std::int32_t> reference(static_cast<std::size_t>(width) * height, 0);
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            const double offset_real = (col - (width / 2)) * delta;
+            const double offset_imag = (row - (height / 2)) * delta;
+            reference[static_cast<std::size_t>(row) * width + col] =
+                mandelbrot::compute_pixel_iterations({center_x, center_y}, offset_real, offset_imag,
+                                                     max_iterations, bits);
+        }
+    }
+
+    const Accuracy f64_accuracy = compare_accuracy(f64.iterations, f64.storage_width, reference,
+                                                   width, height, max_iterations);
+    const Accuracy f32_accuracy = compare_accuracy(f32.iterations, f32.storage_width, reference,
+                                                   width, height, max_iterations);
+    const Accuracy perturbation_accuracy = compare_accuracy(perturbation.iterations,
+                                                            perturbation.storage_width, reference,
+                                                            width, height, max_iterations);
+    std::printf("reference escaped pixels: %d/%d\n", f64_accuracy.escaped, width * height);
+    std::printf("  %-18s %8s %8s %8s %8s %10s\n",
+                "strategy", "exact", "<=1", "serious", "maxdiff", "meanabs");
+    const auto print_accuracy = [&](const char* name, const Accuracy& accuracy) {
+        const double pixels = static_cast<double>(width) * height;
+        std::printf("  %-18s %7.2f%% %7.2f%% %8d %8d %10.4f\n",
+                    name,
+                    100.0 * accuracy.exact / pixels,
+                    100.0 * accuracy.within_one / pixels,
+                    accuracy.serious,
+                    accuracy.max_difference,
+                    accuracy.mean_abs_difference);
+    };
+    print_accuracy("direct float64", f64_accuracy);
+    print_accuracy("direct float32", f32_accuracy);
+    print_accuracy("perturbation f64", perturbation_accuracy);
+    return 0;
+}
+
+} // namespace
+
+auto main(int argc, char** argv) -> int {
+    if (argc < 2) {
+        print_usage(argv[0]);
+        return 1;
+    }
+    if (std::strcmp(argv[1], "perf") == 0) {
+        return run_performance(argc, argv);
+    }
+    if (std::strcmp(argv[1], "accuracy") == 0) {
+        return run_accuracy(argc, argv);
+    }
+    print_usage(argv[0]);
+    return 1;
+}

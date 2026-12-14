@@ -8,8 +8,10 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include "BlaTable.h"
 #include "HighPrecision.h"
 #include "Mandelbrot.h"
+#include "MandelbrotKernel.h"
 #include "ReferenceOrbit.h"
 
 #define CHECK(condition)                                                                        \
@@ -177,6 +179,177 @@ void test_perturbation_matches_direct_f64() {
     CHECK(serious <= pixels / 100);
 }
 
+void test_perturbation_avx2_matches_scalar() {
+    constexpr int width = 64;
+    constexpr int height = 64;
+    constexpr int max_iterations = 64;
+    const double center_x = -0.743643887037158704752191506114774;
+    const double center_y = 0.131825904205311970493132056385139;
+    const double zoom = 1e3;
+
+    const auto bits = mandelbrot::high_precision_bits(
+        zoom, std::max(std::fabs(center_x), std::fabs(center_y)));
+    auto orbit = std::make_shared<mandelbrot::ReferenceOrbit>(
+        mandelbrot::compute_reference_orbit(
+            {"-0.743643887037158704752191506114774",
+             "0.131825904205311970493132056385139"},
+            max_iterations, bits));
+    CHECK(orbit->size() > static_cast<std::size_t>(max_iterations));
+
+    Mandelbrot scalar(width, height, max_iterations, 1);
+    scalar.set_reference_orbit(orbit);
+    scalar.set_perturbation_enabled(true);
+    CHECK(scalar.set_perturbation_kernel("scalar"));
+    scalar.setView(zoom, center_x, center_y);
+    const auto scalar_iterations = render_iterations(scalar, height);
+
+    Mandelbrot vectorized(width, height, max_iterations, 1);
+    vectorized.set_reference_orbit(orbit);
+    vectorized.set_perturbation_enabled(true);
+    if (!vectorized.set_perturbation_kernel("avx2")) {
+        return; // CPU/build has no AVX2 perturbation kernel.
+    }
+    vectorized.setView(zoom, center_x, center_y);
+    const auto avx2_iterations = render_iterations(vectorized, height);
+
+    CHECK(scalar_iterations.size() == avx2_iterations.size());
+    int differences = 0;
+    for (std::size_t index = 0; index < scalar_iterations.size(); ++index) {
+        if (scalar_iterations[index] != avx2_iterations[index]) {
+            ++differences;
+        }
+    }
+    if (differences != 0) {
+        std::fprintf(stderr, "perturbation AVX2/scalar differences: %d\n", differences);
+    }
+    CHECK(differences == 0);
+}
+
+void test_perturbation_bla_matches_scalar() {
+    constexpr int width = 64;
+    constexpr int height = 64;
+    constexpr int max_iterations = 64;
+    const double center_x = -0.743643887037158704752191506114774;
+    const double center_y = 0.131825904205311970493132056385139;
+    const double zoom = 1e3;
+
+    const auto bits = mandelbrot::high_precision_bits(
+        zoom, std::max(std::fabs(center_x), std::fabs(center_y)));
+    auto orbit = std::make_shared<mandelbrot::ReferenceOrbit>(
+        mandelbrot::compute_reference_orbit(
+            {"-0.743643887037158704752191506114774",
+             "0.131825904205311970493132056385139"},
+            max_iterations, bits));
+    CHECK(orbit->size() > static_cast<std::size_t>(max_iterations));
+
+    Mandelbrot scalar(width, height, max_iterations, 1);
+    scalar.set_reference_orbit(orbit);
+    scalar.set_perturbation_enabled(true);
+    CHECK(scalar.set_perturbation_kernel("scalar"));
+    scalar.setView(zoom, center_x, center_y);
+    const auto expected = render_iterations(scalar, height);
+
+    Mandelbrot bla(width, height, max_iterations, 1);
+    bla.set_reference_orbit(orbit);
+    bla.set_bla_table(mandelbrot::build_bla_table(*orbit, 3.0 / zoom, 1e-4));
+    bla.set_perturbation_enabled(true);
+    CHECK(bla.set_perturbation_kernel("bla-scalar"));
+    bla.setView(zoom, center_x, center_y);
+    const auto actual = render_iterations(bla, height);
+
+    CHECK(expected.size() == actual.size());
+    int differences = 0;
+    for (std::size_t index = 0; index < expected.size(); ++index) {
+        if (expected[index] != actual[index]) {
+            ++differences;
+        }
+    }
+    if (differences != 0) {
+        std::fprintf(stderr, "perturbation BLA/scalar differences: %d\n", differences);
+    }
+    CHECK(differences == 0);
+}
+
+void check_bla_kernel_matches_scalar(const char* kernel,
+                                     const char* center_x_text,
+                                     const char* center_y_text,
+                                     double zoom,
+                                     int max_iterations) {
+    if (find_perturbation_kernel(kernel).function == nullptr) {
+        return; // CPU/build has no such BLA kernel.
+    }
+    constexpr int width = 64;
+    constexpr int height = 64;
+    const double center_x = std::stod(center_x_text);
+    const double center_y = std::stod(center_y_text);
+
+    const auto bits = mandelbrot::high_precision_bits(
+        zoom, std::max(std::fabs(center_x), std::fabs(center_y)));
+    auto orbit = std::make_shared<mandelbrot::ReferenceOrbit>(
+        mandelbrot::compute_reference_orbit(
+            {center_x_text, center_y_text}, max_iterations, bits));
+    CHECK(orbit->size() > static_cast<std::size_t>(max_iterations));
+
+    auto table = mandelbrot::build_bla_table(*orbit, 3.0 / zoom, 1e-4);
+    CHECK(table != nullptr);
+    CHECK(table->max_length > 1);
+
+    Mandelbrot scalar(width, height, max_iterations, 1);
+    scalar.set_reference_orbit(orbit);
+    scalar.set_bla_table(table);
+    scalar.set_perturbation_enabled(true);
+    CHECK(scalar.set_perturbation_kernel("bla-scalar"));
+    scalar.setView(zoom, center_x, center_y);
+    const auto expected = render_iterations(scalar, height);
+
+    Mandelbrot vectorized(width, height, max_iterations, 1);
+    vectorized.set_reference_orbit(orbit);
+    vectorized.set_bla_table(table);
+    vectorized.set_perturbation_enabled(true);
+    CHECK(vectorized.set_perturbation_kernel(kernel));
+    vectorized.setView(zoom, center_x, center_y);
+    const auto actual = render_iterations(vectorized, height);
+
+    CHECK(expected.size() == actual.size());
+    int differences = 0;
+    for (std::size_t index = 0; index < expected.size(); ++index) {
+        if (expected[index] != actual[index]) {
+            ++differences;
+        }
+    }
+    if (differences != 0) {
+        std::fprintf(stderr, "perturbation BLA AVX2/scalar differences: %d\n", differences);
+    }
+    CHECK(differences == 0);
+}
+
+void test_perturbation_bla_avx2_matches_scalar() {
+    // Interior view: all lanes commit the same blocks.
+    check_bla_kernel_matches_scalar("bla-avx2",
+                                    "-0.743643887037158704752191506114774",
+                                    "0.131825904205311970493132056385139", 1e16, 256);
+    // Boundary view: lanes escape at different iterations and blocks are
+    // frequently rejected, which exercises the conservative step fallback.
+    check_bla_kernel_matches_scalar(
+        "bla-avx2", "-0.10109636384562", "0.95628651080914", 1e16, 128);
+}
+
+void test_perturbation_bla_avx512_matches_scalar() {
+    check_bla_kernel_matches_scalar("bla-avx512",
+                                    "-0.743643887037158704752191506114774",
+                                    "0.131825904205311970493132056385139", 1e16, 256);
+    check_bla_kernel_matches_scalar(
+        "bla-avx512", "-0.10109636384562", "0.95628651080914", 1e16, 128);
+}
+
+void test_perturbation_bla_neon_matches_scalar() {
+    check_bla_kernel_matches_scalar("bla-neon",
+                                    "-0.743643887037158704752191506114774",
+                                    "0.131825904205311970493132056385139", 1e16, 256);
+    check_bla_kernel_matches_scalar(
+        "bla-neon", "-0.10109636384562", "0.95628651080914", 1e16, 128);
+}
+
 void test_float64_ulp_diagnostic() {
     Mandelbrot mandelbrot(64, 64, 16, 1);
     mandelbrot.setView(1e6, -0.7436438870371587, 0.13182590420531197);
@@ -193,6 +366,11 @@ auto main() -> int {
     test_reference_orbit_escapes();
     test_reference_orbit_high_precision_center();
     test_perturbation_matches_direct_f64();
+    test_perturbation_avx2_matches_scalar();
+    test_perturbation_bla_matches_scalar();
+    test_perturbation_bla_avx2_matches_scalar();
+    test_perturbation_bla_avx512_matches_scalar();
+    test_perturbation_bla_neon_matches_scalar();
     test_float64_ulp_diagnostic();
     std::puts("high precision tests passed");
     return 0;

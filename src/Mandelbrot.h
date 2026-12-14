@@ -10,6 +10,7 @@
 #include <vector>
 #include "ThreadPool.h"
 #include "MandelbrotKernel.h"
+#include "BlaTable.h"
 #include "ReferenceOrbit.h"
 #include "RenderBackend.h"
 class Mandelbrot {
@@ -64,12 +65,15 @@ private:
     Precision precision_ = Precision::Float64;
     RowKernel kernel_ = nullptr;
     RowKernelF kernel_f32_ = nullptr;
+    PerturbationRowKernel perturbation_kernel_ = nullptr;
     const char* kernel_name_ = "unknown";
+    const char* perturbation_kernel_name_ = "unknown";
     Schedule schedule_ = Schedule::Tiled;
     RenderBackend* backend_ = nullptr;
     bool backend_failed_ = false;
     std::string backend_error_;
     std::shared_ptr<const mandelbrot::ReferenceOrbit> reference_orbit_;
+    std::shared_ptr<const mandelbrot::BlaTable> bla_table_;
     bool perturbation_enabled_ = false;
 public:
     // _threads = 0 selects std::thread::hardware_concurrency() render threads.
@@ -113,6 +117,13 @@ public:
     [[nodiscard]] auto has_reference_orbit() const -> bool {
         return reference_orbit_ != nullptr && !reference_orbit_->empty();
     }
+    // Optional BLA table for the "bla" perturbation kernel. The table is built
+    // by the caller (CLI/benchmark) because its validity radius depends on the
+    // view's maximum |delta c|.
+    void set_bla_table(std::shared_ptr<const mandelbrot::BlaTable> table) {
+        bla_table_ = std::move(table);
+    }
+    [[nodiscard]] auto bla_table() const -> const mandelbrot::BlaTable* { return bla_table_.get(); }
     // Enables the perturbed delta iteration for subsequent renders. It is only
     // used when a non-empty reference orbit is installed; the GPU backend is
     // bypassed for perturbed frames (deep frames fall back to the CPU).
@@ -124,10 +135,14 @@ public:
     // measured in ULPs; 0 means adjacent pixels collapse to the same double.
     [[nodiscard]] auto float64_min_step_ulps() const -> double;
     [[nodiscard]] auto kernel_name() const -> const char*;
+    [[nodiscard]] auto perturbation_kernel_name() const -> const char* { return perturbation_kernel_name_; }
     [[nodiscard]] auto thread_count() const -> int;
     // Overrides the runtime-selected kernel. Returns false if the name is
     // unknown or the CPU does not support it.
     auto set_kernel(const char* name) -> bool;
+    // Overrides the perturbation row kernel: auto|scalar|avx2 (when compiled
+    // and supported). Returns false otherwise.
+    auto set_perturbation_kernel(const char* name) -> bool;
     // Cancels a render in progress: the generate*() calls return after the rows
     // that are already running, leaving a partially rendered frame. The flag is
     // sticky until reset_cancel(); request_cancel() is safe to call from any

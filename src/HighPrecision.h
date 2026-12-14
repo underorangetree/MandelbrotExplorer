@@ -30,4 +30,14 @@ auto compute_reference_orbit(const HighPrecisionCenter& center,
                              int max_iterations,
                              std::uint32_t bits) -> ReferenceOrbit;
 
+// Direct high-precision escape-time iteration for one pixel. Used by the
+// strategy benchmark to validate the perturbation/float64 paths at depths
+// where float64 is no longer authoritative. `offset_*` is relative to the
+// decimal center.
+auto compute_pixel_iterations(const HighPrecisionCenter& center,
+                              double offset_real,
+                              double offset_imag,
+                              int max_iterations,
+                              std::uint32_t bits) -> int;
+
 } // namespace mandelbrot

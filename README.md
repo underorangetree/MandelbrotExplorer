@@ -14,7 +14,7 @@
 - 🚀 运行时分派的 SIMD 加速 – 启动时按运行 CPU 自动选择标量 / AVX2 / AVX-512（x86）/ NEON（ARM）内核，每次迭代同时处理多个像素点。
 - ⚡ 可选 float32 内层计算 – `--precision float32` 让每个 SIMD 向量容纳两倍像素（吞吐通常提升 1.3–2×），适合浅层缩放；默认 float64。
 - 🎮 可选 Vulkan/CUDA GPU 后端 – `--backend gpu|vulkan|cuda|auto` 用计算着色器/内核渲染，CPU 内核作为回退；支持 `--device` 多 GPU 选择与显存受限时的行带分块；消费级显卡的 FP64 很慢时会自动警告/回退。
-- 🔬 可选高精度深缩放 – 超过 `double` 坐标分辨率时，用 Boost.Multiprecision `mpfr_float` 计算参考轨道，再以 `double` 偏移量做扰动迭代（`-DMANDELBROT_EXPLORER_WITH_HP=ON`；见 [docs/high-precision.md](docs/high-precision.md)）。
+- 🔬 可选高精度深缩放 – 超过 `double` 坐标分辨率时，用 Boost.Multiprecision `mpfr_float` 计算参考轨道，再以 `double` 偏移量做扰动迭代；长迭代视角自动使用 AVX2/NEON BLA 跳块，AVX-512 可显式启用（`-DMANDELBROT_EXPLORER_WITH_HP=ON`；见 [docs/high-precision.md](docs/high-precision.md)）。
 - 🧵 多线程渲染 – 线程池配合按行的原子任务窃取，动态均衡各行的负载。
 - 🎨 彩色可视化 – 采用近似 <6000K 黑体辐射颜色映射。
 - 🎥 视频导出 – 生成 MP4 视频，支持平滑缩放动画。
@@ -158,8 +158,14 @@ cmake --build --preset macos-brew-release
 
 启用后 `--center` 的十进制字符串会保留完整有效数字，启动时按最深视角计算一条参考轨道；
 `float64` 坐标间距低于 4 ULP 的帧改用 CPU 扰动渲染。参考轨道长度等于 `--maxiter`，当前动画
-中心固定，因此整段视频只需计算一次。C ABI/Python 的高精度字符串中心 API 尚未提供。
-设计、限制和测试见 [docs/high-precision.md](docs/high-precision.md)。
+中心固定，因此整段视频只需计算一次。`maxiter >= 256` 且参考轨道未提前逃逸时，深缩放会
+自动启用 BLA 跳块（x86 用 AVX2，ARM 用 NEON；AVX-512 用
+`MB_PERTURBATION_KERNEL=bla-avx512` 显式启用）。可用
+`MB_PERTURBATION_KERNEL=bla|bla-scalar|bla-avx2|bla-avx512|bla-neon|avx2|scalar` 覆盖。
+C ABI/Python 的高精度字符串中心 API 尚未提供。设计、限制和测试见
+[docs/high-precision.md](docs/high-precision.md)。
+启用 HP 后还会构建 `strategy_benchmark`，用于比较 float64、float32、扰动与 BLA 路径的
+准确性和性能。
 
 ## 从源码安装
 
@@ -211,6 +217,8 @@ Windows 上用 vcpkg 预设构建时，OpenCV 运行库（含其第三方依赖�
                       十进制字符串保留完整有效数字（HP 构建的深缩放需要）
 --start-zoom <value>  起始缩放（默认 0.8）
 --end-zoom <value>    结束缩放（默认 = 起始缩放 × 1.05^280；与起始相等即静态视角）
+--perturbation-threshold <ulps>
+                      高精度轨道可用时，坐标间距低于该值时切换到扰动（默认 4）
 ```
 
 示例：
@@ -220,7 +228,8 @@ MandelbrotExplorer -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
 
 参数会被校验：宽/高 `[1, 32768]`、`--maxiter` `[1, 1000000]`、`--fps` `[0.001, 1000]`、
 `--duration` `[0.001, 86400]`、`--threads` `[0, 1024]`、`--quality` `[0, 100]`、`--device` `[-1, 255]`、`--center` 坐标
-`[-10, 10]`、`--start-zoom`/`--end-zoom` `[1e-12, 1e300]`，`--codec` 限
+`[-10, 10]`、`--start-zoom`/`--end-zoom` `[1e-12, 1e300]`、`--perturbation-threshold`
+`[1, 1e9]`，`--codec` 限
 `mp4v|h264|h265|vp9|av1|mjpg`，`--precision` 限 `float64|float32`，`--backend` 限
 `cpu|gpu|vulkan|cuda|auto`，且 `FPS × 时长 ≥ 1` 帧；非法输入会打印错误并退出。
 编码器是否可用取决于 OpenCV 的构建（FFmpeg 后端）；打不开时会报错退出，
@@ -388,10 +397,12 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
   `float64` 或减小 `--end-zoom`。不同中心量级/分辨率的完整对照表见
   [docs/precision.md](docs/precision.md)。
 - 超过 `double` 坐标分辨率的深缩放需要 `-DMANDELBROT_EXPLORER_WITH_HP=ON`（Boost.Multiprecision
-  `mpfr_float` + MPFR/GMP）；未启用时 CLI 会明确报错而不是静默降级。当前扰动路径是标量 CPU，
-  使用 double 偏移，实际可靠到约 `1e30`；更深的视角需要 double-double/高精度偏移（尚未实现）。
-  也尚未实现 glitch 检测/rebasing、级数近似与 SIMD/GPU 扰动；C ABI/Python 也还没有高精度字符串
-  中心 API。细节见 [docs/high-precision.md](docs/high-precision.md)。
+  `mpfr_float` + MPFR/GMP）；未启用时 CLI 会明确报错而不是静默降级。当前扰动路径是
+  AVX2/NEON（无 SIMD 时标量）CPU，长参考轨道/长迭代视角自动使用 BLA 跳块，使用 double 偏移，
+  实际可靠到约 `1e30`；更深的视角需要 double-double/高精度偏移（尚未实现）。glitch 检测
+  目前只回退直接 double，真正的多参考 rebasing 与独立多项式级数近似尚未实现；
+  Vulkan/CUDA 的 BLA 内核也尚未实现。C ABI/Python 也还没有高精度字符串中心 API。细节见
+  [docs/high-precision.md](docs/high-precision.md)。
 - Vulkan/CUDA 后端当前是 GPU-only + CPU 回退，没有 CPU+GPU 混合调度；对低迭代/浅缩放场景，
   GPU 传输与回读开销可能使其不如 CPU。
 - 消费级 GPU 的 FP64 吞吐通常远低于 FP32（实测比例因卡而异）；`--backend auto` 会在比例低于
@@ -410,6 +421,8 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
   API、颜色（BGR/RGB）与 int32 迭代数组输出、BMP/PNM 写图、取消。
 - `MandelbrotOpenCV.h` – 可选的 OpenCV 适配（`generate_mat`/`generate_into_mat`）。
 - `MandelbrotKernel_{scalar,avx2,avx512,neon}.cpp` – 每架构的内层迭代内核（每份都提供 float64 与 float32 两个入口）。
+- `MandelbrotPerturbation.cpp` + `MandelbrotPerturbation_{avx2,avx512,neon}.cpp` – 扰动行内核：标量参考实现/回退、标量 BLA 行内核，以及 AVX2 四路、AVX-512 八路、NEON 两路 double 内核（普通扰动与 BLA）。
+- `BlaTable.{h,cpp}` – BLA 表构建（bivariate linear approximation），按参考轨道合并线性块。
 - `src/VulkanBackend.cpp` + `shaders/` – 可选 Vulkan 计算后端：设备/内存管理、命令缓冲、SPIR-V 管线与回读；`src/RenderBackend.h` 是 CPU/GPU 共用的一帧接口。
 - `src/CudaBackend.cpp` + `src/CudaKernel.cu` – 可选 CUDA 后端：Driver API 动态加载、PTX 内核嵌入、设备缓冲与 pinned 回读；构建期需要 nvcc，运行期只需要 NVIDIA 驱动。
 - `MandelbrotKernel.cpp` – 运行时 CPU 探测与内核选择（`__cpuid`/`_xgetbv` 或 `__builtin_cpu_supports`）。

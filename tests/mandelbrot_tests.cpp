@@ -139,7 +139,8 @@ void test_command_line_success() {
     CHECK(config.backend == "auto"); // default: try GPU, fall back to CPU
     CHECK(config.codec == "mp4v");
     CHECK(config.quality == -1);
-    std::vector<std::string> args = {"prog", "--size", "100x50", "--maxiter", "10", "--fps", "2", "--duration", "3", "-o", "out.mp4", "--kernel", "scalar", "--precision", "float32", "--backend", "gpu", "--threads", "3", "--codec", "h264", "--quality", "80", "--center", "-0.5,0.5", "--start-zoom", "2", "--end-zoom", "1024"};
+    CHECK(config.perturbation_threshold_ulps == 4.0); // default
+    std::vector<std::string> args = {"prog", "--size", "100x50", "--maxiter", "10", "--fps", "2", "--duration", "3", "-o", "out.mp4", "--kernel", "scalar", "--precision", "float32", "--backend", "gpu", "--threads", "3", "--codec", "h264", "--quality", "80", "--center", "-0.5,0.5", "--start-zoom", "2", "--end-zoom", "1024", "--perturbation-threshold", "8"};
     auto result = parse(args, config);
     CHECK(!result.has_value());
     CHECK(config.kernel == "scalar");
@@ -160,6 +161,7 @@ void test_command_line_success() {
     CHECK(config.center_y_text == "0.5");
     CHECK(config.animation.start_zoom == 2.0);
     CHECK(config.animation.end_zoom == 1024.0);
+    CHECK(config.perturbation_threshold_ulps == 8.0);
 }
 
 void test_command_line_high_precision_center_text() {
@@ -247,7 +249,10 @@ void test_command_line_errors() {
         {"prog", "--codec", "bogus"},
         {"prog", "--quality", "101"},
         {"prog", "--quality", "-1"},
-        {"prog", "--quality", "abc"}
+        {"prog", "--quality", "abc"},
+        {"prog", "--perturbation-threshold", "0"},
+        {"prog", "--perturbation-threshold", "abc"},
+        {"prog", "--perturbation-threshold", "1e10"}
     };
     for (const auto& args : invalid) {
         RenderConfig config;
@@ -285,7 +290,9 @@ void test_command_line_boundaries_accepted() {
         {"prog", "--start-zoom", "1e300", "--end-zoom", "1e300"},
         {"prog", "--end-zoom", "1e-12"},
         {"prog", "--end-zoom", "1e12"},
-        {"prog", "--end-zoom", "1e300"}
+        {"prog", "--end-zoom", "1e300"},
+        {"prog", "--perturbation-threshold", "1"},
+        {"prog", "--perturbation-threshold", "1e9"}
     };
     for (const auto& args : valid) {
         RenderConfig config;

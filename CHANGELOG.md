@@ -9,9 +9,25 @@
 
 - 可选高精度深缩放（`-DMANDELBROT_EXPLORER_WITH_HP=ON`）：CLI `--center` 保留十进制字符串，
   使用 Boost.Multiprecision 的 `mpfr_float` 后端（MPFR/GMP）按最深视角计算参考轨道；`float64`
-  坐标间距不足 4 ULP 的帧改用标量 CPU 扰动。参考轨道只依赖普通 `double` 数组，核心库与 C ABI
-  不链接 MPFR。
+  坐标间距不足 `--perturbation-threshold`（默认 4）ULP 的帧改用 AVX2（无 AVX2 时标量）CPU
+  扰动。参考轨道只依赖普通 `double` 数组，核心库与 C ABI 不链接 MPFR。
 - `Mandelbrot::float64_min_step_ulps()`：与 float32 诊断对应，报告相邻 double 坐标的 ULP 间距。
+- `--perturbation-threshold <ulps>`：控制 float64/float32 坐标间距低于多少 ULP 时切换到扰动路径
+  （默认 4，范围 1..1e9），便于按精度/性能要求调优。
+- `strategy_benchmark`：在 HP 构建中比较 direct float64、direct float32 与扰动路径的
+  准确性和性能（以 MPFR 直接迭代为参考）。
+- 扰动内核新增 AVX2 四路 double 实现（无 AVX2 时回退标量），标量实现作为逐位参考；
+  首轮测试中 AVX2 相对标量扰动快约 4.5–4.9 倍。
+- 新增 BLA（bivariate linear approximation）表与 CPU BLA 行内核（`bla-scalar` 保留标量参考）：
+  长参考轨道且 `maxiter >= 256` 时自动启用；深缩放内部视角可跳过大量迭代，边界视角的收益
+  取决于 `maxiter` 和帧内逃逸分布。
+  首轮测试中 `1e16` 默认中心、`maxiter=1000` 时约 0.41 ms，比 direct f64 快约 20×；
+  AVX2 BLA 比标量 BLA 快约 6.4–8.1 倍，测试视角下逐像素迭代数一致。
+- BLA 内核扩展到 AVX-512（八路，`bla-avx512` opt-in）与 NEON（两路，AArch64 默认）；
+  AVX2 仍是 x86 默认。AVX-512 通过 Intel SDE、NEON 通过 qemu-aarch64 完成开发期
+  逐像素一致性验证；Vulkan/CUDA BLA 尚未实现。
+- BLA 路径新增 glitch 检测（`|Z+z|^2 < 1e-8 |Z|^2`）并回退直接 double；真正的多参考
+  rebasing 仍待实现。
 - `--end-zoom` 上限提高到 `1e300`；极深缩放时 `animation_zoom` 使用 log 空间回退，避免
   `end_zoom / start_zoom` 溢出。
 

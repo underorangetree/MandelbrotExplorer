@@ -68,6 +68,9 @@ vcpkg_installed/
 Testing/
 .cache/
 
+# Generated media and test artifacts
+artifacts/
+
 # Python
 __pycache__/
 *.py[cod]

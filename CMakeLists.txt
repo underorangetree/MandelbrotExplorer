@@ -29,12 +29,15 @@ add_library(mandelbrot_explorer_core STATIC
     src/CommandLine.cpp
     src/CommandLine.h
     src/ExitStatus.h
+    src/BlaTable.cpp
+    src/BlaTable.h
     src/MandelbrotLimits.h
     src/Mandelbrot.cpp
     src/Mandelbrot.h
     src/MandelbrotKernel.cpp
     src/MandelbrotKernel.h
     src/MandelbrotKernel_scalar.cpp
+    src/MandelbrotPerturbation.cpp
     src/RenderBackend.h
     src/ReferenceOrbit.h
     src/ThreadPool.cpp
@@ -62,17 +65,26 @@ string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _mandelbrot_arch)
 if(_mandelbrot_arch MATCHES "x86_64|amd64|x64|i[3-6]86")
     target_sources(mandelbrot_explorer_core PRIVATE
         src/MandelbrotKernel_avx2.cpp
-        src/MandelbrotKernel_avx512.cpp)
+        src/MandelbrotKernel_avx512.cpp
+        src/MandelbrotPerturbation_avx2.cpp
+        src/MandelbrotPerturbation_avx512.cpp)
     if(MSVC)
         set_source_files_properties(src/MandelbrotKernel_avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
         set_source_files_properties(src/MandelbrotKernel_avx512.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
+        set_source_files_properties(src/MandelbrotPerturbation_avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+        set_source_files_properties(src/MandelbrotPerturbation_avx512.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX512")
     else()
         set_source_files_properties(src/MandelbrotKernel_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-ffp-contract=off")
         set_source_files_properties(src/MandelbrotKernel_avx512.cpp PROPERTIES COMPILE_OPTIONS "-mavx512f;-mfma;-ffp-contract=off")
+        set_source_files_properties(src/MandelbrotPerturbation_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-ffp-contract=off")
+        set_source_files_properties(src/MandelbrotPerturbation_avx512.cpp PROPERTIES COMPILE_OPTIONS "-mavx512f;-mfma;-ffp-contract=off")
     endif()
 elseif((_mandelbrot_arch MATCHES "aarch64|arm64") AND NOT MSVC)
-    target_sources(mandelbrot_explorer_core PRIVATE src/MandelbrotKernel_neon.cpp)
+    target_sources(mandelbrot_explorer_core PRIVATE
+        src/MandelbrotKernel_neon.cpp
+        src/MandelbrotPerturbation_neon.cpp)
     set_source_files_properties(src/MandelbrotKernel_neon.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+    set_source_files_properties(src/MandelbrotPerturbation_neon.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
 # Optional Vulkan compute backend. It lives in its own static library so the
@@ -208,6 +220,14 @@ if(MANDELBROT_EXPLORER_WITH_HP)
         target_compile_options(mandelbrot_explorer_hp PRIVATE /wd4146 /wd4267 /external:W0)
     endif()
     set_target_properties(mandelbrot_explorer_hp PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+    add_executable(strategy_benchmark tests/strategy_benchmark.cpp)
+    target_link_libraries(strategy_benchmark PRIVATE
+        mandelbrot_explorer_core
+        mandelbrot_explorer_hp)
+    if(MSVC)
+        target_compile_definitions(strategy_benchmark PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
 endif()
 
 # Shared library with a C ABI, callable from other languages through FFI.
@@ -323,7 +343,7 @@ if(MANDELBROT_EXPLORER_WITH_CUDA)
     list(APPEND _mandelbrot_targets mandelbrot_explorer_cuda)
 endif()
 if(MANDELBROT_EXPLORER_WITH_HP)
-    list(APPEND _mandelbrot_targets mandelbrot_explorer_hp)
+    list(APPEND _mandelbrot_targets mandelbrot_explorer_hp strategy_benchmark)
 endif()
 if(MANDELBROT_EXPLORER_WITH_VIDEO)
     list(APPEND _mandelbrot_targets mandelbrot_explorer_video ${PROJECT_NAME})
@@ -488,6 +508,12 @@ if(BUILD_TESTING)
                      COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 64 --fps 1 --duration 1
                              --start-zoom 1e16 --end-zoom 1e16 -o ctest_hp.mp4)
             set_tests_properties(cli_high_precision PROPERTIES
+                WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+                SKIP_RETURN_CODE 3)
+            add_test(NAME cli_high_precision_bla
+                     COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 256 --fps 1 --duration 1
+                             --start-zoom 1e16 --end-zoom 1e16 -o ctest_hp_bla.mp4)
+            set_tests_properties(cli_high_precision_bla PROPERTIES
                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
                 SKIP_RETURN_CODE 3)
         endif()
