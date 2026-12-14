@@ -26,8 +26,10 @@ public:
     [[nodiscard]] auto name() const -> const char* override;
 
     [[nodiscard]] auto device_name() const -> const char* override;
+    [[nodiscard]] auto device_index() const -> int override;
     [[nodiscard]] auto supports_fp64() const -> bool override;
     [[nodiscard]] auto is_discrete_gpu() const -> bool;
+    [[nodiscard]] auto tile_rows(int width, int height) const -> int override;
     // Measures the practical FP64/FP32 throughput ratio with a small GPU
     // microbenchmark. Returns 0 when FP64 is unsupported. Cached per backend.
     [[nodiscard]] auto measure_fp64_ratio() -> double override;

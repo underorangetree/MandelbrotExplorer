@@ -24,6 +24,8 @@ struct mb_context {
     std::unique_ptr<RenderBackend> backend;
     mb_backend requested_backend = MB_BACKEND_CPU;
     mb_backend active_backend = MB_BACKEND_CPU;
+    int requested_device = -1;
+    int active_device = -1;
     bool backend_failed = false;
     std::string backend_error;
     mb_context(int width, int height, int max_iterations, int threads)
@@ -172,6 +174,7 @@ void clear_context_backend(mb_context& ctx) {
     ctx.impl.set_backend(nullptr);
     ctx.backend.reset();
     ctx.active_backend = MB_BACKEND_CPU;
+    ctx.active_device = -1;
     ctx.backend_failed = false;
     ctx.backend_error.clear();
 }
@@ -190,7 +193,7 @@ auto set_context_backend(mb_context& ctx, mb_backend requested) -> mb_status {
         return MB_INVALID_ARGUMENT;
     }
     std::string error;
-    std::unique_ptr<RenderBackend> created = create_backend(choice, error);
+    std::unique_ptr<RenderBackend> created = create_backend(choice, error, ctx.requested_device);
     if (!created) {
         if (requested == MB_BACKEND_AUTO) {
             clear_context_backend(ctx);
@@ -221,6 +224,7 @@ auto set_context_backend(mb_context& ctx, mb_backend requested) -> mb_status {
     }
     ctx.impl.set_backend(created.get());
     ctx.active_backend = mb_backend_from_name(created->name());
+    ctx.active_device = created->device_index();
     ctx.backend = std::move(created);
     ctx.requested_backend = requested;
     ctx.backend_failed = false;
@@ -230,7 +234,7 @@ auto set_context_backend(mb_context& ctx, mb_backend requested) -> mb_status {
 
 // One-shot equivalent: AUTO silently falls back to CPU; explicit GPU failures
 // are reported as GpuUnavailableError (mapped to MB_GPU_UNAVAILABLE).
-void set_render_backend(Mandelbrot& impl, mb_backend requested,
+void set_render_backend(Mandelbrot& impl, mb_backend requested, int device_index,
                         std::unique_ptr<RenderBackend>& backend) {
     backend.reset();
     impl.set_backend(nullptr);
@@ -242,7 +246,7 @@ void set_render_backend(Mandelbrot& impl, mb_backend requested,
         throw std::invalid_argument("unknown backend");
     }
     std::string error;
-    std::unique_ptr<RenderBackend> created = create_backend(choice, error);
+    std::unique_ptr<RenderBackend> created = create_backend(choice, error, device_index);
     if (!created) {
         if (requested == MB_BACKEND_AUTO) {
             return;
@@ -301,7 +305,12 @@ void apply_params(Mandelbrot& impl, const mb_render_params* params,
         }
     }
     if (params->struct_size >= offsetof(mb_render_params, backend) + sizeof(params->backend)) {
-        set_render_backend(impl, params->backend, backend);
+        const bool has_device =
+            params->struct_size >= offsetof(mb_render_params, device) + sizeof(params->device);
+        if (has_device && params->device < -1) {
+            throw std::invalid_argument("device must be -1 or a non-negative index");
+        }
+        set_render_backend(impl, params->backend, has_device ? params->device : -1, backend);
     }
     impl.setView(params->zoom, params->center_x, params->center_y);
 }
@@ -469,6 +478,37 @@ const char* mb_backend_error(const mb_context* ctx) {
         return nullptr;
     }
     return ctx->backend_error.c_str();
+}
+
+mb_status mb_set_device(mb_context* ctx, int device_index) {
+    if (!require_context(ctx)) {
+        return MB_INVALID_ARGUMENT;
+    }
+    if (device_index < -1) {
+        last_error = "device_index must be -1 or a non-negative index";
+        return MB_INVALID_ARGUMENT;
+    }
+    if (ctx->requested_device == device_index) {
+        return MB_OK;
+    }
+    const int previous = ctx->requested_device;
+    ctx->requested_device = device_index;
+    const mb_status status = set_context_backend(*ctx, ctx->requested_backend);
+    if (status != MB_OK) {
+        ctx->requested_device = previous;
+        return status;
+    }
+    return MB_OK;
+}
+
+int mb_get_device(const mb_context* ctx) {
+    if (ctx == nullptr) {
+        return -1;
+    }
+    if (ctx->backend != nullptr && ctx->active_backend != MB_BACKEND_CPU && ctx->active_device >= 0) {
+        return ctx->active_device;
+    }
+    return ctx->requested_device;
 }
 
 const char* mb_device_name(const mb_context* ctx) {

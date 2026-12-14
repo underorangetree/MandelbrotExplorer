@@ -88,12 +88,13 @@ static void sigint_handler(int) {
 
 // Tries CUDA first for "gpu"/"auto" (NVIDIA-only), then Vulkan. Explicit
 // "cuda"/"vulkan" requests do not fall through to the other backend.
-static auto create_requested_backend(const std::string& requested, std::string& error)
-    -> std::unique_ptr<RenderBackend> {
+static auto create_requested_backend(const std::string& requested,
+                                     [[maybe_unused]] int device_index,
+                                     std::string& error) -> std::unique_ptr<RenderBackend> {
 #ifdef MANDELBROT_EXPLORER_WITH_CUDA
     if (requested == "cuda" || requested == "gpu" || requested == "auto") {
         std::string cuda_error;
-        if (auto cuda = CudaBackend::create_with_error(-1, cuda_error)) {
+        if (auto cuda = CudaBackend::create_with_error(device_index, cuda_error)) {
             return cuda;
         }
         if (requested == "cuda") {
@@ -106,7 +107,7 @@ static auto create_requested_backend(const std::string& requested, std::string& 
 #ifdef MANDELBROT_EXPLORER_WITH_GPU
     if (requested == "vulkan" || requested == "gpu" || requested == "auto") {
         std::string vulkan_error;
-        if (auto vulkan = VulkanBackend::create_with_error(-1, vulkan_error)) {
+        if (auto vulkan = VulkanBackend::create_with_error(device_index, vulkan_error)) {
             return vulkan;
         }
         error = vulkan_error;
@@ -143,7 +144,7 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
     std::unique_ptr<RenderBackend> gpu_backend;
     if (config.backend != "cpu") {
         std::string gpu_error;
-        gpu_backend = create_requested_backend(config.backend, gpu_error);
+        gpu_backend = create_requested_backend(config.backend, config.device, gpu_error);
         if (!gpu_backend) {
             if (gpu_requested) {
                 std::cerr << "Could not initialize the " << config.backend << " backend: " << gpu_error << "\n";

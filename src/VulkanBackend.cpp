@@ -108,6 +108,9 @@ struct VulkanBackend::Impl {
     std::string error;
     bool fp64_supported = false;
     bool storage_8bit_supported = false;
+    int device_index = -1;
+    std::uint64_t tile_budget_bytes = 64ull * 1024ull * 1024ull;
+    int tile_rows_override = -1;
     bool discrete_gpu = false;
     bool profile = false;
     bool fp64_ratio_measured = false;
@@ -213,6 +216,14 @@ struct VulkanBackend::Impl {
     auto init(int requested_device_index) -> bool {
         profile = !read_environment("MB_VULKAN_PROFILE").empty();
         const bool allow_software = !read_environment("MB_GPU_ALLOW_SOFTWARE").empty();
+        const std::string tile_env = read_environment("MB_GPU_TILE_ROWS");
+        if (!tile_env.empty()) {
+            char* end = nullptr;
+            const long parsed = std::strtol(tile_env.c_str(), &end, 10);
+            if (end != tile_env.c_str() && *end == '\0' && parsed > 0) {
+                tile_rows_override = static_cast<int>(parsed);
+            }
+        }
         std::uint32_t instance_version = VK_API_VERSION_1_2;
         const VkResult version_result = vkEnumerateInstanceVersion(&instance_version);
         if (version_result != VK_SUCCESS || instance_version < VK_API_VERSION_1_2) {
@@ -278,7 +289,7 @@ struct VulkanBackend::Impl {
         }
         if (selected >= 0) {
             if (static_cast<std::uint32_t>(selected) >= device_count) {
-                return set_error("MB_GPU_DEVICE is out of range");
+                return set_error("the requested GPU device index is out of range");
             }
         } else {
             int best_score = -1;
@@ -314,6 +325,17 @@ struct VulkanBackend::Impl {
         }
         device_name_text = properties.deviceName;
         discrete_gpu = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+        device_index = selected;
+        VkPhysicalDeviceMemoryProperties memory_properties{};
+        vkGetPhysicalDeviceMemoryProperties(physical_device, &memory_properties);
+        std::uint64_t local_heap = 0;
+        for (std::uint32_t heap = 0; heap < memory_properties.memoryHeapCount; ++heap) {
+            if ((memory_properties.memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0) {
+                local_heap = std::max(local_heap,
+                                      static_cast<std::uint64_t>(memory_properties.memoryHeaps[heap].size));
+            }
+        }
+        tile_budget_bytes = std::max<std::uint64_t>(local_heap / 4, 64ull * 1024ull * 1024ull);
 
         std::uint32_t queue_family_count = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(physical_device, &queue_family_count, nullptr);
@@ -549,7 +571,7 @@ struct VulkanBackend::Impl {
     }
 
     auto ensure_resources(const FrameJob& job) -> bool {
-        if (resources_ready && resource_width == job.width && resource_height == job.height &&
+        if (resources_ready && resource_width == job.width && resource_height >= job.height &&
             resource_max_iterations == job.max_iterations) {
             return true;
         }
@@ -919,6 +941,24 @@ auto VulkanBackend::name() const -> const char* {
 
 auto VulkanBackend::device_name() const -> const char* {
     return impl_->device_name_text.c_str();
+}
+
+auto VulkanBackend::device_index() const -> int {
+    return impl_->device_index;
+}
+
+auto VulkanBackend::tile_rows(int width, int height) const -> int {
+    if (width <= 0 || height <= 0) {
+        return height;
+    }
+    if (impl_->tile_rows_override > 0) {
+        return std::min(impl_->tile_rows_override, height);
+    }
+    // Device + staging/readback buffers are roughly 3x the visible output;
+    // leave headroom in the device-local heap for driver allocations.
+    const double per_row = static_cast<double>(width) * 7.0 + 64.0;
+    const double rows = static_cast<double>(impl_->tile_budget_bytes) / (per_row * 3.0);
+    return std::clamp(static_cast<int>(rows), 1, height);
 }
 
 auto VulkanBackend::supports_fp64() const -> bool {

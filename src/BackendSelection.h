@@ -34,11 +34,13 @@ inline auto backend_choice_name(BackendChoice choice) -> const char* {
 // Creates the requested backend. For Gpu/Auto, CUDA is tried before Vulkan.
 // Returns nullptr for Cpu or when no requested backend is available; `error`
 // then contains the reason. Auto callers should fall back to CPU.
-inline auto create_backend(BackendChoice choice, std::string& error) -> std::unique_ptr<RenderBackend> {
+inline auto create_backend(BackendChoice choice, std::string& error,
+                           [[maybe_unused]] int device_index = -1)
+    -> std::unique_ptr<RenderBackend> {
 #ifdef MANDELBROT_EXPLORER_WITH_CUDA
     if (choice == BackendChoice::Cuda || choice == BackendChoice::Gpu || choice == BackendChoice::Auto) {
         std::string cuda_error;
-        if (auto cuda = CudaBackend::create_with_error(-1, cuda_error)) {
+        if (auto cuda = CudaBackend::create_with_error(device_index, cuda_error)) {
             return cuda;
         }
         if (choice == BackendChoice::Cuda) {
@@ -51,7 +53,7 @@ inline auto create_backend(BackendChoice choice, std::string& error) -> std::uni
 #ifdef MANDELBROT_EXPLORER_WITH_GPU
     if (choice == BackendChoice::Vulkan || choice == BackendChoice::Gpu || choice == BackendChoice::Auto) {
         std::string vulkan_error;
-        if (auto vulkan = VulkanBackend::create_with_error(-1, vulkan_error)) {
+        if (auto vulkan = VulkanBackend::create_with_error(device_index, vulkan_error)) {
             return vulkan;
         }
         error = vulkan_error;

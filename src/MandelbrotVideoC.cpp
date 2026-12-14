@@ -59,6 +59,8 @@ constexpr std::size_t precision_params_size =
     offsetof(mb_video_params, precision) + sizeof(mb_precision);
 constexpr std::size_t backend_params_size =
     offsetof(mb_video_params, backend) + sizeof(mb_backend);
+constexpr std::size_t device_params_size =
+    offsetof(mb_video_params, device) + sizeof(int);
 
 auto require_params(const mb_video_params* params) -> bool {
     if (params == nullptr) {
@@ -72,7 +74,7 @@ auto require_params(const mb_video_params* params) -> bool {
     return true;
 }
 
-void apply_video_backend(Mandelbrot& impl, mb_backend requested,
+void apply_video_backend(Mandelbrot& impl, mb_backend requested, int device_index,
                          std::unique_ptr<RenderBackend>& holder) {
     if (requested == MB_BACKEND_CPU) {
         return;
@@ -86,7 +88,7 @@ void apply_video_backend(Mandelbrot& impl, mb_backend requested,
         default: throw std::invalid_argument("unknown backend");
     }
     std::string error;
-    std::unique_ptr<RenderBackend> created = create_backend(choice, error);
+    std::unique_ptr<RenderBackend> created = create_backend(choice, error, device_index);
     if (!created) {
         if (requested == MB_BACKEND_AUTO) {
             return;
@@ -169,6 +171,11 @@ mb_status mb_write_video(const mb_video_params* params, const char* path) {
         return MB_INVALID_ARGUMENT;
     }
     const bool has_backend = params->struct_size >= backend_params_size;
+    const bool has_device = params->struct_size >= device_params_size;
+    if (has_device && params->device < -1) {
+        last_error = "device must be -1 or a non-negative index";
+        return MB_INVALID_ARGUMENT;
+    }
     return guard([&] {
         std::unique_ptr<RenderBackend> backend;
         Mandelbrot impl(params->width, params->height, params->max_iterations, params->threads);
@@ -181,7 +188,7 @@ mb_status mb_write_video(const mb_video_params* params, const char* path) {
                                    : Mandelbrot::Precision::Float64);
         }
         if (has_backend) {
-            apply_video_backend(impl, params->backend, backend);
+            apply_video_backend(impl, params->backend, has_device ? params->device : -1, backend);
         }
         switch (params->pixel_order) {
             case MB_BGR:

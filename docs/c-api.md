@@ -87,11 +87,14 @@ mb_set_backend(ctx, MB_BACKEND_VULKAN);
 ```
 
 查询接口：`mb_get_backend`（实际生效的 CPU/Vulkan/CUDA）、`mb_backend_name`、
-`mb_device_name`、`mb_supports_fp64`、`mb_fp64_ratio`（首次调用可能运行短 GPU 基准）。
+`mb_set_device`/`mb_get_device`、`mb_device_name`、`mb_supports_fp64`、`mb_fp64_ratio`
+（首次调用可能运行短 GPU 基准）。`mb_set_device(ctx, index)` 选择 GPU 设备（0 起，-1 = 默认：
+先看 `MB_GPU_DEVICE`/`MB_CUDA_DEVICE`，再按独显优先）；已有 GPU 后端会用新索引重建，失败时
+保留原后端并返回 `MB_GPU_UNAVAILABLE`。
 渲染失败时后端会禁用并回退 CPU；`mb_backend_failed`/`mb_backend_error` 查询原因，之后需再次
-调用 `mb_set_backend` 才会重试 GPU。一次性 API 使用 `mb_render_params.backend`，视频 API 使用
-`mb_video_params.backend`；两者都是追加的可选字段，仅当 `struct_size` 覆盖时读取，默认
-`MB_BACKEND_CPU`。
+调用 `mb_set_backend` 才会重试 GPU。一次性 API 使用 `mb_render_params.backend`/`.device`，视频 API
+使用 `mb_video_params.backend`/`.device`；它们都是追加的可选字段，仅当 `struct_size` 覆盖时读取，
+`backend` 默认 `MB_BACKEND_CPU`，`device` 默认 `-1`（一次性结构体若整体清零则 device 为 0）。
 
 ### 迭代数组
 
@@ -203,6 +206,7 @@ int main(void) {
     params.pixel_order = MB_BGR;
     params.precision = MB_FLOAT32; /* 可选：更快，仅浅层缩放适用；默认 MB_FLOAT64 */
     params.backend = MB_BACKEND_AUTO; /* 可选：cpu|gpu|vulkan|cuda|auto；默认 MB_BACKEND_CPU */
+    params.device = -1;         /* 可选：GPU 设备索引，-1 = 默认 */
 
     /* 行宽的填充规则与 mb_storage_width() 相同：对齐到 32 的倍数 */
     const size_t storage_width = ((size_t)params.width + 31u) & ~(size_t)31u;
@@ -218,8 +222,8 @@ int main(void) {
 }
 ```
 
-`width` / `height` / `max_iterations` / `threads` / `pixel_order` / `precision` / `backend` 非法都会返回
-`MB_INVALID_ARGUMENT`；`iterations` 输出与颜色输出至少要设置一个。
+`width` / `height` / `max_iterations` / `threads` / `pixel_order` / `precision` / `backend` / `device`
+非法都会返回 `MB_INVALID_ARGUMENT`；`iterations` 输出与颜色输出至少要设置一个。
 
 ## 导出动画视频
 
@@ -242,6 +246,7 @@ int main(void) {
     vp.quality = -1;             /* < 0 = 编码器默认 */
     vp.precision = MB_FLOAT64;   /* 可选：MB_FLOAT32 更快，仅浅层缩放适用 */
     vp.backend = MB_BACKEND_AUTO;/* 可选：cpu|gpu|vulkan|cuda|auto */
+    vp.device = -1;              /* 可选：GPU 设备索引，-1 = 默认 */
     /* 可选的自定义视角（0.7.0 追加；全 0 即默认动画） */
     vp.center_x = -0.743643887037158704752191506114774;
     vp.center_y = 0.131825904205311970493132056385139;
@@ -271,6 +276,7 @@ int main(void) {
 - `precision` 同样是后加的可选字段（`MB_FLOAT32` 更快，但深缩放会失真）；`struct_size` 未覆盖时
   保持 `MB_FLOAT64`；
 - `backend` 也是后加的可选字段（`MB_BACKEND_AUTO` 在 GPU 不可用或 FP64 过慢时回退 CPU）；
+- `device` 是后加的可选字段（GPU 设备索引，`-1` = 默认；见 `mb_set_device`）；
 - `fps` 与 `duration_seconds` 必须有限且为正，且 `fps * duration >= 1` 帧；
 - `MB_VIDEO_ERROR` 只表示"没有可用编码器"，与参数错误（`MB_INVALID_ARGUMENT`）区分开。
 

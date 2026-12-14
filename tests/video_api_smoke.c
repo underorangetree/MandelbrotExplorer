@@ -78,6 +78,11 @@ int main(void) {
             return 1;
         }
         bad = params;
+        bad.device = -2;
+        if (mb_write_video(&bad, "video_api_smoke.mp4") != MB_INVALID_ARGUMENT) {
+            return 1;
+        }
+        bad = params;
         bad.center_x = NAN;
         if (mb_write_video(&bad, "video_api_smoke.mp4") != MB_INVALID_ARGUMENT) {
             return 1;
@@ -250,6 +255,21 @@ int main(void) {
             return 1;
         }
         remove("video_api_smoke_no_backend.mp4");
+    }
+
+    /* A struct with the backend field but before the appended device field
+     * must ignore the device value. */
+    {
+        mb_video_params before_device = params;
+        before_device.struct_size = offsetof(mb_video_params, device);
+        before_device.device = 999;
+        before_device.width = 160;
+        before_device.height = 120;
+        before_device.max_iterations = 8;
+        if (mb_write_video(&before_device, "video_api_smoke_before_device.mp4") != MB_OK) {
+            return 1;
+        }
+        remove("video_api_smoke_before_device.mp4");
     }
 
     /* Float32 arithmetic renders the animation too. */

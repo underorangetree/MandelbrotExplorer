@@ -21,8 +21,10 @@ public:
     auto render(const FrameJob& job) -> bool override;
     [[nodiscard]] auto name() const -> const char* override;
     [[nodiscard]] auto device_name() const -> const char* override;
+    [[nodiscard]] auto device_index() const -> int override;
     [[nodiscard]] auto supports_fp64() const -> bool override;
     [[nodiscard]] auto measure_fp64_ratio() -> double override;
+    [[nodiscard]] auto tile_rows(int width, int height) const -> int override;
     [[nodiscard]] auto last_error() const -> const char* override;
 
 private:

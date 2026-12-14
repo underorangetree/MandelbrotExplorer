@@ -54,6 +54,17 @@ def main() -> int:
         check(not ctx.backend_failed, "no backend failure")
         check(ctx.backend_error is None, "no backend error")
         check(ctx.device_name is None, "CPU has no device name")
+        check(ctx.device == -1, "default device")
+        ctx.set_device(0)
+        check(ctx.device == 0, "device index is stored while the CPU is active")
+        ctx.set_device(-1)
+        check(ctx.device == -1, "device index can be reset")
+        try:
+            ctx.set_device(-2)
+        except me.MandelbrotError as error:
+            check(error.status == me.MB_INVALID_ARGUMENT, f"unexpected device error: {error}")
+        else:
+            raise AssertionError("a negative device index must be rejected")
         check(ctx.supports_fp64, "CPU supports float64")
         check(ctx.fp64_ratio == 1.0, "CPU fp64 ratio")
 
@@ -86,6 +97,9 @@ def main() -> int:
             else:
                 check(ctx.backend == name, f"{name} backend active")
                 check(ctx.device_name is not None, f"{name} device name")
+                check(ctx.device >= 0, f"{name} device index")
+                ctx.set_device(0)
+                check(ctx.device == 0, f"{name} device index can be selected")
                 ctx.render()
                 ctx.set_backend("cpu")
         ctx.set_precision("float64")
@@ -133,7 +147,8 @@ def main() -> int:
             check(ppm.read_bytes()[:2] == b"P6", "pnm magic")
 
         one_shot = me.render_frame(64, 32, max_iterations=64, threads=2, zoom=1.0,
-                                           center=(-0.5, 0.0), kernel="scalar", backend="cpu")
+                                           center=(-0.5, 0.0), kernel="scalar", backend="cpu",
+                                           device=0)
         check(np.array_equal(one_shot, colors), "one-shot API matches the context API")
 
         ctx.set_precision("float32")
@@ -155,7 +170,8 @@ def main() -> int:
         try:
             me.write_video(clip, 160, 120, max_iterations=32, threads=2,
                                    fps=5.0, duration=1.0, kernel="scalar",
-                                   center=(-0.5, 0.0), start_zoom=1.0, end_zoom=2.0)
+                                   center=(-0.5, 0.0), start_zoom=1.0, end_zoom=2.0,
+                                   device=0)
             me.write_video(still, 64, 64, max_iterations=16, threads=1,
                                    fps=1.0, duration=1.0, start_zoom=1.5, end_zoom=1.5,
                                    precision="float32")

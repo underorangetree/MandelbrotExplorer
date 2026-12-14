@@ -11,8 +11,9 @@ wheel 与现有 CI 不受影响。
 - CPU 新增 float32 内层计算选项（`--precision float32`），全部架构内核提供 float32 入口。
 - 里程碑 A 已基本完成：可选 Vulkan compute 与 CUDA compute 后端（`MANDELBROT_EXPLORER_WITH_GPU` /
   `MANDELBROT_EXPLORER_WITH_CUDA`，默认 OFF）、CLI/C ABI/Python 后端选择、float32/float64 内核、
-  设备选择/回退、FP64 实测警告、GPU 失败后禁用并回退 CPU、float32 坐标 ULP 诊断、软件 Vulkan/CUDA
-  编译 CI 与 `gpu_backend`/`cli_vulkan`/`cli_cuda` 测试。
+  设备选择/回退、多 GPU 设备参数（`--device`/C ABI/Python）、显存受限的行带分块、FP64 实测警告、
+  GPU 失败后禁用并回退 CPU、float32 坐标 ULP 诊断、软件 Vulkan/CUDA 编译 CI 与
+  `gpu_backend`/`cli_vulkan`/`cli_cuda` 测试。
 - **0.7 范围决定**：double-single、扰动理论/系列近似与渐进细化移到 0.8；0.7 的 wheel 带 Vulkan
   （Linux/Windows，macOS wheel 仍为 CPU）；CI 只做软件 Vulkan（lavapipe）+ CUDA 编译验证，不包含
   真实 GPU。
@@ -34,8 +35,10 @@ wheel 与现有 CI 不受影响。
       作为"实时预览深度上限"与降级策略的依据；0.8 随 double-single / 扰动一起扩展
 - [x] 接口（全部加性）：CLI `--backend cpu|gpu|vulkan|cuda|auto`（`--kernel` 保留）、C ABI 扩展、Python 参数
 - [x] 渲染目标抽象：CPU/GPU 共用 `FrameTargets`/`FrameJob`/`RenderBackend`；预览调度与渐进细化随 0.8
-- [ ] 多 GPU 设备选择：目前仅 `MB_GPU_DEVICE` / `MB_CUDA_DEVICE` 环境变量，需要 CLI/C ABI/Python 参数
-- [ ] 显存受限时的分块/行带渲染（目前整帧分配，失败时整体回退 CPU）
+- [x] 多 GPU 设备选择：CLI `--device`、C ABI `mb_set_device`/`mb_get_device` 与一次性/视频参数、
+      Python `device=`/`set_device()`；`-1` 时先看 `MB_GPU_DEVICE`/`MB_CUDA_DEVICE`，再按独显优先
+- [x] 显存受限时的分块/行带渲染：`RenderBackend::tile_rows`，框架按行带切片上传/调度/回读，
+      带失败时整帧回退 CPU
 - [x] 健壮性：device lost/驱动错误 → 禁用 GPU、回退 CPU 并提示一次（C ABI/Python 可查询原因）
 - [x] 测试与基准：无 GPU 时跳过（沿用 exit 3 机制）；CI 用软件 Vulkan（lavapipe）跑功能冒烟、
       CUDA 编译 job；GPU/CPU 一致性基准；benchmark smoke 输出性能基线
@@ -72,7 +75,7 @@ wheel 与现有 CI 不受影响。
 - [ ] 版本升到 `0.7.0`：`CMakeLists.txt`、Python `__version__`、`CHANGELOG` 与 tag 一致
 - [x] wheel 带 Vulkan：Linux/Windows 构建启用 `MANDELBROT_EXPLORER_WITH_GPU=ON` 并打包 loader；
       macOS wheel 明确为 CPU-only
-- [ ] 多 GPU 设备参数与显存分块
+- [x] 多 GPU 设备参数与显存分块
 - [ ] 精度/深度对照表（FP32/FP64）
 - [x] CI 边界写入 README/AGENTS：只做软件 Vulkan + 编译验证，真实 GPU 由手动/自建 runner 验证
 - [ ] 全平台 CI 绿灯后由 tag 触发 Release + PyPI

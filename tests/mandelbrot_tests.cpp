@@ -601,6 +601,114 @@ void test_backend_selection() {
     CHECK(std::string(backend_choice_name(BackendChoice::Cuda)) == "cuda");
     CHECK(std::string(backend_choice_name(BackendChoice::Gpu)) == "gpu");
     CHECK(std::string(backend_choice_name(BackendChoice::Auto)) == "auto");
+
+    CHECK(FailingBackend{}.device_index() == -1);
+    CHECK(FailingBackend{}.tile_rows(64, 32) == 32);
+    CHECK(DefaultBackend{}.device_index() == -1);
+    CHECK(DefaultBackend{}.tile_rows(64, 32) == 32);
+}
+
+// A backend can ask the framework to render the frame in row bands (for
+// example when a full-frame GPU allocation would exceed the VRAM budget).
+struct TilingBackend final : RenderBackend {
+    std::vector<int> heights;
+    std::vector<const void*> i_pointers;
+    auto tile_rows(int width, int height) const -> int override {
+        static_cast<void>(width);
+        static_cast<void>(height);
+        return 4;
+    }
+    auto render(const FrameJob& job) -> bool override {
+        heights.push_back(job.height);
+        i_pointers.push_back(job.i_data);
+        const std::uint8_t fill = static_cast<std::uint8_t>(heights.size());
+        for (int row = 0; row < job.height; ++row) {
+            std::memset(job.color + static_cast<std::size_t>(row) * job.color_stride, fill,
+                        static_cast<std::size_t>(job.width) * 3);
+            if (job.iterations != nullptr) {
+                std::fill_n(job.iterations + static_cast<std::size_t>(row) *
+                                                 (job.iterations_stride / sizeof(std::int32_t)),
+                            job.width, static_cast<std::int32_t>(fill));
+            }
+        }
+        return true;
+    }
+    [[nodiscard]] auto name() const -> const char* override { return "tiling"; }
+};
+
+void test_backend_tiling() {
+    const std::size_t width = 32;
+    TilingBackend backend;
+    Mandelbrot mandelbrot(32, 16, 16);
+    mandelbrot.setView(1.0, -0.5, 0.0);
+    mandelbrot.set_backend(&backend);
+    std::vector<std::uint8_t> storage(16 * width * 3, 0);
+    std::vector<std::int32_t> iterations(16 * width, 0);
+    mandelbrot.generate_frame({.bgr=storage.data(), .bgr_stride=width * 3,
+                               .iterations=iterations.data(),
+                               .iterations_stride=width * sizeof(std::int32_t)});
+    CHECK(backend.heights.size() == 4);
+    for (int band = 0; band < 4; ++band) {
+        CHECK(backend.heights[static_cast<std::size_t>(band)] == 4);
+        const std::uint8_t fill = static_cast<std::uint8_t>(band + 1);
+        CHECK(storage[static_cast<std::size_t>(band) * 4 * width * 3] == fill);
+        CHECK(storage[(static_cast<std::size_t>(band) * 4 + 3) * width * 3 + 31 * 3] == fill);
+        CHECK(iterations[static_cast<std::size_t>(band) * 4 * width] == fill);
+    }
+    const auto* first = static_cast<const double*>(backend.i_pointers[0]);
+    for (int band = 0; band < 4; ++band) {
+        CHECK(static_cast<const double*>(backend.i_pointers[static_cast<std::size_t>(band)]) ==
+              first + band * 4);
+    }
+
+    // Float32 coordinates use the same band slicing through i_data_f.
+    TilingBackend fast_backend;
+    Mandelbrot fast(32, 16, 16);
+    fast.set_precision(Mandelbrot::Precision::Float32);
+    fast.set_backend(&fast_backend);
+    std::vector<std::uint8_t> fast_storage(16 * width * 3, 0);
+    fast.generate_into(fast_storage.data(), width * 3);
+    CHECK(fast_backend.heights.size() == 4);
+    const auto* first_float = static_cast<const float*>(fast_backend.i_pointers[0]);
+    for (int band = 0; band < 4; ++band) {
+        CHECK(static_cast<const float*>(fast_backend.i_pointers[static_cast<std::size_t>(band)]) ==
+              first_float + band * 4);
+    }
+}
+
+// A failed band disables the backend and the CPU renders the whole frame.
+struct FailingBandBackend final : RenderBackend {
+    int calls = 0;
+    auto tile_rows(int width, int height) const -> int override {
+        static_cast<void>(width);
+        static_cast<void>(height);
+        return 4;
+    }
+    auto render(const FrameJob&) -> bool override {
+        ++calls;
+        return calls != 2;
+    }
+    [[nodiscard]] auto name() const -> const char* override { return "failing-band"; }
+    [[nodiscard]] auto last_error() const -> const char* override { return "band allocation failed"; }
+};
+
+void test_backend_band_failure_fallback() {
+    Mandelbrot reference(32, 16, 16);
+    reference.setView(1.0, -0.5, 0.0);
+    const cv::Mat expected = generate_mat(reference);
+
+    FailingBandBackend backend;
+    Mandelbrot mandelbrot(32, 16, 16);
+    mandelbrot.setView(1.0, -0.5, 0.0);
+    mandelbrot.set_backend(&backend);
+    const cv::Mat frame = generate_mat(mandelbrot);
+    CHECK(backend.calls == 2);
+    CHECK(mandelbrot.backend_failed());
+    CHECK(std::string(mandelbrot.backend_error()) == "band allocation failed");
+    CHECK(cv::norm(frame, expected, cv::NORM_INF) == 0.0);
+
+    static_cast<void>(generate_mat(mandelbrot));
+    CHECK(backend.calls == 2); // disabled after the failed band
 }
 
 // The CLI policy: AUTO silently falls back to the CPU when the device lacks
@@ -984,6 +1092,8 @@ auto main() -> int {
     test_backend_failure_fallback();
     test_backend_render_paths();
     test_backend_selection();
+    test_backend_tiling();
+    test_backend_band_failure_fallback();
     test_gpu_float64_policy();
     test_generate_into();
     test_iterations_and_pixel_order();

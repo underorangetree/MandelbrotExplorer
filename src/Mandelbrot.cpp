@@ -205,23 +205,41 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
     iteration_step_ = targets.iterations_stride;
     if (backend_ != nullptr && !backend_failed_) {
         const bool single = precision_ == Precision::Float32;
-        const FrameJob job{
-            .width = width,
-            .height = height,
-            .max_iterations = max_iterations,
-            .float32 = single,
-            .r_data = single ? static_cast<const void*>(r_data_f.get())
-                             : static_cast<const void*>(r_data.get()),
-            .i_data = single ? static_cast<const void*>(i_data_f.get())
-                             : static_cast<const void*>(i_data.get()),
-            .color_map = color_map.data(),
-            .color = targets.bgr,
-            .color_stride = targets.bgr_stride,
-            .iterations = targets.iterations,
-            .iterations_stride = targets.iterations_stride,
-            .cancelled = &cancel_requested_
-        };
-        if (backend_->render(job)) {
+        const void* const i_base = single ? static_cast<const void*>(i_data_f.get())
+                                          : static_cast<const void*>(i_data.get());
+        const int rows_per_band = std::clamp(backend_->tile_rows(width, height), 1, height);
+        bool backend_ok = true;
+        for (int y = 0; y < height && !is_cancelled(); y += rows_per_band) {
+            const int band_height = std::min(rows_per_band, height - y);
+            const FrameJob job{
+                .width = width,
+                .height = band_height,
+                .max_iterations = max_iterations,
+                .float32 = single,
+                .r_data = single ? static_cast<const void*>(r_data_f.get())
+                                 : static_cast<const void*>(r_data.get()),
+                .i_data = single
+                    ? static_cast<const void*>(static_cast<const float*>(i_base) + y)
+                    : static_cast<const void*>(static_cast<const double*>(i_base) + y),
+                .color_map = color_map.data(),
+                .color = targets.bgr != nullptr
+                    ? targets.bgr + static_cast<size_t>(y) * targets.bgr_stride
+                    : nullptr,
+                .color_stride = targets.bgr_stride,
+                .iterations = targets.iterations != nullptr
+                    ? reinterpret_cast<std::int32_t*>(
+                          reinterpret_cast<std::uint8_t*>(targets.iterations) +
+                          static_cast<size_t>(y) * targets.iterations_stride)
+                    : nullptr,
+                .iterations_stride = targets.iterations_stride,
+                .cancelled = &cancel_requested_
+            };
+            if (!backend_->render(job)) {
+                backend_ok = false;
+                break;
+            }
+        }
+        if (backend_ok) {
             color_output_ = image.data();
             color_step_ = static_cast<size_t>(width) * 3;
             iteration_output_ = nullptr;

@@ -52,6 +52,8 @@ int main(void) {
     CHECK(mb_set_backend(NULL, MB_BACKEND_CPU) == MB_INVALID_ARGUMENT);
     CHECK(mb_get_backend(NULL) == -1);
     CHECK(mb_backend_name(NULL) == NULL);
+    CHECK(mb_set_device(NULL, 0) == MB_INVALID_ARGUMENT);
+    CHECK(mb_get_device(NULL) == -1);
     CHECK(mb_backend_failed(NULL) == 0);
     CHECK(mb_backend_error(NULL) == NULL);
     CHECK(mb_device_name(NULL) == NULL);
@@ -103,21 +105,34 @@ int main(void) {
           mb_get_backend(ctx) == MB_BACKEND_CUDA);
     CHECK(mb_set_backend(ctx, MB_BACKEND_CPU) == MB_OK);
 
+    CHECK(mb_get_device(ctx) == -1);
+    CHECK(mb_set_device(ctx, 0) == MB_OK);
+    CHECK(mb_get_device(ctx) == 0); /* requested index while the CPU is active */
+    CHECK(mb_set_device(ctx, -2) == MB_INVALID_ARGUMENT);
+    CHECK(mb_set_device(ctx, -1) == MB_OK);
+    CHECK(mb_get_device(ctx) == -1);
+
     /* Explicit GPU backends either work or report MB_GPU_UNAVAILABLE. */
     {
         const mb_status cuda_status = mb_set_backend(ctx, MB_BACKEND_CUDA);
         CHECK(cuda_status == MB_OK || cuda_status == MB_GPU_UNAVAILABLE);
         if (cuda_status == MB_OK) {
             CHECK(mb_get_backend(ctx) == MB_BACKEND_CUDA);
+            CHECK(mb_get_device(ctx) >= 0);
             CHECK(mb_device_name(ctx) != NULL);
             CHECK(mb_render(ctx) == MB_OK);
+            CHECK(mb_set_device(ctx, 0) == MB_OK);
+            CHECK(mb_get_device(ctx) == 0);
         }
         const mb_status vulkan_status = mb_set_backend(ctx, MB_BACKEND_VULKAN);
         CHECK(vulkan_status == MB_OK || vulkan_status == MB_GPU_UNAVAILABLE);
         if (vulkan_status == MB_OK) {
             CHECK(mb_get_backend(ctx) == MB_BACKEND_VULKAN);
+            CHECK(mb_get_device(ctx) >= 0);
             CHECK(mb_device_name(ctx) != NULL);
             CHECK(mb_render(ctx) == MB_OK);
+            CHECK(mb_set_device(ctx, 0) == MB_OK);
+            CHECK(mb_get_device(ctx) == 0);
         }
         CHECK(mb_set_backend(ctx, MB_BACKEND_CPU) == MB_OK);
         CHECK(mb_render(ctx) == MB_OK);
@@ -288,6 +303,18 @@ int main(void) {
             free(old_size_frame);
         }
 
+        /* A struct ending before the appended device field must ignore it. */
+        {
+            mb_render_params before_device = params;
+            before_device.struct_size = offsetof(mb_render_params, device);
+            before_device.device = 999;
+            unsigned char* device_frame = (unsigned char*)malloc((size_t)32 * stride);
+            CHECK(device_frame != NULL);
+            CHECK(mb_render_frame(&before_device, device_frame, stride, NULL, 0) == MB_OK);
+            CHECK(memcmp(frame, device_frame, (size_t)32 * stride) == 0);
+            free(device_frame);
+        }
+
         /* The one-shot precision field matches the context setter. */
         {
             params.precision = MB_FLOAT32;
@@ -367,6 +394,9 @@ int main(void) {
             CHECK(mb_render_frame(&bad, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
             bad = params;
             bad.backend = (mb_backend)9;
+            CHECK(mb_render_frame(&bad, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
+            bad = params;
+            bad.device = -2;
             CHECK(mb_render_frame(&bad, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
             bad = params;
             bad.width = 0;

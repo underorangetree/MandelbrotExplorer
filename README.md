@@ -11,7 +11,7 @@
 ## 特性
 - 🚀 运行时分派的 SIMD 加速 – 启动时按运行 CPU 自动选择标量 / AVX2 / AVX-512（x86）/ NEON（ARM）内核，每次迭代同时处理多个像素点。
 - ⚡ 可选 float32 内层计算 – `--precision float32` 让每个 SIMD 向量容纳两倍像素（吞吐通常提升 1.3–2×），适合浅层缩放；默认 float64。
-- 🎮 可选 Vulkan/CUDA GPU 后端 – `--backend gpu|vulkan|cuda|auto` 用计算着色器/内核渲染，CPU 内核作为回退；消费级显卡的 FP64 很慢时会自动警告/回退。
+- 🎮 可选 Vulkan/CUDA GPU 后端 – `--backend gpu|vulkan|cuda|auto` 用计算着色器/内核渲染，CPU 内核作为回退；支持 `--device` 多 GPU 选择与显存受限时的行带分块；消费级显卡的 FP64 很慢时会自动警告/回退。
 - 🧵 多线程渲染 – 线程池配合按行的原子任务窃取，动态均衡各行的负载。
 - 🎨 彩色可视化 – 采用近似 <6000K 黑体辐射颜色映射。
 - 🎥 视频导出 – 生成 MP4 视频，支持平滑缩放动画。
@@ -133,6 +133,7 @@ Windows 上用 vcpkg 预设构建时，OpenCV 运行库（含其第三方依赖�
 --kernel <name>       强制使用指定内核：auto|scalar|avx2|avx512|neon（默认 auto）
 --precision <name>    CPU 计算精度：float64|float32（默认 float64；float32 更快，仅适合浅层缩放）
 --backend <name>      渲染后端：cpu|gpu|vulkan|cuda|auto（默认 cpu；gpu 优先 CUDA 再 Vulkan）
+--device <index>      GPU 设备索引（默认 -1 = MB_GPU_DEVICE/MB_CUDA_DEVICE 或自动选择）
 --codec <name>        输出编码器：mp4v|h264|h265|vp9|av1|mjpg（默认 mp4v）
 --quality <value>     编码质量 0-100（默认 -1，即编码器默认值）
 --center <X,Y>        动画/视角中心（默认 -0.743644,0.131826，海马谷深焦点）
@@ -146,7 +147,7 @@ MandelbrotExplorer -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
 ```
 
 参数会被校验：宽/高 `[1, 32768]`、`--maxiter` `[1, 1000000]`、`--fps` `[0.001, 1000]`、
-`--duration` `[0.001, 86400]`、`--threads` `[0, 1024]`、`--quality` `[0, 100]`、`--center` 坐标
+`--duration` `[0.001, 86400]`、`--threads` `[0, 1024]`、`--quality` `[0, 100]`、`--device` `[-1, 255]`、`--center` 坐标
 `[-10, 10]`、`--start-zoom`/`--end-zoom` `[1e-12, 1e12]`，`--codec` 限
 `mp4v|h264|h265|vp9|av1|mjpg`，`--precision` 限 `float64|float32`，`--backend` 限
 `cpu|gpu|vulkan|cuda|auto`，且 `FPS × 时长 ≥ 1` 帧；非法输入会打印错误并退出。
@@ -180,14 +181,20 @@ MandelbrotExplorer --backend vulkan --precision float32 -o vulkan.mp4
 - `--backend gpu`：优先 CUDA（NVIDIA），不可用时尝试 Vulkan；两者都不可用时报错退出。
 - `--backend cuda` / `--backend vulkan`：只使用指定后端，不自动切换。
 - `--backend auto`：与 `gpu` 相同的选择顺序，但不可用或 FP64 过慢时自动回退 CPU。
+- `--device <index>` 选择 GPU 设备（0 起）；默认 `-1` 时先看 `MB_GPU_DEVICE`/`MB_CUDA_DEVICE`，
+  再按“独显优先”自动选择。
+- 显存受限时后端会自动把帧拆成若干行带（tile）渲染，避免整帧分配失败；带高由设备显存预算决定，
+  普通分辨率通常仍是一次整帧提交。
 - float64 会先实测 GPU 的 FP64/FP32 吞吐比，低于 1/8 时 `auto` 走 CPU；显式
   `gpu`/`cuda`/`vulkan` 会打印比例和警告但仍继续。
 - `MB_CUDA_DEVICE=<index>` 选择 CUDA 设备；`MB_GPU_DEVICE=<index>` 选择 Vulkan 物理设备
-  （序号见 `vulkaninfo --summary`）。
+  （序号见 `vulkaninfo --summary`）；`--device` 优先于这两个环境变量。
 - `MB_CUDA_PROFILE=1` / `MB_VULKAN_PROFILE=1` 打印每帧的上传、提交与回读耗时。
 - `MB_GPU_ALLOW_SOFTWARE=1` 允许使用 Mesa lavapipe 等 CPU 软件 Vulkan（主要用于 CI/测试）。
+- `MB_GPU_TILE_ROWS=<n>` 强制行带高度（调试/测试用）；默认按设备显存预算自动决定。
 - C ABI（`mb_set_backend` / `mb_render_params.backend` / `mb_video_params.backend`）与 Python
-  绑定同样支持这些后端；C ABI 还提供 `mb_get_backend`、`mb_device_name`、`mb_supports_fp64`
+  绑定同样支持这些后端；C ABI 还提供 `mb_get_backend`、`mb_set_device`/`mb_get_device`（以及
+  `mb_render_params.device`/`mb_video_params.device` 追加字段）、`mb_device_name`、`mb_supports_fp64`
   和 `mb_fp64_ratio`。
 - GPU 渲染失败（device lost、驱动错误等）时，该后端会被禁用并自动回退 CPU，CLI 只警告一次；
   C ABI 可用 `mb_backend_failed`/`mb_backend_error` 查询，Python 对应 `backend_failed`/

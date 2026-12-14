@@ -114,6 +114,8 @@ class _RenderParams(ctypes.Structure):
         ("precision", c_int),
         ("reserved1", c_int),
         ("backend", c_int),
+        ("reserved2", c_int),
+        ("device", c_int),
     ]
 
 
@@ -190,6 +192,9 @@ def _configure(library: ctypes.CDLL) -> None:
     library.mb_set_backend.argtypes = [c_void_p, c_int]
     library.mb_get_backend.argtypes = [c_void_p]
     library.mb_get_backend.restype = c_int
+    library.mb_set_device.argtypes = [c_void_p, c_int]
+    library.mb_get_device.argtypes = [c_void_p]
+    library.mb_get_device.restype = c_int
     library.mb_backend_name.argtypes = [c_void_p]
     library.mb_backend_name.restype = c_char_p
     library.mb_backend_failed.argtypes = [c_void_p]
@@ -259,6 +264,8 @@ class _VideoParams(ctypes.Structure):
         ("precision", c_int),
         ("reserved1", c_int),
         ("backend", c_int),
+        ("reserved2", c_int),
+        ("device", c_int),
     ]
 
 
@@ -369,7 +376,8 @@ class Mandelbrot:
     def __init__(self, width: int, height: int, max_iterations: int = 2000,
                  threads: int = 0, kernel: str | None = None,
                  pixel_order: str = "bgr", library: str | None = None,
-                 precision: str = "float64", backend: str = "cpu") -> None:
+                 precision: str = "float64", backend: str = "cpu",
+                 device: int = -1) -> None:
         if library is not None:
             load_library(library)
         self._lib = _lib()
@@ -379,6 +387,7 @@ class Mandelbrot:
         try:
             self.set_pixel_order(pixel_order)
             self.set_precision(precision)
+            self.set_device(device)
             self.set_backend(backend)
             if kernel is not None:
                 self.set_kernel(kernel)
@@ -456,6 +465,11 @@ class Mandelbrot:
         return name.decode() if name else None
 
     @property
+    def device(self) -> int:
+        """GPU device index, or the requested index while the CPU is active."""
+        return int(self._lib.mb_get_device(self._handle))
+
+    @property
     def supports_fp64(self) -> bool:
         """Whether the active backend supports float64."""
         return self._lib.mb_supports_fp64(self._handle) == 1
@@ -499,6 +513,10 @@ class Mandelbrot:
                     RuntimeWarning,
                     stacklevel=2,
                 )
+
+    def set_device(self, device: int) -> None:
+        """Selects the GPU device index; ``-1`` restores the backend default."""
+        _check(self._lib.mb_set_device(self._handle, int(device)))
 
     def set_pixel_order(self, order: str) -> None:
         _check(self._lib.mb_set_pixel_order(self._handle, _pixel_order_value(order)))
@@ -563,7 +581,7 @@ class Mandelbrot:
 
 def _make_params(width: int, height: int, max_iterations: int, threads: int, zoom: float,
                  center_x: float, center_y: float, kernel: str | None, pixel_order: str,
-                 precision: str, backend: str) -> _RenderParams:
+                 precision: str, backend: str, device: int) -> _RenderParams:
     params = _RenderParams()
     params.struct_size = ctypes.sizeof(_RenderParams)
     params.width = width
@@ -579,13 +597,15 @@ def _make_params(width: int, height: int, max_iterations: int, threads: int, zoo
     params.precision = _precision_value(precision)
     params.reserved1 = 0
     params.backend = _backend_value(backend)
+    params.reserved2 = 0
+    params.device = int(device)
     return params
 
 
 def render_frame(width: int, height: int, *, max_iterations: int = 2000, threads: int = 0,
                  zoom: float = 1.0, center: tuple[float, float] = (-0.5, 0.0),
                  kernel: str | None = None, pixel_order: str = "bgr",
-                 precision: str = "float64", backend: str = "cpu",
+                 precision: str = "float64", backend: str = "cpu", device: int = -1,
                  colors: bool = True, iterations: bool = False, library: str | None = None):
     """One-shot render; see :meth:`Mandelbrot.render` for the return value."""
     _require_numpy()
@@ -597,7 +617,7 @@ def render_frame(width: int, height: int, *, max_iterations: int = 2000, threads
     color_buffer = _np.empty((height, storage_width, 3), dtype=_np.uint8) if colors else None
     iteration_buffer = _np.empty((height, storage_width), dtype=_np.int32) if iterations else None
     params = _make_params(width, height, max_iterations, threads, zoom, center[0], center[1],
-                          kernel, pixel_order, precision, backend)
+                          kernel, pixel_order, precision, backend, device)
     color_pointer = color_buffer.ctypes.data_as(POINTER(c_ubyte)) if color_buffer is not None else None
     iteration_pointer = iteration_buffer.ctypes.data_as(POINTER(c_int32)) if iteration_buffer is not None else None
     _check(_lib().mb_render_frame(
@@ -616,13 +636,13 @@ def render_frame(width: int, height: int, *, max_iterations: int = 2000, threads
 def render_image(path: str, width: int, height: int, *, max_iterations: int = 2000, threads: int = 0,
                  zoom: float = 1.0, center: tuple[float, float] = (-0.5, 0.0),
                  kernel: str | None = None, pixel_order: str = "bgr", format: str = "bmp",
-                 precision: str = "float64", backend: str = "cpu",
+                 precision: str = "float64", backend: str = "cpu", device: int = -1,
                  library: str | None = None) -> None:
     """One-shot render written directly to ``path`` (bmp or pnm)."""
     if library is not None:
         load_library(library)
     params = _make_params(width, height, max_iterations, threads, zoom, center[0], center[1],
-                          kernel, pixel_order, precision, backend)
+                          kernel, pixel_order, precision, backend, device)
     _check(_lib().mb_render_image(ctypes.byref(params), str(path).encode(), _image_format_value(format)))
 
 
@@ -632,7 +652,7 @@ def write_video(path: str, width: int = 1920, height: int = 1080, *, max_iterati
                 codec: str | None = None, quality: int = -1,
                 center: tuple[float, float] | None = None,
                 start_zoom: float | None = None, end_zoom: float | None = None,
-                precision: str = "float64", backend: str = "cpu",
+                precision: str = "float64", backend: str = "cpu", device: int = -1,
                 library: str | None = None) -> None:
     """Renders the zoom animation and writes it to ``path``.
 
@@ -664,4 +684,6 @@ def write_video(path: str, width: int = 1920, height: int = 1080, *, max_iterati
     params.precision = _precision_value(precision)
     params.reserved1 = 0
     params.backend = _backend_value(backend)
+    params.reserved2 = 0
+    params.device = int(device)
     _check_video(_lib_video().mb_write_video(ctypes.byref(params), str(path).encode()))

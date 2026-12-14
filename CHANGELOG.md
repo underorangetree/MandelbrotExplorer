@@ -30,6 +30,11 @@
 - Python wheel 带 Vulkan：Linux（manylinux，auditwheel 打包 Vulkan loader）与 Windows
   （随包 `vulkan-1.dll`）的 wheel 从 0.7.0 起包含 Vulkan 后端；没有可用驱动/ICD 时 `auto`
   仍回退 CPU。macOS wheel 保持 CPU-only，GPU 需源码构建 + MoltenVK。
+- 多 GPU 设备选择：CLI `--device <index>`、C ABI `mb_set_device`/`mb_get_device` 与
+  `mb_render_params.device`/`mb_video_params.device` 追加字段、Python `device=`/`set_device()`/
+  `device` 属性；`-1` 表示默认（先看 `MB_GPU_DEVICE`/`MB_CUDA_DEVICE`，再按独显优先）。
+- 显存受限时的行带分块渲染：后端可通过 `RenderBackend::tile_rows` 把一帧拆成多个行带，
+  框架自动按带上传/调度/回读；某个带失败时整帧回退 CPU，避免大分辨率整帧分配失败。
 - CPU float32 计算选项：CLI `--precision float32`（默认 `float64`）。所有架构内核
   （scalar / AVX2 / AVX-512 / NEON）都新增 float32 入口，SIMD 每次迭代处理两倍像素；
   C ABI 新增 `mb_set_precision` / `mb_get_precision` 与 `mb_render_params.precision`

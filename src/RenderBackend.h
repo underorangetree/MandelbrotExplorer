@@ -32,10 +32,16 @@ public:
     virtual auto render(const FrameJob& job) -> bool = 0;
     [[nodiscard]] virtual auto name() const -> const char* = 0;
     [[nodiscard]] virtual auto device_name() const -> const char* { return name(); }
+    // Physical device index selected by the backend; -1 for the CPU/unknown.
+    [[nodiscard]] virtual auto device_index() const -> int { return -1; }
     [[nodiscard]] virtual auto supports_fp64() const -> bool { return true; }
     // Practical FP64/FP32 throughput ratio (1.0 = same speed). Backends may
     // measure this lazily; the default assumes no significant FP64 penalty.
     [[nodiscard]] virtual auto measure_fp64_ratio() -> double { return 1.0; }
+    // Rows rendered per backend call. A backend returns a smaller band when a
+    // full frame would exceed its device-memory budget; the framework then
+    // calls render() once per band with sliced coordinates and outputs.
+    [[nodiscard]] virtual auto tile_rows(int /*width*/, int height) const -> int { return height; }
     // Human-readable reason for the last failed render(); empty if none.
     [[nodiscard]] virtual auto last_error() const -> const char* { return ""; }
 };

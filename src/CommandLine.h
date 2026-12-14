@@ -15,6 +15,7 @@ struct RenderConfig {
     std::string kernel = "auto"; // auto, scalar, avx2, avx512, neon
     std::string precision = "float64"; // float64, float32
     std::string backend = "cpu"; // cpu, gpu, vulkan, cuda, auto
+    int device = -1;             // GPU device index; -1 = backend default
     int threads = 0;             // 0 = auto (hardware_concurrency)
     std::string codec = "mp4v";  // mp4v, h264, h265, vp9, av1, mjpg
     int quality = -1;            // 0..100, -1 = encoder default

@@ -61,6 +61,12 @@ typedef struct mb_video_params {
     /* Render backend (appended after precision). Read only when struct_size
      * covers it; older callers keep MB_BACKEND_CPU. */
     mb_backend backend;
+    /* Reserved (set to 0): keeps the appended device field outside the
+     * previous struct's tail padding. */
+    uint32_t reserved2;
+    /* GPU device index (appended in 0.7.0; -1 = default). Read only when
+     * struct_size covers it. */
+    int device;
 } mb_video_params;
 
 /* Renders the animation and writes it to `path`. Returns MB_VIDEO_ERROR when

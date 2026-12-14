@@ -21,6 +21,8 @@ constexpr int min_threads = 0; // 0 = auto
 constexpr int max_threads = mandelbrot::max_thread_count;
 constexpr int min_quality = 0;
 constexpr int max_quality = 100;
+constexpr int min_device = -1; // -1 = backend default (environment or heuristic)
+constexpr int max_device = 255;
 constexpr double min_fps = 0.001;
 constexpr double max_fps = 1000.0;
 constexpr double min_duration = 0.001;
@@ -48,7 +50,8 @@ const std::unordered_map<std::string, int> subcommand_index = {
     {"--start-zoom", 12},
     {"--end-zoom", 13},
     {"--precision", 14},
-    {"--backend", 15}
+    {"--backend", 15},
+    {"--device", 16}
 };
 
 auto parse_int(const std::string& value, const std::string& arg, int min_value, int max_value) -> std::optional<int> {
@@ -106,6 +109,7 @@ void print_usage(const char* program) {
               << "  --kernel <name>        Force a kernel: auto|scalar|avx2|avx512|neon (default: " << defaults.kernel << ")\n"
               << "  --precision <name>     Set the CPU arithmetic precision: float64|float32 (default: " << defaults.precision << ")\n"
               << "  --backend <name>       Render on cpu|gpu|vulkan|cuda|auto (default: " << defaults.backend << ")\n"
+              << "  --device <index>       GPU device index for gpu/vulkan/cuda/auto, -1 = default (default: " << defaults.device << ")\n"
               << "  --codec <name>         Set video codec: mp4v|h264|h265|vp9|av1|mjpg (default: " << defaults.codec << ")\n"
               << "  --quality <value>      Set encoder quality 0-100 (default: " << defaults.quality << ", encoder default)\n"
               << "  --center <X,Y>         Set the animation center (default: " << defaults.animation.center_x << ',' << defaults.animation.center_y << ")\n"
@@ -274,6 +278,14 @@ auto parse_command_line(std::span<char* const> args, RenderConfig& config) -> st
                     }
                     config.backend = value;
                     break;
+                case 16: {
+                    auto parsed = parse_int(value, arg, min_device, max_device);
+                    if (!parsed) {
+                        return ExitStatus::InvalidArgument;
+                    }
+                    config.device = *parsed;
+                    break;
+                }
                 default:
                     std::cerr << "Unsolved argument: " << arg << "\nPlease report this bug.\n";
                     return ExitStatus::Bug;

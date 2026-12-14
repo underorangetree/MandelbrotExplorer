@@ -41,6 +41,7 @@ using CuMemcpyHtoD = CUresult (CUDAAPI*)(CUdeviceptr, const void*, std::size_t);
 using CuMemcpyDtoH = CUresult (CUDAAPI*)(void*, CUdeviceptr, std::size_t);
 using CuMemHostAlloc = CUresult (CUDAAPI*)(void**, std::size_t, unsigned int);
 using CuMemFreeHost = CUresult (CUDAAPI*)(void*);
+using CuMemGetInfo = CUresult (CUDAAPI*)(std::size_t*, std::size_t*);
 using CuLaunchKernel = CUresult (CUDAAPI*)(CUfunction, unsigned int, unsigned int, unsigned int,
                                            unsigned int, unsigned int, unsigned int, unsigned int,
                                            CUstream, void**, void**);
@@ -121,6 +122,7 @@ struct CudaApi {
     CuMemcpyDtoH memcpy_d_to_h = nullptr;
     CuMemHostAlloc mem_host_alloc = nullptr;
     CuMemFreeHost mem_free_host = nullptr;
+    CuMemGetInfo mem_get_info = nullptr;
     CuLaunchKernel launch_kernel = nullptr;
     CuGetErrorName get_error_name = nullptr;
     CuGetErrorString get_error_string = nullptr;
@@ -165,6 +167,10 @@ struct CudaApi {
         }
         mem_host_alloc = load_function<CuMemHostAlloc>(handle, "cuMemHostAlloc");
         mem_free_host = load_function<CuMemFreeHost>(handle, "cuMemFreeHost");
+        mem_get_info = load_function<CuMemGetInfo>(handle, "cuMemGetInfo_v2");
+        if (mem_get_info == nullptr) {
+            mem_get_info = load_function<CuMemGetInfo>(handle, "cuMemGetInfo");
+        }
         launch_kernel = load_function<CuLaunchKernel>(handle, "cuLaunchKernel");
         get_error_name = load_function<CuGetErrorName>(handle, "cuGetErrorName");
         get_error_string = load_function<CuGetErrorString>(handle, "cuGetErrorString");
@@ -176,7 +182,8 @@ struct CudaApi {
                               module_unload != nullptr && module_get_function != nullptr &&
                               mem_alloc != nullptr && mem_free != nullptr && memcpy_h_to_d != nullptr &&
                               memcpy_d_to_h != nullptr && mem_host_alloc != nullptr &&
-                              mem_free_host != nullptr && launch_kernel != nullptr;
+                              mem_free_host != nullptr && mem_get_info != nullptr &&
+                              launch_kernel != nullptr;
         if (!required) {
             close_driver(handle);
             handle = nullptr;
@@ -230,6 +237,9 @@ struct CudaBackend::Impl {
     std::string error;
     bool profile = false;
     bool fp64_ratio_measured = false;
+    int device_index = -1;
+    std::uint64_t tile_budget_bytes = 64ull * 1024ull * 1024ull;
+    int tile_rows_override = -1;
     double fp64_ratio = 0.0;
 
     ~Impl() {
@@ -272,6 +282,14 @@ struct CudaBackend::Impl {
 
     auto init(int requested_device_index) -> bool {
         profile = !read_environment("MB_CUDA_PROFILE").empty();
+        const std::string tile_env = read_environment("MB_GPU_TILE_ROWS");
+        if (!tile_env.empty()) {
+            char* end = nullptr;
+            const long parsed = std::strtol(tile_env.c_str(), &end, 10);
+            if (end != tile_env.c_str() && *end == '\0' && parsed > 0) {
+                tile_rows_override = static_cast<int>(parsed);
+            }
+        }
         if (!api.load()) {
             return set_error("the NVIDIA CUDA driver (nvcuda.dll/libcuda.so.1) is not available");
         }
@@ -297,7 +315,7 @@ struct CudaBackend::Impl {
         }
         if (selected >= 0) {
             if (selected >= device_count) {
-                return set_error("MB_CUDA_DEVICE is out of range");
+                return set_error("the requested GPU device index is out of range");
             }
         } else {
             int best_score = -1;
@@ -329,9 +347,15 @@ struct CudaBackend::Impl {
             return false;
         }
         device_name_text = name;
+        device_index = selected;
 
         if (!check(api.ctx_create(&context, 0, device), "cuCtxCreate")) {
             return false;
+        }
+        std::size_t free_bytes = 0;
+        std::size_t total_bytes = 0;
+        if (check(api.mem_get_info(&free_bytes, &total_bytes), "cuMemGetInfo")) {
+            tile_budget_bytes = std::max<std::uint64_t>(free_bytes / 2, 64ull * 1024ull * 1024ull);
         }
         if (!check(api.module_load_data_ex(&module, cuda_mandelbrot_ptx, 0, nullptr, nullptr),
                    "cuModuleLoadDataEx")) {
@@ -385,7 +409,7 @@ struct CudaBackend::Impl {
     }
 
     auto ensure_resources(const FrameJob& job) -> bool {
-        if (resources_ready && resource_width == job.width && resource_height == job.height &&
+        if (resources_ready && resource_width == job.width && resource_height >= job.height &&
             resource_max_iterations == job.max_iterations) {
             return true;
         }
@@ -649,6 +673,22 @@ auto CudaBackend::name() const -> const char* {
 
 auto CudaBackend::device_name() const -> const char* {
     return impl_->device_name_text.c_str();
+}
+
+auto CudaBackend::device_index() const -> int {
+    return impl_->device_index;
+}
+
+auto CudaBackend::tile_rows(int width, int height) const -> int {
+    if (width <= 0 || height <= 0) {
+        return height;
+    }
+    if (impl_->tile_rows_override > 0) {
+        return std::min(impl_->tile_rows_override, height);
+    }
+    const double per_row = static_cast<double>(width) * 7.0 + 64.0;
+    const double rows = static_cast<double>(impl_->tile_budget_bytes) / (per_row * 3.0);
+    return std::clamp(static_cast<int>(rows), 1, height);
 }
 
 auto CudaBackend::supports_fp64() const -> bool {

@@ -144,6 +144,17 @@ MB_API int mb_get_backend(const mb_context* ctx);
 /* Active backend name ("cpu", "vulkan", "cuda"); NULL for a NULL context. */
 MB_API const char* mb_backend_name(const mb_context* ctx);
 
+/* Selects the GPU device index for subsequent backend creation (0-based).
+ * -1 restores the default: MB_GPU_DEVICE / MB_CUDA_DEVICE when set, otherwise
+ * the backend heuristic (discrete GPU preferred). When a GPU backend is
+ * active it is recreated with the new index; if that fails the previous
+ * backend stays active and MB_GPU_UNAVAILABLE is returned. */
+MB_API mb_status mb_set_device(mb_context* ctx, int device_index);
+
+/* Active GPU device index; the requested index when the CPU is active;
+ * -1 when unset or for a NULL context. */
+MB_API int mb_get_device(const mb_context* ctx);
+
 /* Non-zero after the GPU backend failed and the context switched to CPU.
  * The backend stays disabled until mb_set_backend() is called again. */
 MB_API int mb_backend_failed(const mb_context* ctx);
@@ -226,6 +237,11 @@ typedef struct mb_render_params {
     uint32_t reserved1;
     /* Appended in 0.7.0: MB_BACKEND_CPU by default. */
     mb_backend backend;
+    /* Reserved (set to 0): keeps the appended device field outside the
+     * previous struct's tail padding. */
+    uint32_t reserved2;
+    /* Appended in 0.7.0: GPU device index (-1 = default). */
+    int device;
 } mb_render_params;
 
 /* Renders one frame with the given parameters into the outputs. */

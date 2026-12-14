@@ -63,6 +63,9 @@ GPU 后端默认不启用：`Mandelbrot(..., backend="gpu"|"vulkan"|"cuda"|"auto
 `set_backend()`；`gpu` 优先 CUDA 再 Vulkan，`auto` 在不可用或 GPU float64 过慢时回退 CPU，
 默认 `"cpu"`。`render_frame` / `render_image` / `write_video` 也接受 `backend=` 参数。
 `m.backend`、`m.device_name`、`m.supports_fp64`、`m.fp64_ratio` 可查询实际后端；
+`m.device` 返回 GPU 设备索引（CPU 激活时返回请求的索引），`set_device(index)` 选择设备
+（`-1` = 默认，先看 `MB_GPU_DEVICE`/`MB_CUDA_DEVICE`）；`Mandelbrot(..., device=...)`、
+`render_frame`/`render_image`/`write_video(..., device=...)` 同样支持。
 `m.float32_min_step_ulps` 返回当前视角相邻 float32 坐标的 ULP 间距（0 表示已塌缩，小于约 2
 表示量化明显）。如果渲染中 GPU 失败，`m.backend_failed` 变为 True、`m.backend` 回退到
 `"cpu"`，原因见 `m.backend_error`；再次调用 `set_backend()` 才会重试 GPU。需要构建时启用

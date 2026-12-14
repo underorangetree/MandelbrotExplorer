@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
@@ -149,28 +150,75 @@ auto test_backend(RenderBackend& backend) -> bool {
 
 } // namespace
 
+namespace {
+
+auto set_tile_rows_env(const char* value) -> void {
+#if defined(_WIN32)
+    _putenv_s("MB_GPU_TILE_ROWS", value);
+#else
+    if (value[0] == '\0') {
+        unsetenv("MB_GPU_TILE_ROWS");
+    } else {
+        setenv("MB_GPU_TILE_ROWS", value, 1);
+    }
+#endif
+}
+
+} // namespace
+
 auto main() -> int {
     int tested = 0;
     std::string error;
 #ifdef MANDELBROT_EXPLORER_WITH_GPU
-    if (const std::unique_ptr<VulkanBackend> backend = VulkanBackend::create_with_error(-1, error)) {
-        if (!test_backend(*backend)) {
-            return 1;
+    {
+        bool available = false;
+        {
+            const std::unique_ptr<VulkanBackend> backend = VulkanBackend::create_with_error(-1, error);
+            if (backend) {
+                if (!test_backend(*backend)) {
+                    return 1;
+                }
+                available = true;
+            }
         }
-        ++tested;
-    } else {
-        std::printf("skipping Vulkan backend: %s\n", error.c_str());
+        if (!available) {
+            std::printf("skipping Vulkan backend: %s\n", error.c_str());
+        } else {
+            // Force 8-row bands to exercise the tiled upload/dispatch/readback path.
+            set_tile_rows_env("7");
+            const std::unique_ptr<VulkanBackend> banded = VulkanBackend::create_with_error(-1, error);
+            set_tile_rows_env("");
+            if (!banded || !test_backend(*banded)) {
+                return 1;
+            }
+            ++tested;
+        }
     }
     error.clear();
 #endif
 #ifdef MANDELBROT_EXPLORER_WITH_CUDA
-    if (const std::unique_ptr<CudaBackend> backend = CudaBackend::create_with_error(-1, error)) {
-        if (!test_backend(*backend)) {
-            return 1;
+    {
+        bool available = false;
+        {
+            const std::unique_ptr<CudaBackend> backend = CudaBackend::create_with_error(-1, error);
+            if (backend) {
+                if (!test_backend(*backend)) {
+                    return 1;
+                }
+                available = true;
+            }
         }
-        ++tested;
-    } else {
-        std::printf("skipping CUDA backend: %s\n", error.c_str());
+        if (!available) {
+            std::printf("skipping CUDA backend: %s\n", error.c_str());
+        } else {
+            set_tile_rows_env("7");
+            const std::unique_ptr<CudaBackend> banded = CudaBackend::create_with_error(-1, error);
+            set_tile_rows_env("");
+            if (!banded || !test_backend(*banded)) {
+                return 1;
+            }
+            ++tested;
+        }
     }
 #endif
     if (tested == 0) {

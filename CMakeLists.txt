@@ -411,6 +411,9 @@ if(BUILD_TESTING)
 
         # AUTO must fall back to the CPU on builds without a GPU backend.
         add_test(NAME cli_backend_auto COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --backend auto -o ctest_backend_auto.mp4)
+        # The device index is accepted with the CPU backend and validated.
+        add_test(NAME cli_device_cpu COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --backend cpu --device 0 -o ctest_device.mp4)
+        add_test(NAME cli_device_invalid COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --device -2 -o ctest_device_invalid.mp4)
 
         # Float32 coordinates are rounded once; at these zooms the warning path
         # in main.cpp reports either quantization (<2 ULP) or collapsed pixels.
@@ -425,6 +428,12 @@ if(BUILD_TESTING)
         set_tests_properties(cli_backend_auto cli_float32_quantized cli_float32_collapse cli_codec_quality PROPERTIES
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
             SKIP_RETURN_CODE 3)
+        set_tests_properties(cli_device_cpu PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+            SKIP_RETURN_CODE 3)
+        set_tests_properties(cli_device_invalid PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+            WILL_FAIL TRUE)
         # ExitStatus::VideoWriterError (3) is expected, not a skip.
         set_tests_properties(cli_unwritable_output PROPERTIES
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
@@ -436,7 +445,7 @@ if(BUILD_TESTING)
             foreach(requested_backend cuda vulkan gpu)
                 add_test(NAME cli_backend_${requested_backend}
                          COMMAND ${PROJECT_NAME} -s 32x32 --maxiter 4 --fps 1 --duration 1
-                                 --backend ${requested_backend} -o ctest_backend_${requested_backend}.mp4)
+                                 --backend ${requested_backend} --device 0 -o ctest_backend_${requested_backend}.mp4)
                 set_tests_properties(cli_backend_${requested_backend} PROPERTIES
                     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
                     WILL_FAIL TRUE)
@@ -444,7 +453,7 @@ if(BUILD_TESTING)
         endif()
 
         if(MANDELBROT_EXPLORER_WITH_GPU)
-            add_test(NAME cli_vulkan COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 16 --fps 2 --duration 1 --backend vulkan --precision float32 -o ctest_vulkan.mp4)
+            add_test(NAME cli_vulkan COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 16 --fps 2 --duration 1 --backend vulkan --device 0 --precision float32 -o ctest_vulkan.mp4)
             # Exit code 6 = no usable Vulkan backend: skipped.
             set_tests_properties(cli_vulkan PROPERTIES
                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
@@ -452,7 +461,7 @@ if(BUILD_TESTING)
         endif()
 
         if(MANDELBROT_EXPLORER_WITH_CUDA)
-            add_test(NAME cli_cuda COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 16 --fps 2 --duration 1 --backend cuda --precision float32 -o ctest_cuda.mp4)
+            add_test(NAME cli_cuda COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 16 --fps 2 --duration 1 --backend cuda --device 0 --precision float32 -o ctest_cuda.mp4)
             set_tests_properties(cli_cuda PROPERTIES
                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
                 SKIP_RETURN_CODE 6)
