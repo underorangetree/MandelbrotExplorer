@@ -205,7 +205,7 @@ if(MANDELBROT_EXPLORER_WITH_HP)
     if(MSVC)
         # Boost/GMP headers produce level-4 conversion/unsigned-negation
         # warnings that are not actionable in this wrapper.
-        target_compile_options(mandelbrot_explorer_hp PRIVATE /wd4146 /wd4267)
+        target_compile_options(mandelbrot_explorer_hp PRIVATE /wd4146 /wd4267 /external:W0)
     endif()
     set_target_properties(mandelbrot_explorer_hp PROPERTIES POSITION_INDEPENDENT_CODE ON)
 endif()
