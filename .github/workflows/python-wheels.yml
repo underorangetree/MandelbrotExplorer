@@ -104,7 +104,7 @@ jobs:
         -DCMAKE_BUILD_TYPE=Release
 
     - name: Build the core shared library
-      run: cmake --build build-wheel --config Release --target mandelbrot_explorer
+      run: cmake --build build-wheel --config Release --target mandelbrot_explorer --parallel
 
     - name: Stage the native library into the package (Windows, with Vulkan loader)
       if: runner.os == 'Windows'

@@ -1,7 +1,8 @@
 # Release packages
 
-The platform workflows build runnable packages on every push/PR and upload
-them as GitHub Actions artifacts:
+The platform workflows build runnable packages on pushes to `main` and `v*`
+tags (pull requests still build and test, but skip packaging) and upload them
+as GitHub Actions artifacts:
 
 | Artifact | Contents |
 |---|---|

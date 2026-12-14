@@ -6,10 +6,19 @@ on:
     tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - "LICENSE"
 
 # Least privilege: the workflow only reads the repository (actions/checkout).
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Superseded PR/main pushes cancel their older runs; tag releases never do.
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   build:
@@ -32,7 +41,7 @@ jobs:
     - name: Install OpenCV, Clang and numpy
       run: |
         sudo apt-get update
-        sudo apt-get install -y libopencv-dev clang python3-numpy
+        sudo apt-get install -y libopencv-dev clang python3-numpy patchelf
 
     - name: Configure CMake
       run: >
@@ -43,10 +52,36 @@ jobs:
         -DBUILD_TESTING=ON
 
     - name: Build
-      run: cmake --build build
+      run: cmake --build build -j"$(nproc)"
 
     - name: Test
       run: ctest --test-dir build --output-on-failure
+
+    - name: Package (x64 gcc, non-PR)
+      if: matrix.runner == 'ubuntu-latest' && matrix.cc == 'gcc' && github.event_name != 'pull_request'
+      run: |
+        name="MandelbrotExplorer-0.7.0-linux-x86_64"
+        stage="dist/stage/$name"
+        cmake --install build --prefix "$stage"
+        cp README.md LICENSE CHANGELOG.md "$stage/"
+        cp bindings/python/mandelbrot_explorer/THIRD_PARTY_NOTICES.txt "$stage/"
+        cp packaging/linux/RUNNING.txt "$stage/RUNNING.txt"
+        mkdir -p "$stage/docs"
+        cp docs/precision.md docs/c-api.md "$stage/docs/"
+        bash tools/package_linux_app.sh "$stage"
+        env -u LD_LIBRARY_PATH "$stage/bin/MandelbrotExplorer" --version
+        env -u LD_LIBRARY_PATH "$stage/bin/MandelbrotExplorer" -s 64x64 --maxiter 8 --fps 2 --duration 1 -o /tmp/package_test.mp4
+        mkdir -p dist
+        tar -czf "dist/$name.tar.gz" -C dist/stage "$name"
+        (cd dist && sha256sum "$name.tar.gz" > SHA256SUMS-linux.txt)
+
+    - uses: actions/upload-artifact@v4
+      if: matrix.runner == 'ubuntu-latest' && matrix.cc == 'gcc' && github.event_name != 'pull_request'
+      with:
+        name: package-linux-x86_64
+        path: |
+          dist/MandelbrotExplorer-0.7.0-linux-x86_64.tar.gz
+          dist/SHA256SUMS-linux.txt
 
   sanitizers:
     runs-on: ubuntu-latest
@@ -70,7 +105,7 @@ jobs:
         -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=address,undefined"
 
     - name: Build
-      run: cmake --build build-sanitize
+      run: cmake --build build-sanitize -j"$(nproc)"
 
     - name: Test
       env:
@@ -109,7 +144,7 @@ jobs:
         -DCMAKE_SHARED_LINKER_FLAGS="--coverage"
 
     - name: Build
-      run: cmake --build build-cov
+      run: cmake --build build-cov -j"$(nproc)"
 
     - name: Test
       run: ctest --test-dir build-cov --output-on-failure
@@ -127,47 +162,3 @@ jobs:
         --exclude src/MandelbrotKernel_avx512.cpp
         --gcov-ignore-parse-errors negative_hits.warn_once_per_file
         --merge-lines --txt-summary
-
-  package:
-    runs-on: ubuntu-latest
-
-    steps:
-    - uses: actions/checkout@v6
-
-    - name: Install OpenCV and patchelf
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y libopencv-dev patchelf
-
-    - name: Configure CMake (Release)
-      run: >
-        cmake -S . -B build-package
-        -DCMAKE_BUILD_TYPE=Release
-        -DBUILD_TESTING=OFF
-
-    - name: Build
-      run: cmake --build build-package -j"$(nproc)"
-
-    - name: Stage and bundle runtime libraries
-      run: |
-        name="MandelbrotExplorer-0.7.0-linux-x86_64"
-        stage="dist/stage/$name"
-        cmake --install build-package --prefix "$stage"
-        cp README.md LICENSE CHANGELOG.md "$stage/"
-        cp bindings/python/mandelbrot_explorer/THIRD_PARTY_NOTICES.txt "$stage/"
-        cp packaging/linux/RUNNING.txt "$stage/RUNNING.txt"
-        mkdir -p "$stage/docs"
-        cp docs/precision.md docs/c-api.md "$stage/docs/"
-        bash tools/package_linux_app.sh "$stage"
-        env -u LD_LIBRARY_PATH "$stage/bin/MandelbrotExplorer" --version
-        env -u LD_LIBRARY_PATH "$stage/bin/MandelbrotExplorer" -s 64x64 --maxiter 8 --fps 2 --duration 1 -o /tmp/package_test.mp4
-        mkdir -p dist
-        tar -czf "dist/$name.tar.gz" -C dist/stage "$name"
-        (cd dist && sha256sum "$name.tar.gz" > SHA256SUMS-linux.txt)
-
-    - uses: actions/upload-artifact@v4
-      with:
-        name: package-linux-x86_64
-        path: |
-          dist/MandelbrotExplorer-0.7.0-linux-x86_64.tar.gz
-          dist/SHA256SUMS-linux.txt

@@ -102,6 +102,7 @@ Before handing off, make sure the build succeeds and `ctest` passes. `cli_small_
 - `.github/workflows/cmake-macos.yml` - macOS arm64 (Homebrew OpenCV, `macos-brew` preset).
 - `.github/workflows/gpu.yml` - optional GPU backends: Vulkan built and tested against Mesa lavapipe (software Vulkan, including `gpu_tests` and a benchmark smoke), plus a CUDA compile/C ABI job in the NVIDIA CUDA devel container (no GPU attached; GPU tests skip). CI has **no real GPU**: device-lost handling, real CUDA execution, real drivers and performance baselines are manual/self-hosted checks; do not add jobs that assume a GPU.
 - `.github/workflows/python-wheels.yml` - Linux (manylinux container)/Windows/macOS wheels on tags or manually; attaches them to the GitHub release and publishes to PyPI (Trusted Publishing) for `v*` tags. Linux/Windows wheels are built with `MANDELBROT_EXPLORER_WITH_GPU=ON`: manylinux bundles the Vulkan loader via auditwheel and Windows bundles `vulkan-1.dll` through `stage_libraries.py --vulkan`; macOS wheels stay CPU-only. `manylinux_build.sh` installs `vulkan-devel`/`vulkan-loader` and verifies the linked/bundled loader.
+- CI packaging: the platform workflows upload `package-windows-x64`, `package-linux-x86_64` and `package-macos-arm64` artifacts on `main`/tag pushes (not PRs); see `packaging/README.md`. The Linux/Windows CI packages are CPU-only; GPU packages are a source-build option.
 
 ## Docs
 - `README.md` is user-facing; keep it in sync when CLI behavior changes.

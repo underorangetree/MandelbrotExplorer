@@ -6,14 +6,25 @@ on:
     tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - "LICENSE"
 
 # Least privilege: the workflow only reads the repository (actions/checkout).
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   build:
     runs-on: macos-15
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
 
     steps:
     - uses: actions/checkout@v6
@@ -21,6 +32,11 @@ jobs:
     - uses: actions/setup-python@v5
       with:
         python-version: "3.12"
+
+    - uses: actions/cache@v4
+      with:
+        path: ~/Library/Caches/Homebrew
+        key: brew-cache-macos-15-v1
 
     - name: Install OpenCV and Ninja
       run: brew install opencv ninja
@@ -32,7 +48,7 @@ jobs:
       run: cmake --preset macos-brew
 
     - name: Build
-      run: cmake --build --preset macos-brew-release
+      run: cmake --build --preset macos-brew-release --parallel
 
     - name: Test
       run: ctest --test-dir build/macos-brew --output-on-failure
@@ -40,6 +56,7 @@ jobs:
     # The macOS package is built on the macOS runner; it requires Homebrew
     # OpenCV at runtime (the other bundles carry their OpenCV runtime).
     - name: Package
+      if: github.event_name != 'pull_request'
       run: |
         stage="dist/stage/MandelbrotExplorer-0.7.0-macos-arm64"
         cmake --install build/macos-brew --prefix "$stage"
@@ -56,6 +73,7 @@ jobs:
         shasum -a 256 dist/MandelbrotExplorer-0.7.0-macos-arm64.tar.gz dist/MandelbrotExplorer-0.7.0-macos-arm64.zip > dist/SHA256SUMS-macos.txt
 
     - uses: actions/upload-artifact@v4
+      if: github.event_name != 'pull_request'
       with:
         name: package-macos-arm64
         path: |

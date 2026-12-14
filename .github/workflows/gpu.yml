@@ -7,12 +7,21 @@ name: GPU backends
 on:
   push:
     branches: [ "main" ]
+    tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+      - "LICENSE"
 
 # Least privilege: the workflows only read the repository.
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   vulkan-software:
@@ -52,7 +61,7 @@ jobs:
         -DMANDELBROT_EXPLORER_WITH_GPU=ON
 
     - name: Build
-      run: cmake --build build-gpu
+      run: cmake --build build-gpu -j"$(nproc)"
 
     - name: Test
       run: ctest --test-dir build-gpu --output-on-failure
@@ -69,8 +78,8 @@ jobs:
         MB_BACKEND: vulkan
         MB_PRECISION: float32
       run: |
-        ./build-gpu/mandelbrot_benchmark 640 360 100 3 1.0 -0.5 0.0
-        ./build-gpu/mandelbrot_benchmark anim 640 360 100 10 1
+        ./build-gpu/mandelbrot_benchmark 320 180 50 2 1.0 -0.5 0.0
+        ./build-gpu/mandelbrot_benchmark anim 320 180 50 5 1
 
   cuda-compile:
     runs-on: ubuntu-latest
@@ -100,7 +109,7 @@ jobs:
         -DMANDELBROT_EXPLORER_WITH_CUDA=ON
 
     - name: Build
-      run: cmake --build build-cuda
+      run: cmake --build build-cuda -j"$(nproc)"
 
     - name: Test
       # No GPU is attached to the hosted runner, so gpu_backend is expected to
