@@ -35,9 +35,6 @@ inline auto backend_choice_name(BackendChoice choice) -> const char* {
 // Returns nullptr for Cpu or when no requested backend is available; `error`
 // then contains the reason. Auto callers should fall back to CPU.
 inline auto create_backend(BackendChoice choice, std::string& error) -> std::unique_ptr<RenderBackend> {
-    if (choice == BackendChoice::Cpu) {
-        return nullptr;
-    }
 #ifdef MANDELBROT_EXPLORER_WITH_CUDA
     if (choice == BackendChoice::Cuda || choice == BackendChoice::Gpu || choice == BackendChoice::Auto) {
         std::string cuda_error;

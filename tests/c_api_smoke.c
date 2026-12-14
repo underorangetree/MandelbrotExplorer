@@ -152,6 +152,15 @@ int main(void) {
 
     CHECK(mb_render_into(ctx, NULL, stride) == MB_INVALID_ARGUMENT);
 
+    /* A buffer narrower than the padded storage width is rejected by the core
+     * (the error travels back through render_and_report). */
+    {
+        unsigned char* narrow = (unsigned char*)malloc((size_t)mb_height(ctx) * (stride - 1));
+        CHECK(narrow != NULL);
+        CHECK(mb_render_into(ctx, narrow, stride - 1) == MB_INVALID_ARGUMENT);
+        free(narrow);
+    }
+
     /* Iteration counts: the view center is (0,0), which is inside the set. */
     const size_t iteration_stride = (size_t)mb_width(ctx) * sizeof(int32_t);
     int32_t* iterations = (int32_t*)malloc((size_t)mb_height(ctx) * iteration_stride);
@@ -318,6 +327,26 @@ int main(void) {
 
         CHECK(mb_render_image(&params, "c_api_smoke_oneshot.bmp", MB_IMAGE_BMP) == MB_OK);
         remove("c_api_smoke_oneshot.bmp");
+
+        /* One-shot backend policy: AUTO silently falls back to CPU, while an
+         * explicit GPU either renders or reports MB_GPU_UNAVAILABLE. */
+        {
+            mb_render_params backends = params;
+            unsigned char* backend_frame = (unsigned char*)malloc((size_t)32 * stride);
+            CHECK(backend_frame != NULL);
+            backends.backend = MB_BACKEND_AUTO;
+            CHECK(mb_render_frame(&backends, backend_frame, stride, NULL, 0) == MB_OK);
+            backends.backend = MB_BACKEND_GPU;
+            const mb_status gpu_status = mb_render_frame(&backends, backend_frame, stride, NULL, 0);
+            CHECK(gpu_status == MB_OK || gpu_status == MB_GPU_UNAVAILABLE);
+            backends.backend = MB_BACKEND_VULKAN;
+            const mb_status vulkan_status = mb_render_frame(&backends, backend_frame, stride, NULL, 0);
+            CHECK(vulkan_status == MB_OK || vulkan_status == MB_GPU_UNAVAILABLE);
+            backends.backend = MB_BACKEND_CUDA;
+            const mb_status cuda_status = mb_render_frame(&backends, backend_frame, stride, NULL, 0);
+            CHECK(cuda_status == MB_OK || cuda_status == MB_GPU_UNAVAILABLE);
+            free(backend_frame);
+        }
 
         /* Invalid one-shot parameters fail with MB_INVALID_ARGUMENT. */
         {

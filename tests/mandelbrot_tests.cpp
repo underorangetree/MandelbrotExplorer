@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <new>
 #include <optional>
@@ -13,8 +14,10 @@
 #include <string>
 #include <vector>
 #include <opencv2/core.hpp>
+#include "BackendSelection.h"
 #include "CommandLine.h"
 #include "ExitStatus.h"
+#include "GpuPolicy.h"
 #include "Mandelbrot.h"
 #include "MandelbrotOpenCV.h"
 #include "MandelbrotKernel.h"
@@ -540,6 +543,114 @@ void test_backend_failure_fallback() {
     CHECK(cv::norm(generate_mat(mandelbrot), expected, cv::NORM_INF) == 0.0);
 }
 
+// A backend that does not override the optional interface must fall back to the
+// documented defaults (device name, FP64 support, ratio and error message).
+struct DefaultBackend final : RenderBackend {
+    int render_calls = 0;
+    auto render(const FrameJob& job) -> bool override {
+        ++render_calls;
+        std::memset(job.color, 0x5A, static_cast<std::size_t>(job.height) * job.color_stride);
+        return true;
+    }
+    [[nodiscard]] auto name() const -> const char* override { return "default"; }
+};
+
+void test_backend_render_paths() {
+    DefaultBackend backend;
+    CHECK(std::string(backend.device_name()) == "default");
+    CHECK(backend.supports_fp64());
+    CHECK(backend.measure_fp64_ratio() == 1.0);
+    CHECK(std::string(backend.last_error()).empty());
+
+    Mandelbrot mandelbrot(32, 16, 16);
+    mandelbrot.setView(1.0, -0.5, 0.0);
+    mandelbrot.set_backend(&backend);
+    const std::size_t stride = static_cast<std::size_t>(mandelbrot.storage_width()) * 3;
+    std::vector<std::uint8_t> storage(static_cast<std::size_t>(16) * stride, 0);
+    mandelbrot.generate_into(storage.data(), stride);
+    CHECK(backend.render_calls == 1);
+    CHECK(!mandelbrot.backend_failed());
+    CHECK(storage[0] == 0x5A);
+    CHECK(storage[15 * stride + 31 * 3 + 2] == 0x5A);
+
+    // The float32 coordinate arrays use the same backend entry point.
+    mandelbrot.set_precision(Mandelbrot::Precision::Float32);
+    mandelbrot.generate_into(storage.data(), stride);
+    CHECK(backend.render_calls == 2);
+
+    // A backend that fails without a message still gets a useful error string.
+    struct SilentBackend final : RenderBackend {
+        auto render(const FrameJob&) -> bool override { return false; }
+        [[nodiscard]] auto name() const -> const char* override { return "silent"; }
+    };
+    SilentBackend silent;
+    Mandelbrot fallback(16, 8, 8);
+    fallback.set_backend(&silent);
+    const cv::Mat frame = generate_mat(fallback);
+    CHECK(fallback.backend_failed());
+    CHECK(std::string(fallback.backend_error()) == "GPU backend failed; falling back to the CPU");
+    CHECK(frame.cols == 16 && frame.rows == 8);
+}
+
+void test_backend_selection() {
+    std::string error;
+    CHECK(create_backend(BackendChoice::Cpu, error) == nullptr);
+    CHECK(error.empty());
+    CHECK(std::string(backend_choice_name(BackendChoice::Cpu)) == "cpu");
+    CHECK(std::string(backend_choice_name(BackendChoice::Vulkan)) == "vulkan");
+    CHECK(std::string(backend_choice_name(BackendChoice::Cuda)) == "cuda");
+    CHECK(std::string(backend_choice_name(BackendChoice::Gpu)) == "gpu");
+    CHECK(std::string(backend_choice_name(BackendChoice::Auto)) == "auto");
+}
+
+// The CLI policy: AUTO silently falls back to the CPU when the device lacks
+// FP64 or FP64 is much slower; explicit requests warn (or fail) but proceed.
+struct PolicyBackend final : RenderBackend {
+    bool fp64 = true;
+    double ratio = 1.0;
+    auto render(const FrameJob&) -> bool override { return true; }
+    [[nodiscard]] auto name() const -> const char* override { return "policy"; }
+    [[nodiscard]] auto supports_fp64() const -> bool override { return fp64; }
+    auto measure_fp64_ratio() -> double override { return ratio; }
+};
+
+void test_gpu_float64_policy() {
+    PolicyBackend backend;
+    GpuPolicyDecision decision = evaluate_gpu_float64(backend, false, false);
+    CHECK(decision.action == GpuPolicyAction::Use);
+    CHECK(decision.message.empty());
+
+    backend.fp64 = false;
+    decision = evaluate_gpu_float64(backend, true, false);
+    CHECK(decision.action == GpuPolicyAction::FallBack);
+    CHECK(decision.message.empty());
+    decision = evaluate_gpu_float64(backend, false, true);
+    CHECK(decision.action == GpuPolicyAction::Unavailable);
+    CHECK(decision.message.find("does not support float64") != std::string::npos);
+
+    backend.fp64 = true;
+    backend.ratio = 1.0 / 16.0;
+    decision = evaluate_gpu_float64(backend, true, false);
+    CHECK(decision.action == GpuPolicyAction::FallBack);
+    CHECK(decision.message.find("1/16") != std::string::npos);
+    decision = evaluate_gpu_float64(backend, false, true);
+    CHECK(decision.action == GpuPolicyAction::Use);
+    CHECK(decision.message.find("Warning") != std::string::npos);
+
+    backend.ratio = 0.0;
+    decision = evaluate_gpu_float64(backend, true, false);
+    CHECK(decision.action == GpuPolicyAction::FallBack);
+    CHECK(decision.message.find("Could not measure") != std::string::npos);
+    decision = evaluate_gpu_float64(backend, false, true);
+    CHECK(decision.action == GpuPolicyAction::Use);
+    CHECK(decision.message.find("Warning") != std::string::npos);
+
+    backend.ratio = 1.0;
+    decision = evaluate_gpu_float64(backend, true, true);
+    CHECK(decision.action == GpuPolicyAction::Use);
+    CHECK(decision.message.empty());
+}
+
 // Float32 accuracy depends on the ULP at the coordinate magnitude, not just on
 // the pixel spacing: a large center swallows a small delta when rounded to
 // float, so adjacent pixels can share the same coordinate.
@@ -871,6 +982,9 @@ auto main() -> int {
     test_float32_rendering();
     test_float32_coordinate_quantization();
     test_backend_failure_fallback();
+    test_backend_render_paths();
+    test_backend_selection();
+    test_gpu_float64_policy();
     test_generate_into();
     test_iterations_and_pixel_order();
     test_video_codec_mapping();

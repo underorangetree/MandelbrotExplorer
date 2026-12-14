@@ -601,10 +601,13 @@ mb_status mb_render_frame(const mb_render_params* params, unsigned char* bgr, si
         std::unique_ptr<RenderBackend> backend;
         Mandelbrot impl(params->width, params->height, params->max_iterations, params->threads);
         apply_params(impl, params, backend);
-        impl.generate_frame({.bgr=bgr,
-                             .bgr_stride=bgr_stride,
-                             .iterations=iterations,
-                             .iterations_stride=iterations_stride});
+        const Mandelbrot::FrameTargets targets{
+            .bgr=bgr,
+            .bgr_stride=bgr_stride,
+            .iterations=iterations,
+            .iterations_stride=iterations_stride
+        };
+        impl.generate_frame(targets);
     });
 }
 

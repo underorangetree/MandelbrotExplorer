@@ -381,7 +381,67 @@ if(BUILD_TESTING)
         add_test(NAME cli_float32 COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --precision float32 -o ctest_float32.mp4)
         set_tests_properties(cli_float32 PROPERTIES
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+            SKIP_RETURN_CODE 3
+            ENVIRONMENT "COLUMNS=10")
+
+        # SIGINT must stop the frame loop, drain the writer and exit cleanly.
+        if(UNIX)
+            add_test(NAME cli_sigint
+                     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_sigint.sh
+                             $<TARGET_FILE:${PROJECT_NAME}> ctest_sigint.mp4)
+            set_tests_properties(cli_sigint PROPERTIES
+                WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+                TIMEOUT 60)
+        endif()
+
+        # A pseudo-terminal exercises the terminal-width detection (the
+        # non-TTY path is covered by the other CLI tests).
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            find_program(SCRIPT_EXECUTABLE script)
+            if(SCRIPT_EXECUTABLE)
+                add_test(NAME cli_tty
+                         COMMAND ${SCRIPT_EXECUTABLE} -qec
+                                 "$<TARGET_FILE:${PROJECT_NAME}> -s 32x32 --maxiter 4 --fps 2 --duration 1 -o ctest_tty.mp4"
+                                 /dev/null)
+                set_tests_properties(cli_tty PROPERTIES
+                    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+                    SKIP_RETURN_CODE 3)
+            endif()
+        endif()
+
+        # AUTO must fall back to the CPU on builds without a GPU backend.
+        add_test(NAME cli_backend_auto COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --backend auto -o ctest_backend_auto.mp4)
+
+        # Float32 coordinates are rounded once; at these zooms the warning path
+        # in main.cpp reports either quantization (<2 ULP) or collapsed pixels.
+        add_test(NAME cli_float32_quantized COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --precision float32 --center -0.5,0 --start-zoom 1000000 --end-zoom 1000000 -o ctest_float32_quantized.mp4)
+        add_test(NAME cli_float32_collapse COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --precision float32 --center -0.5,0 --start-zoom 100000000 --end-zoom 100000000 -o ctest_float32_collapse.mp4)
+
+        # Ask the encoder for a quality it may not support and for an output
+        # path that cannot be opened; both must fail gracefully.
+        add_test(NAME cli_codec_quality COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --codec mjpg --quality 50 -o ctest_quality.avi)
+        add_test(NAME cli_unwritable_output COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 -o no_such_directory/ctest_out.mp4)
+
+        set_tests_properties(cli_backend_auto cli_float32_quantized cli_float32_collapse cli_codec_quality PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
             SKIP_RETURN_CODE 3)
+        # ExitStatus::VideoWriterError (3) is expected, not a skip.
+        set_tests_properties(cli_unwritable_output PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+            WILL_FAIL TRUE)
+
+        # Without a GPU backend an explicit request must exit with
+        # ExitStatus::GpuUnavailable instead of silently using the CPU.
+        if(NOT MANDELBROT_EXPLORER_WITH_GPU AND NOT MANDELBROT_EXPLORER_WITH_CUDA)
+            foreach(requested_backend cuda vulkan gpu)
+                add_test(NAME cli_backend_${requested_backend}
+                         COMMAND ${PROJECT_NAME} -s 32x32 --maxiter 4 --fps 1 --duration 1
+                                 --backend ${requested_backend} -o ctest_backend_${requested_backend}.mp4)
+                set_tests_properties(cli_backend_${requested_backend} PROPERTIES
+                    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+                    WILL_FAIL TRUE)
+            endforeach()
+        endif()
 
         if(MANDELBROT_EXPLORER_WITH_GPU)
             add_test(NAME cli_vulkan COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 16 --fps 2 --duration 1 --backend vulkan --precision float32 -o ctest_vulkan.mp4)

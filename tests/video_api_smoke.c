@@ -78,6 +78,16 @@ int main(void) {
             return 1;
         }
         bad = params;
+        bad.center_x = NAN;
+        if (mb_write_video(&bad, "video_api_smoke.mp4") != MB_INVALID_ARGUMENT) {
+            return 1;
+        }
+        bad = params;
+        bad.start_zoom = INFINITY;
+        if (mb_write_video(&bad, "video_api_smoke.mp4") != MB_INVALID_ARGUMENT) {
+            return 1;
+        }
+        bad = params;
         bad.struct_size = 0;
         if (mb_write_video(&bad, "video_api_smoke.mp4") != MB_INVALID_ARGUMENT) {
             return 1;
@@ -118,6 +128,46 @@ int main(void) {
     remove("video_api_smoke.mp4");
     if (size <= 0) {
         return 1;
+    }
+
+    /* Backend policy: an explicit GPU either renders or fails cleanly, while
+     * AUTO falls back to the CPU when no GPU backend is available. */
+    {
+        mb_video_params gpu = params;
+        gpu.width = 160;
+        gpu.height = 120;
+        gpu.max_iterations = 8;
+        gpu.backend = MB_BACKEND_VULKAN;
+        mb_status gpu_status = mb_write_video(&gpu, "video_api_smoke_gpu.mp4");
+        if (gpu_status != MB_OK && gpu_status != MB_GPU_UNAVAILABLE) {
+            return 1;
+        }
+        remove("video_api_smoke_gpu.mp4");
+
+        gpu.backend = MB_BACKEND_CUDA;
+        gpu_status = mb_write_video(&gpu, "video_api_smoke_gpu.mp4");
+        if (gpu_status != MB_OK && gpu_status != MB_GPU_UNAVAILABLE) {
+            return 1;
+        }
+        remove("video_api_smoke_gpu.mp4");
+
+        gpu.backend = MB_BACKEND_GPU;
+        gpu_status = mb_write_video(&gpu, "video_api_smoke_gpu.mp4");
+        if (gpu_status != MB_OK && gpu_status != MB_GPU_UNAVAILABLE) {
+            return 1;
+        }
+        remove("video_api_smoke_gpu.mp4");
+
+        gpu.backend = MB_BACKEND_AUTO;
+        gpu_status = mb_write_video(&gpu, "video_api_smoke_auto.mp4");
+        if (gpu_status == MB_VIDEO_ERROR) {
+            fprintf(stderr, "no usable video backend: %s\n", mb_video_last_error());
+            return 3;
+        }
+        if (gpu_status != MB_OK) {
+            return 1;
+        }
+        remove("video_api_smoke_auto.mp4");
     }
 
     /* Custom view: the appended fields are read when struct_size covers the

@@ -19,6 +19,7 @@
 #include <opencv2/videoio.hpp>
 #include "ExitStatus.h"
 #include "CommandLine.h"
+#include "GpuPolicy.h"
 #include "Mandelbrot.h"
 #include "VideoCodec.h"
 #include "ViewSequence.h"
@@ -149,38 +150,16 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
                 return static_cast<int>(ExitStatus::GpuUnavailable);
             }
         } else if (config.precision == "float64") {
-            if (!gpu_backend->supports_fp64()) {
-                if (gpu_requested) {
-                    std::cerr << "GPU \"" << gpu_backend->device_name()
-                              << "\" does not support float64. Use --backend cpu for float64,"
-                                 " or --precision float32 for GPU rendering.\n";
-                    return static_cast<int>(ExitStatus::GpuUnavailable);
-                }
+            const GpuPolicyDecision decision =
+                evaluate_gpu_float64(*gpu_backend, gpu_auto, gpu_requested);
+            if (!decision.message.empty()) {
+                std::cerr << decision.message << "\n";
+            }
+            if (decision.action == GpuPolicyAction::Unavailable) {
+                return static_cast<int>(ExitStatus::GpuUnavailable);
+            }
+            if (decision.action == GpuPolicyAction::FallBack) {
                 gpu_backend.reset();
-            } else {
-                const double ratio = gpu_backend->measure_fp64_ratio();
-                constexpr double slow_fp64_threshold = 1.0 / 8.0;
-                if (ratio > 0.0 && ratio < slow_fp64_threshold) {
-                    const int divisor = std::max(1, static_cast<int>(std::lround(1.0 / ratio)));
-                    if (gpu_auto) {
-                        std::cerr << std::format(
-                            "GPU FP64 throughput is about 1/{} of FP32; using the CPU for float64"
-                            " (use --backend gpu to force).\n", divisor);
-                        gpu_backend.reset();
-                    } else {
-                        std::cerr << std::format(
-                            "Warning: GPU FP64 throughput is about 1/{} of FP32 (measured);"
-                            " float64 is usually faster with --backend cpu.\n", divisor);
-                    }
-                } else if (ratio <= 0.0) {
-                    if (gpu_auto) {
-                        std::cerr << "Could not measure GPU FP64 throughput; using the CPU for float64.\n";
-                        gpu_backend.reset();
-                    } else {
-                        std::cerr << "Warning: could not measure GPU FP64 throughput;"
-                                     " compare --backend cpu if float64 is slow.\n";
-                    }
-                }
             }
         }
         if (gpu_backend != nullptr) {
