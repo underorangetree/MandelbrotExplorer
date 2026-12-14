@@ -248,6 +248,17 @@ python tools/compare_frame_times.py --direct direct.csv --auto auto.csv \
 ```
 比较图使用对数纵轴，蓝色为纯 direct，橙色为 BLA；`--bla-zoom` 之后的帧才计入 BLA。
 
+多个 `maxiter` 的汇总对比：
+```bash
+python tools/maxiter_summary.py \
+  --series 2000=m2000_compare.csv \
+  --series 4000=m4000_compare.csv \
+  --series 8000=m8000_compare.csv \
+  --csv maxiter_summary.csv --svg maxiter_summary.svg
+```
+左图比较平均渲染耗时，右图比较 mean/median 加速比；输入是对比工具生成的
+`frame,zoom,direct_ms,bla_ms` CSV。
+
 参数会被校验：宽/高 `[1, 32768]`、`--maxiter` `[1, 1000000]`、`--fps` `[0.001, 1000]`、
 `--duration` `[0.001, 86400]`、`--threads` `[0, 1024]`、`--quality` `[0, 100]`、`--device` `[-1, 255]`、`--center` 坐标
 `[-10, 10]`、`--start-zoom`/`--end-zoom` `[1e-12, 1e300]`、`--perturbation-threshold`

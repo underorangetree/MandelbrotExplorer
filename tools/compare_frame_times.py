@@ -69,7 +69,10 @@ def render_svg(rows: list[dict[str, float | int | None]], title: str) -> str:
     x_span = max(1, max_frame - min_frame)
 
     y_min = 1.0
-    y_max = 100.0
+    max_value = max(max(direct), max(bla) if bla else 1.0)
+    candidates = [factor * 10.0 ** exponent
+                  for exponent in range(0, 5) for factor in (1.0, 2.0, 5.0)]
+    y_max = next(value for value in candidates if value >= max_value * 1.1)
     ticks = log_ticks(y_min, y_max)
 
     def x_pos(frame: float) -> float:
