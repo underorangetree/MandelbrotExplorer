@@ -1,0 +1,14 @@
+MandelbrotExplorer 0.7.0 — Linux x86_64
+=======================================
+
+Run:
+    ./bin/MandelbrotExplorer --help
+    ./bin/MandelbrotExplorer -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
+
+This CI package is CPU-only. The OpenCV/FFmpeg runtime libraries are bundled
+in lib/; the executable and bundled libraries use $ORIGIN RUNPATHs, so no
+LD_LIBRARY_PATH is needed. The C ABI/video libraries, headers, and CMake
+package files are under lib/, include/, and lib/cmake/.
+
+The glibc symbol floor is recorded in glibc_requirement.txt.
+Third-party notices: THIRD_PARTY_NOTICES.txt and LICENSE.

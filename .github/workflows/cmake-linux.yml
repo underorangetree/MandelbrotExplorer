@@ -3,6 +3,7 @@ name: CMake on Linux
 on:
   push:
     branches: [ "main" ]
+    tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
 
@@ -126,3 +127,45 @@ jobs:
         --exclude src/MandelbrotKernel_avx512.cpp
         --gcov-ignore-parse-errors negative_hits.warn_once_per_file
         --merge-lines --txt-summary
+
+  package:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v6
+
+    - name: Install OpenCV and patchelf
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libopencv-dev patchelf
+
+    - name: Configure CMake (Release)
+      run: >
+        cmake -S . -B build-package
+        -DCMAKE_BUILD_TYPE=Release
+        -DBUILD_TESTING=OFF
+
+    - name: Build
+      run: cmake --build build-package -j"$(nproc)"
+
+    - name: Stage and bundle runtime libraries
+      run: |
+        name="MandelbrotExplorer-0.7.0-linux-x86_64"
+        stage="dist/stage/$name"
+        cmake --install build-package --prefix "$stage"
+        cp README.md LICENSE CHANGELOG.md "$stage/"
+        cp bindings/python/mandelbrot_explorer/THIRD_PARTY_NOTICES.txt "$stage/"
+        cp packaging/linux/RUNNING.txt "$stage/RUNNING.txt"
+        mkdir -p "$stage/docs"
+        cp docs/precision.md docs/c-api.md "$stage/docs/"
+        bash tools/package_linux_app.sh "$stage"
+        mkdir -p dist
+        tar -czf "dist/$name.tar.gz" -C dist/stage "$name"
+        (cd dist && sha256sum "$name.tar.gz" > SHA256SUMS-linux.txt)
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: package-linux-x86_64
+        path: |
+          dist/MandelbrotExplorer-0.7.0-linux-x86_64.tar.gz
+          dist/SHA256SUMS-linux.txt

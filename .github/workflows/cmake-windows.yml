@@ -3,6 +3,7 @@ name: CMake on Windows (MSVC)
 on:
   push:
     branches: [ "main" ]
+    tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
 
@@ -44,6 +45,7 @@ jobs:
         $binDir = Join-Path $archDir.FullName "bin"
         $binDir | Out-File -FilePath $env:GITHUB_PATH -Append
         "OpenCV_DIR=$configDir" | Out-File -FilePath $env:GITHUB_ENV -Append
+        "OPENCV_BIN=$binDir" | Out-File -FilePath $env:GITHUB_ENV -Append
 
     - name: Configure CMake
       run: >
@@ -56,3 +58,35 @@ jobs:
 
     - name: Test
       run: ctest --test-dir build -C Release --output-on-failure
+
+    - name: Package
+      shell: pwsh
+      run: |
+        $name = "MandelbrotExplorer-0.7.0-windows-x64"
+        $stage = "dist/stage/$name"
+        cmake --install build --config Release --prefix $stage
+        Copy-Item "$env:OPENCV_BIN\*.dll" "$stage\bin" -Force
+        foreach ($dll in "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll",
+                         "vcruntime140.dll", "vcruntime140_1.dll", "concrt140.dll") {
+          $src = Join-Path $env:WINDIR "System32\$dll"
+          if (Test-Path $src) { Copy-Item $src "$stage\bin" -Force }
+        }
+        Copy-Item -Path README.md, LICENSE, CHANGELOG.md -Destination $stage -Force
+        Copy-Item -Path bindings/python/mandelbrot_explorer/THIRD_PARTY_NOTICES.txt -Destination "$stage\THIRD_PARTY_NOTICES.txt" -Force
+        Copy-Item -Path packaging/windows/RUNNING.txt -Destination "$stage\RUNNING.txt" -Force
+        New-Item -ItemType Directory "$stage\docs" -Force | Out-Null
+        Copy-Item -Path docs/precision.md, docs/c-api.md -Destination "$stage\docs" -Force
+        New-Item -ItemType Directory dist -Force | Out-Null
+        Compress-Archive -Path $stage -DestinationPath "dist/$name.zip" -CompressionLevel Optimal
+        tar -czf "dist/$name.tar.gz" -C dist/stage $name
+        Get-FileHash "dist/$name.zip", "dist/$name.tar.gz" -Algorithm SHA256 |
+          ForEach-Object { "$($_.Hash.ToLower())  $([IO.Path]::GetFileName($_.Path))" } |
+          Set-Content -Encoding ascii "dist/SHA256SUMS-windows.txt"
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: package-windows-x64
+        path: |
+          dist/MandelbrotExplorer-0.7.0-windows-x64.zip
+          dist/MandelbrotExplorer-0.7.0-windows-x64.tar.gz
+          dist/SHA256SUMS-windows.txt

@@ -1,0 +1,13 @@
+MandelbrotExplorer 0.7.0 — macOS arm64
+=======================================
+
+Requires Homebrew OpenCV at runtime:
+    brew install opencv
+
+Run:
+    ./bin/MandelbrotExplorer --help
+    ./bin/MandelbrotExplorer -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
+
+This build is CPU-only. Vulkan on macOS requires a source build with MoltenVK.
+The C ABI/video libraries, headers, and CMake package files are under lib/,
+include/, and lib/cmake/. Third-party notices: THIRD_PARTY_NOTICES.txt.
