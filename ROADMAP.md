@@ -17,7 +17,7 @@ wheel 与现有 CI 不受影响。
 - **0.7 范围决定**：double-single、扰动理论/系列近似与渐进细化移到 0.8；0.7 的 wheel 带 Vulkan
   （Linux/Windows，macOS wheel 仍为 CPU）；CI 只做软件 Vulkan（lavapipe）+ CUDA 编译验证，不包含
   真实 GPU。
-- CI 全绿：Linux x64/ARM64（gcc/clang，含 ASan/UBSan 与行覆盖率门槛 90%）、Windows MSVC、
+- CI 全绿：Linux x64/ARM64（gcc/clang，含 ASan/UBSan 与覆盖率报告，不设硬门槛）、Windows MSVC、
   macOS arm64（`macos-15`，`macos-14` 已退役）；`v*` tag 自动构建 wheel、创建 Release 并发布 PyPI。
 - 加性演进机制已就位：`struct_size`、`SOVERSION`、语义化版本政策（见 README「公开 API 与版本策略」）。
 

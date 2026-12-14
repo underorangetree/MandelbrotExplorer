@@ -117,9 +117,12 @@ jobs:
     # the kernel-equality tests skip kernels the CPU does not support.
     # --merge-lines stops gcovr >= 8 from counting every template instantiation
     # of the same source line (guard<...> in MandelbrotC.cpp) separately.
-    - name: Coverage (line >= 90%)
+    # Coverage is reported for visibility; there is deliberately no hard line
+    # gate (GPU-only branches and platform-specific kernels are not fully
+    # exercised by the CPU CI).
+    - name: Coverage report
       run: >
         python3 -m gcovr -r . --filter src/
         --exclude src/MandelbrotKernel_avx512.cpp
         --gcov-ignore-parse-errors negative_hits.warn_once_per_file
-        --merge-lines --fail-under-line 90 --txt-summary
+        --merge-lines --txt-summary

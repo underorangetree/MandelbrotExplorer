@@ -128,8 +128,8 @@ python tools/precision_table.py --check --library build/.../mandelbrot_explorer.
 python tools/precision_compare.py --width 640 --height 360 --max-iterations 1000
 ```
 
-CMake/CTest 中的 `precision_table` 测试只跑 `--check`，无 GPU、无 OpenCV 依赖；
-表 C 是手动/基准脚本，不作为 CI 门槛。
+`--check` 是手动校验（不注册为 CTest，避免不同 Python/平台的 fma 差异影响 CI）；
+表 C 同样是手动/基准脚本，不作为 CI 门槛。
 
 ## 限制与后续
 

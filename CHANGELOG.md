@@ -36,8 +36,8 @@
 - 显存受限时的行带分块渲染：后端可通过 `RenderBackend::tile_rows` 把一帧拆成多个行带，
   框架自动按带上传/调度/回读；某个带失败时整帧回退 CPU，避免大分辨率整帧分配失败。
 - 新增精度/深度文档：`docs/precision.md` 给出 FP32/FP64 在不同中心量级与分辨率下的坐标 ULP
-  上限、默认动画的运行时 ULP 间距与 f32/f64 实测差异；`tools/precision_table.py` 生成表格并
-  通过 `precision_table` CTest 校验 float32 值与库的 `float32_min_step_ulps` 一致，
+  上限、默认动画的运行时 ULP 间距与 f32/f64 实测差异；`tools/precision_table.py` 生成表格，
+  `--check` 可手动校验 float32 值与库的 `float32_min_step_ulps` 一致（不设为 CI 硬门槛），
   `tools/precision_compare.py` 用于手动实测。
 - CPU float32 计算选项：CLI `--precision float32`（默认 `float64`）。所有架构内核
   （scalar / AVX2 / AVX-512 / NEON）都新增 float32 入口，SIMD 每次迭代处理两倍像素；
