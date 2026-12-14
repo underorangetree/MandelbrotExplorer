@@ -192,6 +192,8 @@ MandelbrotExplorer --backend vulkan --precision float32 -o vulkan.mp4
 - GPU 渲染失败（device lost、驱动错误等）时，该后端会被禁用并自动回退 CPU，CLI 只警告一次；
   C ABI 可用 `mb_backend_failed`/`mb_backend_error` 查询，Python 对应 `backend_failed`/
   `backend_error`。重新调用 `mb_set_backend`/`set_backend` 才会重试 GPU。
+- **CI 边界**：CI 不包含真实 GPU。Vulkan 只跑 Mesa lavapipe 软件渲染，CUDA 只做编译/C ABI 验证；
+  device lost、真实 CUDA 执行与性能基线需在本地或自建 GPU runner 上验证。
 - CPU+GPU 混合调度尚未实现；Vulkan 需要 Vulkan 1.2 与 `storageBuffer8BitAccess`，CUDA 需要
   NVIDIA 驱动。不满足时显式 GPU 后端返回退出码/`MB_GPU_UNAVAILABLE`。
 
@@ -309,8 +311,10 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 - 消费级 GPU 的 FP64 吞吐通常远低于 FP32（实测比例因卡而异）；`--backend auto` 会在比例低于
   1/8 时回退 CPU，显式 GPU float64 会打印警告但仍尊重选择。
 - 视频导出依赖 OpenCV 的编码后端；`--quality` 是否生效由具体编码器决定。
-- Python wheel：Linux 需要 glibc >= 2.28（manylinux_2_28），macOS wheel 为 arm64 且 macOS 版本
-  要求与构建 runner 一致（当前为 14+）；其余平台从源码构建。
+- Python wheel：Linux 需要 glibc >= 2.28（manylinux_2_28）；Linux/Windows wheel 从 0.7.0 起自带
+  Vulkan 后端（Linux 由 auditwheel 打包 loader，Windows 随包 `vulkan-1.dll`），但仍然需要可用的
+  GPU 驱动/ICD；wheel 不含 CUDA（需源码构建 + nvcc）；macOS wheel 为 arm64、CPU-only，GPU 需源码
+  构建 + MoltenVK；其余平台从源码构建。
 - 尚未实现 2x 帧复用等进一步优化（见 ROADMAP）。
 
 ## 架构简介
@@ -332,5 +336,6 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 第三方依赖：[OpenCV](https://opencv.org/)（Apache-2.0 许可证），发布二进制时请一并保留其许可声明。
 可选 GPU 后端使用 Vulkan Headers/Loader（Apache-2.0）；`glslang` 仅在重新生成 SPIR-V 时需要。
 CUDA 后端构建时需要 NVIDIA CUDA Toolkit（遵循 NVIDIA 的许可），运行期只需要 NVIDIA 驱动。
+Python wheel 内含 `THIRD_PARTY_NOTICES.txt`（Vulkan loader 的 Apache-2.0 文本）。
 
 变更记录见 [CHANGELOG.md](CHANGELOG.md)，通往 1.0 的计划见 [ROADMAP.md](ROADMAP.md)。

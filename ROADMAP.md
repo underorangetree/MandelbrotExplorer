@@ -4,41 +4,49 @@
 GPU 加速（CPU 预览、GPU 实时渲染）**。GUI 与 GPU 都是可选组件：核心库保持零依赖，headless、Python
 wheel 与现有 CI 不受影响。
 
-## 当前状态（2026-12-13）
+## 当前状态（2026-12-14）
 
 - `v0.6.0` 已发布：GitHub Release + PyPI（`mandelbrot-explorer`，Trusted Publishing）；CLI、C ABI
   共享库、视频 API、Python 绑定、自定义视角、CMake 包与 CPack 均已就绪。
 - CPU 新增 float32 内层计算选项（`--precision float32`），全部架构内核提供 float32 入口。
-- 里程碑 A 已开始：可选 Vulkan compute 与 CUDA compute 后端（`MANDELBROT_EXPLORER_WITH_GPU` /
+- 里程碑 A 已基本完成：可选 Vulkan compute 与 CUDA compute 后端（`MANDELBROT_EXPLORER_WITH_GPU` /
   `MANDELBROT_EXPLORER_WITH_CUDA`，默认 OFF）、CLI/C ABI/Python 后端选择、float32/float64 内核、
-  设备选择/回退、FP64 实测警告、GPU 失败后禁用并回退 CPU、软件 Vulkan/CUDA 编译 CI 与
-  `gpu_backend`/`cli_vulkan`/`cli_cuda` 测试。混合 CPU+GPU 调度、多 GPU、精度/深度对照表与
-  自动化性能门槛尚未完成。
+  设备选择/回退、FP64 实测警告、GPU 失败后禁用并回退 CPU、float32 坐标 ULP 诊断、软件 Vulkan/CUDA
+  编译 CI 与 `gpu_backend`/`cli_vulkan`/`cli_cuda` 测试。
+- **0.7 范围决定**：double-single、扰动理论/系列近似与渐进细化移到 0.8；0.7 的 wheel 带 Vulkan
+  （Linux/Windows，macOS wheel 仍为 CPU）；CI 只做软件 Vulkan（lavapipe）+ CUDA 编译验证，不包含
+  真实 GPU。
 - CI 全绿：Linux x64/ARM64（gcc/clang，含 ASan/UBSan 与行覆盖率门槛 90%）、Windows MSVC、
-  macOS arm64；`v*` tag 自动构建 wheel、创建 Release 并发布 PyPI。
+  macOS arm64（`macos-15`，`macos-14` 已退役）；`v*` tag 自动构建 wheel、创建 Release 并发布 PyPI。
 - 加性演进机制已就位：`struct_size`、`SOVERSION`、语义化版本政策（见 README「公开 API 与版本策略」）。
 
 ## 里程碑 A：GPU 后端（0.7）
 
 目标：可选的 GPU 渲染后端，结果与 CPU 内核一致、可自动回退。
 
-- [ ] 选型与依赖策略：以 **Vulkan compute** 为主（Windows/Linux/macOS，经 MoltenVK），CUDA 作为
+- [x] 选型与依赖策略：以 **Vulkan compute** 为主（Windows/Linux/macOS，经 MoltenVK），CUDA 作为
       可选后端；运行时动态加载，无驱动/设备时回退 CPU，不新增硬依赖（保持核心零依赖与 wheel 可导入）；
       CMake 沿用现有模式加 `MANDELBROT_EXPLORER_WITH_GPU` / `MANDELBROT_EXPLORER_WITH_CUDA`（默认关）
-- [ ] 精度：FP64 或 double-single 仿真 + 渐进细化；深缩放与 CPU 内核逐位/容差对比；设备能力不足时
-      明确降级（实时预览可 FP32，导出走 FP64/扰动）
-- [ ] 精度/深度对照表（文档）：各后端（FP32 / FP64 / double-single / 扰动）在什么缩放范围内保持准确，
-      作为"实时预览深度上限"与降级策略的依据
+- [x] 精度（0.7 范围）：FP64 与 FP32 内核、与 CPU 内核的逐位/容差对比、设备能力不足时的明确警告、
+      `auto` 的 FP64 实测回退、float32 坐标 ULP 诊断（0 = 塌缩，< 2 = 严重量化）。
+      double-single、扰动理论/系列近似与渐进细化移至 0.8
+- [ ] 精度/深度对照表（文档）：0.7 先覆盖 FP32 / FP64 在各缩放范围、分辨率与中心坐标下的可靠性，
+      作为"实时预览深度上限"与降级策略的依据；0.8 随 double-single / 扰动一起扩展
 - [x] 接口（全部加性）：CLI `--backend cpu|gpu|vulkan|cuda|auto`（`--kernel` 保留）、C ABI 扩展、Python 参数
-- [ ] 渲染目标抽象：CPU/GPU/预览共用同一帧目标与调度接口（泛化 `FrameTargets`），避免多套渲染路径
-- [ ] 多 GPU 设备选择；显存受限时的分块渲染
+- [x] 渲染目标抽象：CPU/GPU 共用 `FrameTargets`/`FrameJob`/`RenderBackend`；预览调度与渐进细化随 0.8
+- [ ] 多 GPU 设备选择：目前仅 `MB_GPU_DEVICE` / `MB_CUDA_DEVICE` 环境变量，需要 CLI/C ABI/Python 参数
+- [ ] 显存受限时的分块/行带渲染（目前整帧分配，失败时整体回退 CPU）
 - [x] 健壮性：device lost/驱动错误 → 禁用 GPU、回退 CPU 并提示一次（C ABI/Python 可查询原因）
 - [x] 测试与基准：无 GPU 时跳过（沿用 exit 3 机制）；CI 用软件 Vulkan（lavapipe）跑功能冒烟、
-  CUDA 编译 job；GPU/CPU 一致性基准；benchmark smoke 输出性能基线（自动门槛后续）
-- [ ] （可选，延后）扰动理论 + 系列近似，支撑深缩放的实时预览与导出
+      CUDA 编译 job；GPU/CPU 一致性基准；benchmark smoke 输出性能基线
+      （**CI 边界**：不包含真实 GPU、device lost、真实 CUDA 执行或性能门槛，详见 README/AGENTS）
+- [x] Python wheel 带 Vulkan：Linux（manylinux，auditwheel 打包 loader）与 Windows（随包 `vulkan-1.dll`），
+      macOS wheel 保持 CPU-only（GPU 需源码构建 + MoltenVK）
 
-## 里程碑 B：预览与实时渲染（0.7 - 0.8）
+## 里程碑 B：预览、实时渲染与深缩放精度（0.8）
 
+- [ ] double-single 仿真（两个 FP32，约 48 位）与 double-double 参考轨道，用于消费级 GPU 的精度折中
+- [ ] 扰动理论 + 系列近似：高精度参考轨道、glitch 检测与 rebasing、BLA，支撑超深缩放
 - [ ] 渐进细化渲染路径：低分辨率草稿 → 逐级细化，支持随时取消/更换视角（复用现有取消机制）
 - [ ] CPU 预览：窗口内观看缩放动画，可暂停/继续/跳转
 - [ ] GPU 实时渲染：交互帧率下的平移/缩放（受精度限制的深度上限；超出时提示或切 CPU 精细渲染）
@@ -46,7 +54,7 @@ wheel 与现有 CI 不受影响。
 - [ ] 性能 HUD：帧率、单帧耗时、后端与设备信息
 - [ ] GUI / CLI / 库共用同一份配置结构（单一来源，避免行为漂移）
 
-## 里程碑 C：GUI（0.8 - 0.9）
+## 里程碑 C：GUI（0.9）
 
 - [ ] 框架选型：建议 **Dear ImGui + GLFW**（轻量、跨平台、可直接复用 GPU 上下文显示纹理）；
       备选 Qt（重）、OpenCV highgui（仅做最小原型）；CMake 加 `MANDELBROT_EXPLORER_WITH_GUI`（默认关）
@@ -58,6 +66,17 @@ wheel 与现有 CI 不受影响。
       （可选）Windows 安装器（NSIS/WiX）
 - [ ] 测试：GUI 逻辑与渲染解耦，CI 仅编译 + headless 冒烟，人工验收清单
 - [ ] （可选）中英双语界面
+
+## 0.7 发布条件
+
+- [ ] 版本升到 `0.7.0`：`CMakeLists.txt`、Python `__version__`、`CHANGELOG` 与 tag 一致
+- [x] wheel 带 Vulkan：Linux/Windows 构建启用 `MANDELBROT_EXPLORER_WITH_GPU=ON` 并打包 loader；
+      macOS wheel 明确为 CPU-only
+- [ ] 多 GPU 设备参数与显存分块
+- [ ] 精度/深度对照表（FP32/FP64）
+- [x] CI 边界写入 README/AGENTS：只做软件 Vulkan + 编译验证，真实 GPU 由手动/自建 runner 验证
+- [ ] 全平台 CI 绿灯后由 tag 触发 Release + PyPI
+
 
 ## 其他 1.0 前可做（加性）
 

@@ -34,4 +34,4 @@ version = {attr = "mandelbrot_explorer.__version__"}
 # The native libraries are not built by pip: stage them with
 # bindings/python/stage_libraries.py before building a wheel.
 [tool.setuptools.package-data]
-mandelbrot_explorer = ["*.dll", "*.so", "*.so.*", "*.dylib"]
+mandelbrot_explorer = ["*.dll", "*.so", "*.so.*", "*.dylib", "THIRD_PARTY_NOTICES.txt"]

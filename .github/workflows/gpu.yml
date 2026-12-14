@@ -1,5 +1,9 @@
 name: GPU backends
 
+# CI has no GPU: Vulkan is exercised on Mesa lavapipe (software rendering) and
+# CUDA is compile-only (no device attached; gpu_tests skips). Real devices,
+# device-lost handling and performance baselines are manual/self-hosted checks.
+
 on:
   push:
     branches: [ "main" ]

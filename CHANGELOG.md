@@ -27,6 +27,9 @@
 - GPU 失败处理：device lost/驱动错误时后端被禁用并立即回退 CPU，避免每帧重复失败；CLI 只警告
   一次，C ABI 新增 `mb_backend_failed`/`mb_backend_error`，Python 对应 `backend_failed`/
   `backend_error`。重新调用 `mb_set_backend`/`set_backend` 才会重试 GPU。
+- Python wheel 带 Vulkan：Linux（manylinux，auditwheel 打包 Vulkan loader）与 Windows
+  （随包 `vulkan-1.dll`）的 wheel 从 0.7.0 起包含 Vulkan 后端；没有可用驱动/ICD 时 `auto`
+  仍回退 CPU。macOS wheel 保持 CPU-only，GPU 需源码构建 + MoltenVK。
 - CPU float32 计算选项：CLI `--precision float32`（默认 `float64`）。所有架构内核
   （scalar / AVX2 / AVX-512 / NEON）都新增 float32 入口，SIMD 每次迭代处理两倍像素；
   C ABI 新增 `mb_set_precision` / `mb_get_precision` 与 `mb_render_params.precision`

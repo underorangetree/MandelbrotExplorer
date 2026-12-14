@@ -9,12 +9,15 @@ Run this after a normal CMake build, then build/install the wheel:
     python -m build --wheel bindings/python --outdir dist
 
 The video library is optional (it depends on OpenCV) and is only staged when
-``--video`` is given. ``--clean`` removes previously staged libraries instead.
+``--video`` is given. ``--vulkan`` stages the Vulkan loader (``vulkan-1.dll``)
+next to the core library on Windows so a Vulkan-enabled wheel can load without
+a system-wide loader. ``--clean`` removes previously staged libraries.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -24,12 +27,34 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _CORE_STEM = "mandelbrot_explorer"
 _VIDEO_STEM = "mandelbrot_explorer_video"
+_VULKAN_LOADER = "vulkan-1.dll"
+
+# Only the canonical loadable names are staged; versioned CMake outputs such as
+# libmandelbrot_explorer.so.0.6.0 are redundant and would bloat the wheel.
+_CORE_NAMES = {"mandelbrot_explorer.dll",
+               "libmandelbrot_explorer.so",
+               "libmandelbrot_explorer.dylib"}
+_VIDEO_NAMES = {"mandelbrot_explorer_video.dll",
+                "libmandelbrot_explorer_video.so",
+                "libmandelbrot_explorer_video.dylib"}
+
+if sys.platform == "win32":
+    _HOST_SUFFIX = ".dll"
+elif sys.platform == "darwin":
+    _HOST_SUFFIX = ".dylib"
+else:
+    _HOST_SUFFIX = ".so"
 
 
 def _is_library(name: str, stem: str) -> bool:
-    if not (name.startswith(stem) or name.startswith("lib" + stem)):
-        return False
-    if stem == _CORE_STEM and "_video" in name:
+    names = _CORE_NAMES if stem == _CORE_STEM else _VIDEO_NAMES
+    return name in names and name.endswith(_HOST_SUFFIX)
+
+
+def _is_staged_file(name: str) -> bool:
+    if name == _VULKAN_LOADER:
+        return True
+    if "mandelbrot_explorer" not in name:
         return False
     return name.endswith((".dll", ".dylib")) or ".so" in name
 
@@ -55,12 +80,32 @@ def _newest_by_name(paths: list[Path]) -> dict[str, Path]:
     return newest
 
 
+def _find_vulkan_loader(build_dir: Path) -> Path | None:
+    candidates: list[Path] = []
+    sdk = os.environ.get("VULKAN_SDK")
+    if sdk:
+        candidates += [Path(sdk) / "Bin" / _VULKAN_LOADER,
+                       Path(sdk) / "bin" / _VULKAN_LOADER]
+    vcpkg = os.environ.get("VCPKG_INSTALLATION_ROOT") or os.environ.get("VCPKG_ROOT")
+    if vcpkg:
+        installed = Path(vcpkg) / "installed"
+        candidates += [installed / "x64-windows" / "bin" / _VULKAN_LOADER,
+                       installed / "x64-windows" / "debug" / "bin" / _VULKAN_LOADER]
+    candidates += [path for path in build_dir.rglob(_VULKAN_LOADER) if path.is_file()]
+    candidates = [path for path in candidates if path.is_file()]
+    if not candidates:
+        return None
+    # Prefer a release loader over vcpkg's debug copy.
+    release = [path for path in candidates if "debug" not in path.parts]
+    return max(release or candidates, key=lambda path: path.stat().st_mtime)
+
+
 def _clean() -> int:
     removed = 0
     for library in PACKAGE_DIR.iterdir():
         if not library.is_file():
             continue
-        if _is_library(library.name, _CORE_STEM) or _is_library(library.name, _VIDEO_STEM):
+        if _is_staged_file(library.name):
             library.unlink()
             print("removed", library.name)
             removed += 1
@@ -76,6 +121,8 @@ def main() -> int:
     parser.add_argument("--config", help="only look inside this configuration directory (e.g. Release)")
     parser.add_argument("--video", action="store_true",
                         help="also stage the optional OpenCV-based video library")
+    parser.add_argument("--vulkan", action="store_true",
+                        help="also stage the Vulkan loader (vulkan-1.dll) if present")
     parser.add_argument("--clean", action="store_true",
                         help="remove previously staged libraries instead of copying")
     args = parser.parse_args()
@@ -103,6 +150,14 @@ def main() -> int:
     if staged == 0:
         print(f"no libraries found under {build_dir}", file=sys.stderr)
         return 1
+    if args.vulkan:
+        loader = _find_vulkan_loader(build_dir)
+        if loader is None:
+            print("Vulkan loader (vulkan-1.dll) not found; pass VULKAN_SDK or build with vcpkg",
+                  file=sys.stderr)
+            return 1
+        shutil.copy2(loader, PACKAGE_DIR / _VULKAN_LOADER)
+        print(f"staged {_VULKAN_LOADER} <- {loader}")
     return 0
 
 

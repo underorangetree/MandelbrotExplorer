@@ -30,15 +30,17 @@ jobs:
     - uses: actions/checkout@v6
 
     # Built inside the manylinux image so the wheel keeps a low glibc
-    # requirement; the script also runs auditwheel.
+    # requirement; the script also runs auditwheel. The container runs as root
+    # only to install the Vulkan headers/loader; files are chowned back before
+    # the next step.
     - name: Build the wheel inside manylinux
       run: |
         docker run --rm \
           -v "$PWD:/work" -w /work \
           -e HOME=/tmp \
-          -u "$(id -u):$(id -g)" \
+          -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
           quay.io/pypa/manylinux_2_28_x86_64 \
-          bash /work/bindings/python/manylinux_build.sh dist
+          bash -c 'yum install -y vulkan-devel && bash /work/bindings/python/manylinux_build.sh dist && chown -R "$HOST_UID:$HOST_GID" /work'
 
     - uses: actions/setup-python@v5
       with:
@@ -72,14 +74,44 @@ jobs:
       with:
         python-version: "3.12"
 
+    # Windows wheels bundle the Vulkan backend; macOS wheels stay CPU-only
+    # (Vulkan on macOS needs MoltenVK and a source build).
+    - name: Install Vulkan headers and loader (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+        if (-not $vcpkg) { $vcpkg = "C:\vcpkg" }
+        "VCPKG_INSTALLATION_ROOT=$vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Append
+        & "$vcpkg\vcpkg.exe" install vulkan-loader:x64-windows --clean-after-build
+        if ($LASTEXITCODE -ne 0) { throw "vcpkg install vulkan-loader failed" }
+
     # The core library has no OpenCV dependency, so the wheel job can skip it.
-    - name: Configure (core only)
-      run: cmake -S . -B build-wheel -DMANDELBROT_EXPLORER_WITH_VIDEO=OFF -DCMAKE_BUILD_TYPE=Release
+    - name: Configure (core only, Windows with Vulkan)
+      if: runner.os == 'Windows'
+      run: >
+        cmake -S . -B build-wheel
+        -DMANDELBROT_EXPLORER_WITH_VIDEO=OFF
+        -DMANDELBROT_EXPLORER_WITH_GPU=ON
+        -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+        -DCMAKE_BUILD_TYPE=Release
+
+    - name: Configure (core only, macOS CPU-only)
+      if: runner.os != 'Windows'
+      run: >
+        cmake -S . -B build-wheel
+        -DMANDELBROT_EXPLORER_WITH_VIDEO=OFF
+        -DCMAKE_BUILD_TYPE=Release
 
     - name: Build the core shared library
       run: cmake --build build-wheel --config Release --target mandelbrot_explorer
 
-    - name: Stage the native library into the package
+    - name: Stage the native library into the package (Windows, with Vulkan loader)
+      if: runner.os == 'Windows'
+      run: python bindings/python/stage_libraries.py --build-dir build-wheel --vulkan
+
+    - name: Stage the native library into the package (macOS, CPU-only)
+      if: runner.os != 'Windows'
       run: python bindings/python/stage_libraries.py --build-dir build-wheel
 
     - name: Build the wheel
@@ -96,6 +128,10 @@ jobs:
       run: |
         python -m pip install --find-links dist mandelbrot-explorer
         python -c "import mandelbrot_explorer as me; colors = me.render_frame(160, 90, max_iterations=32); assert colors.shape == (90, 160, 3), colors.shape; print('wheel OK', me.__version__)"
+
+    - name: Check the bundled Vulkan loader (Windows)
+      if: runner.os == 'Windows'
+      run: python -c "import pathlib, mandelbrot_explorer as me; lib = pathlib.Path(me.load_library()); loader = lib.parent / 'vulkan-1.dll'; assert loader.exists(), loader; print('bundled', loader)"
 
     - uses: actions/upload-artifact@v4
       with:

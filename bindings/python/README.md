@@ -17,6 +17,10 @@ pip install mandelbrot-explorer                 # 从 PyPI 安装（0.6.0 起）
 pip install mandelbrot_explorer-*-py3-none-*.whl
 ```
 
+从 0.7.0 起，Linux 与 Windows 的 wheel 包含 Vulkan 后端：Linux 由 auditwheel 把 Vulkan loader
+打包进 wheel，Windows 随包 `vulkan-1.dll`。没有可用 GPU 驱动/ICD 时 `backend="auto"` 仍回退 CPU；
+wheel 不包含 CUDA（需源码构建 + nvcc）；macOS wheel 为 CPU-only（GPU 需要源码构建并安装 MoltenVK）。
+
 wheel 不包含 OpenCV 版的视频库；`write_video` 需要另行构建 `mandelbrot_explorer_video` 并用环境变量
 `MANDELBROT_EXPLORER_VIDEO_LIBRARY` 指向它（见第 4、5 节）。
 
@@ -62,7 +66,8 @@ GPU 后端默认不启用：`Mandelbrot(..., backend="gpu"|"vulkan"|"cuda"|"auto
 `m.float32_min_step_ulps` 返回当前视角相邻 float32 坐标的 ULP 间距（0 表示已塌缩，小于约 2
 表示量化明显）。如果渲染中 GPU 失败，`m.backend_failed` 变为 True、`m.backend` 回退到
 `"cpu"`，原因见 `m.backend_error`；再次调用 `set_backend()` 才会重试 GPU。需要构建时启用
-`MANDELBROT_EXPLORER_WITH_GPU` / `MANDELBROT_EXPLORER_WITH_CUDA`。
+`MANDELBROT_EXPLORER_WITH_GPU` / `MANDELBROT_EXPLORER_WITH_CUDA`；Linux/Windows 的 0.7.0+
+wheel 已包含 Vulkan，macOS wheel 仍为 CPU-only。
 
 一次调用（不需要 context）：
 

@@ -5,14 +5,19 @@
 # the manylinux image keeps the glibc requirement low, so the wheel installs on
 # much older distributions than one built on a recent host.
 #
-# Run it through docker; the repository root must be mounted at /work and the
-# UID mapping keeps the generated files owned by the caller:
+# Run it through docker; the repository root must be mounted at /work. The
+# container installs the Vulkan headers/loader as root, builds, and chowns the
+# generated files back to the caller:
 #
 #   docker run --rm -v "$PWD:/work" -w /work -e HOME=/tmp \
-#       -u "$(id -u):$(id -g)" quay.io/pypa/manylinux_2_28_x86_64 \
-#       bash /work/bindings/python/manylinux_build.sh dist
+#       -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+#       quay.io/pypa/manylinux_2_28_x86_64 \
+#       bash -c 'yum install -y vulkan-devel && \
+#                bash /work/bindings/python/manylinux_build.sh dist && \
+#                chown -R "$HOST_UID:$HOST_GID" /work'
 #
 # The wheel is written to <outdir> (default: dist) inside the repository.
+# Set MANDELBROT_WHEEL_WITH_GPU=OFF to build a CPU-only wheel (no Vulkan).
 set -euo pipefail
 
 OUTDIR=${1:-dist}
@@ -31,11 +36,27 @@ if [ -z "$PYTHON" ]; then
 fi
 echo "using $("$PYTHON" --version) at $PYTHON"
 
+rm -rf build-manylinux bindings/python/build "$OUTDIR"
+"$PYTHON" bindings/python/stage_libraries.py --clean
+
 "$PYTHON" -m pip install --quiet --user cmake build wheel auditwheel patchelf
 export PATH="$HOME/.local/bin:$PATH"
 
-cmake -S . -B build-manylinux -DMANDELBROT_EXPLORER_WITH_VIDEO=OFF -DCMAKE_BUILD_TYPE=Release
+# The official wheel includes the Vulkan backend; the loader is bundled by
+# auditwheel. Set MANDELBROT_WHEEL_WITH_GPU=OFF for a CPU-only wheel (the
+# Vulkan headers/loader are then not required).
+WHEEL_WITH_GPU=${MANDELBROT_WHEEL_WITH_GPU:-ON}
+
+cmake -S . -B build-manylinux -DMANDELBROT_EXPLORER_WITH_VIDEO=OFF \
+    -DMANDELBROT_EXPLORER_WITH_GPU="$WHEEL_WITH_GPU" -DCMAKE_BUILD_TYPE=Release
 cmake --build build-manylinux -j"$(nproc)" --target mandelbrot_explorer
+
+if [ "$WHEEL_WITH_GPU" = "ON" ]; then
+    if ! readelf -d build-manylinux/libmandelbrot_explorer.so | grep -q "libvulkan.so.1"; then
+        echo "the Vulkan backend was not linked into the core library" >&2
+        exit 1
+    fi
+fi
 
 "$PYTHON" bindings/python/stage_libraries.py --build-dir build-manylinux
 "$PYTHON" -m build --wheel bindings/python --outdir build-manylinux/dist
@@ -44,6 +65,20 @@ cmake --build build-manylinux -j"$(nproc)" --target mandelbrot_explorer
 auditwheel repair build-manylinux/dist/*.whl -w build-manylinux/repaired
 mkdir -p "$OUTDIR"
 cp build-manylinux/repaired/*.whl "$OUTDIR/"
+
+if [ "$WHEEL_WITH_GPU" = "ON" ]; then
+    "$PYTHON" - "$OUTDIR"/*.whl <<'PY'
+import sys
+import zipfile
+
+for path in sys.argv[1:]:
+    names = zipfile.ZipFile(path).namelist()
+    if not any("libvulkan" in name for name in names):
+        sys.exit(f"{path} does not bundle the Vulkan loader")
+    print("bundled Vulkan loader in", path)
+PY
+fi
+
 "$PYTHON" bindings/python/stage_libraries.py --clean
 
 echo "manylinux wheel(s):"
