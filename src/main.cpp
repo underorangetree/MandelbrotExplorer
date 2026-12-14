@@ -138,6 +138,7 @@ static auto create_requested_backend(const std::string& requested,
 static auto run(const RenderConfig& config, double progress_update_interval) -> int {
     std::signal(SIGINT, sigint_handler);
     Mandelbrot mandelbrot(config.width, config.height, config.max_iterations, config.threads);
+    mandelbrot.set_gpu_perturbation_enabled(config.gpu_bla);
     if (config.kernel != "auto" && !mandelbrot.set_kernel(config.kernel.c_str())) {
         std::cerr << "Requested kernel '" << config.kernel << "' is not available on this CPU/build.\n";
         return static_cast<int>(ExitStatus::InvalidArgument);

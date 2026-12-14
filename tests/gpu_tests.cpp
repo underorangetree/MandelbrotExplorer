@@ -132,6 +132,7 @@ auto test_perturbation_backend(RenderBackend& backend) -> bool {
         }
         CHECK(cpu.set_perturbation_kernel("bla-scalar"));
         CHECK(gpu.set_perturbation_kernel("bla"));
+        gpu.set_gpu_perturbation_enabled(true);
         gpu.set_backend(&backend);
         std::printf("BLA zoom %g:\n", zoom);
         const Frame reference = render(cpu, false, true);

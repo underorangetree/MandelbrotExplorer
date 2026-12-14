@@ -63,7 +63,11 @@ wheel 与现有 CI 不受影响。
 - [x] glitch 检测（`|Z+z|^2 < 1e-8 |Z|^2`）并回退直接 double（BLA 路径）；真正多参考 rebasing 未完成
 - [x] Vulkan GPU BLA：参考轨道/BLA 表上传、`mandelbrot_bla.comp`、`render_perturbation()`；
       lavapipe 下与 CPU 标量 BLA 逐像素一致（含行带）
-- [ ] 扰动完善：真正的多参考 rebasing、独立多项式级数近似、CUDA BLA、真实 GPU BLA 基准；
+- [x] CUDA GPU BLA：`mandelbrot_bla_f64`、PTX 嵌入、驱动 API 缓冲；RTX 5060 下与 CPU
+      标量 BLA 逐像素一致（含行带）
+- [x] GPU BLA 实测：RTX 5060 上 1080p/4K 的 `c=i` 边界视角 CPU BLA 仍更快，因此
+      GPU BLA 设为显式 opt-in（`--gpu-bla`）
+- [ ] 扰动完善：真正的多参考 rebasing、独立多项式级数近似、更多 GPU 视角/8K 基准；
       double-double/高精度偏移以突破当前约 1e30 的 double 偏移上限
 - [ ] 渐进细化渲染路径：低分辨率草稿 → 逐级细化，支持随时取消/更换视角（复用现有取消机制）
 - [ ] CPU 预览：窗口内观看缩放动画，可暂停/继续/跳转
@@ -102,7 +106,7 @@ wheel 与现有 CI 不受影响。
 - [ ] 版本升到 `0.8.0`：`CMakeLists.txt`、Python `__version__`、`CHANGELOG`
 - [x] 高精度中心输入、`mpfr_float` 参考轨道与 SIMD BLA 扰动路径可复现（`high_precision` 测试）
 - [x] BLA 表与 glitch 检测接入（默认长迭代视角），相对 MPFR 边界视角 serious=0
-- [ ] 真正的多参考 rebasing、独立多项式 SA、CUDA BLA，以及 double-single 一致性/精度测试
+- [ ] 真正的多参考 rebasing、独立多项式 SA、GPU BLA 自动策略，以及 double-single 一致性/精度测试
 - [ ] 渐进细化、CPU 预览与 GPU 实时渲染可取消/切换视角，并在真实 GPU 上完成人工验收
 - [ ] 全平台 CI 绿灯后打 `v0.8.0` tag，复用现有 wheel + GPU 应用包 + Release/PyPI 流程
 

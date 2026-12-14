@@ -125,7 +125,8 @@ void print_usage(const char* program) {
               << "  --perturbation-threshold <ulps>\n"
               << "                         Switch to perturbation below this float64/float32 ULP spacing\n"
               << "                         when a high-precision orbit is available (default: " << defaults.perturbation_threshold_ulps << ")\n"
-              << "  --force-direct         Disable high-precision/perturbation (timing/debug only)\n";
+              << "  --force-direct         Disable high-precision/perturbation (timing/debug only)\n"
+              << "  --gpu-bla              Use the GPU BLA path when the backend supports it (default: CPU BLA)\n";
 }
 
 } // namespace
@@ -324,6 +325,8 @@ auto parse_command_line(std::span<char* const> args, RenderConfig& config) -> st
             return ExitStatus::Success;
         } else if (arg == "--force-direct") {
             config.force_direct = true;
+        } else if (arg == "--gpu-bla") {
+            config.gpu_bla = true;
         } else if (arg == "-v" || arg == "--version") {
             print_version();
             return ExitStatus::Success;

@@ -24,6 +24,9 @@
 
 namespace {
 
+static_assert(sizeof(mandelbrot::BlaEntry) == 48,
+              "BlaEntry layout must match mandelbrot_bla_f64");
+
 using CuInit = CUresult (CUDAAPI*)(unsigned int);
 using CuDeviceGetCount = CUresult (CUDAAPI*)(int*);
 using CuDeviceGet = CUresult (CUDAAPI*)(CUdevice*, int);
@@ -209,6 +212,7 @@ struct CudaBackend::Impl {
     CUmodule module = nullptr;
     CUfunction function_f32 = nullptr;
     CUfunction function_f64 = nullptr;
+    CUfunction function_bla = nullptr;
 
     std::array<CUdeviceptr, buffer_count> buffers{};
     enum BufferIndex : int { r_buffer_index, i_buffer_index, color_buffer_index, iteration_buffer_index, color_map_buffer_index };
@@ -232,6 +236,30 @@ struct CudaBackend::Impl {
     int resource_width = 0;
     int resource_height = 0;
     int resource_max_iterations = 0;
+
+    CUdeviceptr bla_orbit_real = 0;
+    CUdeviceptr bla_orbit_imag = 0;
+    CUdeviceptr bla_entries = 0;
+    CUdeviceptr bla_offsets = 0;
+    CUdeviceptr bla_color = 0;
+    CUdeviceptr bla_iteration = 0;
+    CUdeviceptr bla_color_map = 0;
+    void* bla_download = nullptr;
+    std::size_t bla_download_size = 0;
+    std::size_t bla_orbit_real_size = 0;
+    std::size_t bla_orbit_imag_size = 0;
+    std::size_t bla_color_size = 0;
+    std::size_t bla_iteration_size = 0;
+    std::size_t bla_color_map_size = 0;
+    std::size_t bla_entries_size = 0;
+    std::size_t bla_offsets_size = 0;
+    std::vector<std::uint8_t> bla_readback;
+    bool bla_resources_ready = false;
+    int bla_width = 0;
+    int bla_height = 0;
+    int bla_max_iterations = 0;
+    int bla_reference_points = 0;
+    int bla_entry_count = 0;
 
     std::string device_name_text;
     std::string error;
@@ -364,16 +392,51 @@ struct CudaBackend::Impl {
         if (!check(api.module_get_function(&function_f32, module, "mandelbrot_f32"),
                    "cuModuleGetFunction(mandelbrot_f32)") ||
             !check(api.module_get_function(&function_f64, module, "mandelbrot_f64"),
-                   "cuModuleGetFunction(mandelbrot_f64)")) {
+                   "cuModuleGetFunction(mandelbrot_f64)") ||
+            !check(api.module_get_function(&function_bla, module, "mandelbrot_bla_f64"),
+                   "cuModuleGetFunction(mandelbrot_bla_f64)")) {
             return false;
         }
         return true;
+    }
+
+    auto destroy_bla_resources() -> void {
+        if (api.ctx_synchronize != nullptr) {
+            api.ctx_synchronize();
+        }
+        const auto release = [this](CUdeviceptr& buffer) {
+            if (buffer != 0 && api.mem_free != nullptr) {
+                api.mem_free(buffer);
+            }
+            buffer = 0;
+        };
+        release(bla_orbit_real);
+        release(bla_orbit_imag);
+        release(bla_entries);
+        release(bla_offsets);
+        release(bla_color);
+        release(bla_iteration);
+        release(bla_color_map);
+        if (bla_download != nullptr && api.mem_free_host != nullptr) {
+            api.mem_free_host(bla_download);
+        }
+        bla_download = nullptr;
+        bla_download_size = 0;
+        bla_orbit_real_size = 0;
+        bla_orbit_imag_size = 0;
+        bla_color_size = 0;
+        bla_iteration_size = 0;
+        bla_color_map_size = 0;
+        bla_entries_size = 0;
+        bla_offsets_size = 0;
+        bla_resources_ready = false;
     }
 
     auto destroy_resources() -> void {
         if (api.ctx_synchronize != nullptr) {
             api.ctx_synchronize();
         }
+        destroy_bla_resources();
         for (CUdeviceptr& buffer : buffers) {
             if (buffer != 0 && api.mem_free != nullptr) {
                 api.mem_free(buffer);
@@ -506,6 +569,198 @@ struct CudaBackend::Impl {
                 std::memcpy(target, source, static_cast<std::size_t>(job.width) * sizeof(std::int32_t));
             }
         }
+        return true;
+    }
+
+    auto ensure_bla_resources(const PerturbationFrameJob& job) -> bool {
+        if (context == nullptr || function_bla == nullptr) {
+            return set_error("CUDA BLA function is not initialized");
+        }
+        if (job.width <= 0 || job.height <= 0 || job.frame_height < job.height ||
+            job.first_row < 0 || job.first_row + job.height > job.frame_height ||
+            job.max_iterations <= 0 || job.reference_points < 2 ||
+            job.entry_count <= 0 || job.reference_real == nullptr ||
+            job.reference_imag == nullptr || job.entries == nullptr ||
+            job.entry_offsets == nullptr || job.color_map == nullptr) {
+            return set_error("invalid BLA frame job");
+        }
+        if (bla_resources_ready && bla_width == job.width && bla_height == job.frame_height &&
+            bla_max_iterations == job.max_iterations &&
+            bla_reference_points == job.reference_points &&
+            bla_entry_count == job.entry_count) {
+            return true;
+        }
+        destroy_bla_resources();
+        bla_width = job.width;
+        bla_height = job.frame_height;
+        bla_max_iterations = job.max_iterations;
+        bla_reference_points = job.reference_points;
+        bla_entry_count = job.entry_count;
+
+        const std::size_t width = static_cast<std::size_t>(job.width);
+        const std::size_t height = static_cast<std::size_t>(job.frame_height);
+        const std::size_t pixels = width * height;
+        if (pixels > std::numeric_limits<std::size_t>::max() / 4) {
+            return set_error("BLA frame is too large for CUDA buffers");
+        }
+        bla_orbit_real_size = static_cast<std::size_t>(job.reference_points) * sizeof(double);
+        bla_orbit_imag_size = bla_orbit_real_size;
+        bla_color_size = pixels * 3;
+        bla_iteration_size = pixels * 4;
+        bla_color_map_size = (static_cast<std::size_t>(job.max_iterations) + 1) * 4;
+        bla_entries_size = static_cast<std::size_t>(job.entry_count) * sizeof(mandelbrot::BlaEntry);
+        bla_offsets_size =
+            (static_cast<std::size_t>(job.reference_points) + 1) * sizeof(std::int32_t);
+        if (!allocate(bla_orbit_real, bla_orbit_real_size, "cuMemAlloc(BLA orbit real)") ||
+            !allocate(bla_orbit_imag, bla_orbit_imag_size, "cuMemAlloc(BLA orbit imag)") ||
+            !allocate(bla_entries, bla_entries_size, "cuMemAlloc(BLA entries)") ||
+            !allocate(bla_offsets, bla_offsets_size, "cuMemAlloc(BLA offsets)") ||
+            !allocate(bla_color, bla_color_size, "cuMemAlloc(BLA colors)") ||
+            !allocate(bla_iteration, bla_iteration_size, "cuMemAlloc(BLA iterations)") ||
+            !allocate(bla_color_map, bla_color_map_size, "cuMemAlloc(BLA color map)")) {
+            destroy_bla_resources();
+            return false;
+        }
+        bla_download_size = std::max(bla_color_size, bla_iteration_size);
+        if (!check(api.mem_host_alloc(&bla_download, bla_download_size, 0),
+                   "cuMemHostAlloc(BLA)")) {
+            destroy_bla_resources();
+            return false;
+        }
+        bla_readback.resize(bla_download_size);
+        bla_resources_ready = true;
+        return true;
+    }
+
+    auto upload_bla(const PerturbationFrameJob& job) -> bool {
+        if (!check(api.memcpy_h_to_d(bla_orbit_real, job.reference_real,
+                                     bla_orbit_real_size),
+                   "cuMemcpyHtoD(BLA orbit real)") ||
+            !check(api.memcpy_h_to_d(bla_orbit_imag, job.reference_imag,
+                                     bla_orbit_imag_size),
+                   "cuMemcpyHtoD(BLA orbit imag)") ||
+            !check(api.memcpy_h_to_d(bla_entries, job.entries, bla_entries_size),
+                   "cuMemcpyHtoD(BLA entries)") ||
+            !check(api.memcpy_h_to_d(bla_offsets, job.entry_offsets, bla_offsets_size),
+                   "cuMemcpyHtoD(BLA offsets)")) {
+            return false;
+        }
+        packed_color_map.resize(static_cast<std::size_t>(job.max_iterations) + 1);
+        for (int index = 0; index <= job.max_iterations; ++index) {
+            const std::array<std::uint8_t, 3>& color = job.color_map[index];
+            packed_color_map[static_cast<std::size_t>(index)] =
+                static_cast<std::uint32_t>(color[0]) |
+                (static_cast<std::uint32_t>(color[1]) << 8) |
+                (static_cast<std::uint32_t>(color[2]) << 16);
+        }
+        return check(api.memcpy_h_to_d(bla_color_map, packed_color_map.data(),
+                                       bla_color_map_size),
+                     "cuMemcpyHtoD(BLA color map)");
+    }
+
+    auto copy_bla_outputs(const PerturbationFrameJob& job) -> bool {
+        if (job.color != nullptr) {
+            const std::size_t band_color_size =
+                static_cast<std::size_t>(job.width) * static_cast<std::size_t>(job.height) * 3;
+            if (!check(api.memcpy_d_to_h(bla_download, bla_color, band_color_size),
+                       "cuMemcpyDtoH(BLA colors)")) {
+                return false;
+            }
+            std::memcpy(bla_readback.data(), bla_download, band_color_size);
+            for (int row = 0; row < job.height; ++row) {
+                std::uint8_t* target = job.color + static_cast<std::size_t>(row) * job.color_stride;
+                const std::uint8_t* source =
+                    bla_readback.data() + static_cast<std::size_t>(row) * job.width * 3;
+                std::memcpy(target, source, static_cast<std::size_t>(job.width) * 3);
+            }
+        }
+        if (job.iterations != nullptr) {
+            const std::size_t band_iteration_size =
+                static_cast<std::size_t>(job.width) * static_cast<std::size_t>(job.height) *
+                sizeof(std::int32_t);
+            if (!check(api.memcpy_d_to_h(bla_download, bla_iteration, band_iteration_size),
+                       "cuMemcpyDtoH(BLA iterations)")) {
+                return false;
+            }
+            std::memcpy(bla_readback.data(), bla_download, band_iteration_size);
+            for (int row = 0; row < job.height; ++row) {
+                std::uint8_t* target = reinterpret_cast<std::uint8_t*>(job.iterations) +
+                                       static_cast<std::size_t>(row) * job.iterations_stride;
+                const std::uint8_t* source = bla_readback.data() +
+                                             static_cast<std::size_t>(row) * job.width *
+                                             sizeof(std::int32_t);
+                std::memcpy(target, source,
+                            static_cast<std::size_t>(job.width) * sizeof(std::int32_t));
+            }
+        }
+        return true;
+    }
+
+    auto render_perturbation(const PerturbationFrameJob& job) -> bool {
+        using Clock = std::chrono::steady_clock;
+        auto last_mark = Clock::now();
+        const auto mark = [&](const char* label) {
+            if (!profile) {
+                return;
+            }
+            const auto now = Clock::now();
+            std::fprintf(stderr, "[cuda] %-10s %8.3f ms\n", label,
+                         std::chrono::duration<double, std::milli>(now - last_mark).count());
+            last_mark = now;
+        };
+        if (context == nullptr || function_bla == nullptr) {
+            return set_error("CUDA BLA function is not initialized");
+        }
+        if (job.cancelled != nullptr && job.cancelled->load(std::memory_order_relaxed)) {
+            return true;
+        }
+        if (!ensure_bla_resources(job)) {
+            return false;
+        }
+        mark("bla-res");
+        if (!upload_bla(job)) {
+            return false;
+        }
+        mark("bla-upload");
+
+        CUdeviceptr z_real = bla_orbit_real;
+        CUdeviceptr z_imag = bla_orbit_imag;
+        CUdeviceptr entries = bla_entries;
+        CUdeviceptr entry_offsets = bla_offsets;
+        CUdeviceptr color_map = bla_color_map;
+        CUdeviceptr colors = bla_color;
+        CUdeviceptr iterations = bla_iteration;
+        int width = job.width;
+        int height = job.height;
+        int frame_height = job.frame_height;
+        int first_row = job.first_row;
+        int max_iterations = job.max_iterations;
+        int reference_points = job.reference_points;
+        double center_low_real = job.center_low_real;
+        double center_low_imag = job.center_low_imag;
+        double delta = job.delta;
+        double glitch_g = 1e-8;
+        int write_mask = (job.iterations != nullptr ? 1 : 0) | (job.color != nullptr ? 2 : 0);
+        void* arguments[] = {
+            &z_real, &z_imag, &entries, &entry_offsets, &color_map, &colors, &iterations,
+            &width, &height, &frame_height, &first_row, &max_iterations, &reference_points,
+            &center_low_real, &center_low_imag, &delta, &glitch_g, &write_mask
+        };
+        const unsigned int grid_x =
+            (static_cast<unsigned int>(job.width) + workgroup_size - 1) / workgroup_size;
+        const unsigned int grid_y =
+            (static_cast<unsigned int>(job.height) + workgroup_size - 1) / workgroup_size;
+        if (!check(api.launch_kernel(function_bla, grid_x, grid_y, 1, workgroup_size,
+                                     workgroup_size, 1, 0, nullptr, arguments, nullptr),
+                   "cuLaunchKernel(mandelbrot_bla_f64)") ||
+            !check(api.ctx_synchronize(), "cuCtxSynchronize(BLA)")) {
+            return false;
+        }
+        mark("bla-gpu");
+        if (!copy_bla_outputs(job)) {
+            return false;
+        }
+        mark("bla-readback");
         return true;
     }
 
@@ -665,6 +920,14 @@ auto CudaBackend::create_with_error(int device_index, std::string& error) -> std
 
 auto CudaBackend::render(const FrameJob& job) -> bool {
     return impl_->render(job);
+}
+
+auto CudaBackend::supports_perturbation() const -> bool {
+    return impl_->function_bla != nullptr;
+}
+
+auto CudaBackend::render_perturbation(const PerturbationFrameJob& job) -> bool {
+    return impl_->render_perturbation(job);
 }
 
 auto CudaBackend::name() const -> const char* {

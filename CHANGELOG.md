@@ -28,7 +28,10 @@
   逐像素一致性验证。
 - Vulkan 后端新增 BLA 扰动管线：扁平化 BLA 表 CSR 上传、参考轨道上传、
   `mandelbrot_bla.comp`、`RenderBackend::render_perturbation()`，失败回退 CPU BLA；
-  lavapipe 下与 CPU 标量 BLA 逐像素一致（含行带）。CUDA BLA 尚未实现。
+  lavapipe 下与 CPU 标量 BLA 逐像素一致（含行带）。
+- CUDA 后端新增 `mandelbrot_bla_f64` BLA kernel、驱动 API 缓冲和 PTX 嵌入；
+  RTX 5060 下与 CPU 标量 BLA 逐像素一致（含行带）。GPU BLA 为显式 opt-in
+  （`--gpu-bla`）；1080p/4K 边界基准中 CPU BLA 仍更快，因此默认保持 CPU BLA。
 - BLA 路径新增 glitch 检测（`|Z+z|^2 < 1e-8 |Z|^2`）并回退直接 double；真正的多参考
   rebasing 仍待实现。
 - `--end-zoom` 上限提高到 `1e300`；极深缩放时 `animation_zoom` 使用 log 空间回退，避免

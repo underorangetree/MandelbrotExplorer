@@ -72,6 +72,7 @@ private:
     RenderBackend* backend_ = nullptr;
     bool backend_failed_ = false;
     bool perturbation_backend_failed_ = false;
+    bool gpu_perturbation_enabled_ = false;
     std::string backend_error_;
     std::shared_ptr<const mandelbrot::ReferenceOrbit> reference_orbit_;
     std::shared_ptr<const mandelbrot::BlaTable> bla_table_;
@@ -103,6 +104,8 @@ public:
     }
     [[nodiscard]] auto backend_failed() const -> bool { return backend_failed_; }
     [[nodiscard]] auto perturbation_backend_failed() const -> bool { return perturbation_backend_failed_; }
+    void set_gpu_perturbation_enabled(bool enabled) { gpu_perturbation_enabled_ = enabled; }
+    [[nodiscard]] auto gpu_perturbation_enabled() const -> bool { return gpu_perturbation_enabled_; }
     [[nodiscard]] auto backend_error() const -> const char* { return backend_error_.c_str(); }
     // Selects the inner-loop arithmetic for subsequent renders. The default is
     // Float64; Float32 is faster but is not suitable for deep zooms.

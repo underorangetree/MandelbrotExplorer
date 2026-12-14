@@ -13,7 +13,7 @@
 ## 特性
 - 🚀 运行时分派的 SIMD 加速 – 启动时按运行 CPU 自动选择标量 / AVX2 / AVX-512（x86）/ NEON（ARM）内核，每次迭代同时处理多个像素点。
 - ⚡ 可选 float32 内层计算 – `--precision float32` 让每个 SIMD 向量容纳两倍像素（吞吐通常提升 1.3–2×），适合浅层缩放；默认 float64。
-- 🎮 可选 Vulkan/CUDA GPU 后端 – `--backend gpu|vulkan|cuda|auto` 用计算着色器/内核渲染，CPU 内核作为回退；Vulkan 支持 direct 帧和 BLA 扰动帧，CUDA 目前支持 direct 帧；支持 `--device` 多 GPU 选择与显存受限时的行带分块；消费级显卡的 FP64 很慢时会自动警告/回退。
+- 🎮 可选 Vulkan/CUDA GPU 后端 – `--backend gpu|vulkan|cuda|auto` 用计算着色器/内核渲染，CPU 内核作为回退；Vulkan/CUDA 均支持 direct 帧和 GPU BLA（后者需 `--gpu-bla`，默认 CPU BLA）；支持 `--device` 多 GPU 选择与显存受限时的行带分块；消费级显卡的 FP64 很慢时会自动警告/回退。
 - 🔬 可选高精度深缩放 – 超过 `double` 坐标分辨率时，用 Boost.Multiprecision `mpfr_float` 计算参考轨道，再以 `double` 偏移量做扰动迭代；长迭代视角自动使用 AVX2/NEON BLA 跳块，AVX-512 可显式启用（`-DMANDELBROT_EXPLORER_WITH_HP=ON`；见 [docs/high-precision.md](docs/high-precision.md)）。
 - 🧵 多线程渲染 – 线程池配合按行的原子任务窃取，动态均衡各行的负载。
 - 🎨 彩色可视化 – 采用近似 <6000K 黑体辐射颜色映射。
@@ -221,6 +221,7 @@ Windows 上用 vcpkg 预设构建时，OpenCV 运行库（含其第三方依赖�
 --perturbation-threshold <ulps>
                       高精度轨道可用时，坐标间距低于该值时切换到扰动（默认 4）
 --force-direct        禁用高精度/扰动，强制 direct（仅计时/调试）
+--gpu-bla             启用 GPU BLA（需要支持 BLA 的 GPU 后端；默认 CPU BLA）
 ```
 
 示例：
@@ -432,10 +433,11 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 - 超过 `double` 坐标分辨率的深缩放需要 `-DMANDELBROT_EXPLORER_WITH_HP=ON`（Boost.Multiprecision
   `mpfr_float` + MPFR/GMP）；未启用时 CLI 会明确报错而不是静默降级。当前扰动路径默认是
   AVX2/NEON（无 SIMD 时标量）CPU，长参考轨道/长迭代视角自动使用 BLA 跳块，使用 double 偏移，
-  实际可靠到约 `1e30`；Vulkan 后端在 FP64 可用时会尝试 GPU BLA，失败则回退 CPU。
+  实际可靠到约 `1e30`。GPU BLA（Vulkan/CUDA）通过 `--gpu-bla` 显式启用，失败则回退 CPU；
+  1080p/4K 的 `c=i` 边界基准中 CPU BLA 仍更快，因此默认不启用 GPU BLA。
   更深的视角需要 double-double/高精度偏移（尚未实现）。glitch 检测
-  目前只回退直接 double，真正的多参考 rebasing 与独立多项式级数近似尚未实现；
-  CUDA 的 BLA 内核尚未实现。C ABI/Python 也还没有高精度字符串中心 API。细节见
+  目前只回退直接 double，真正的多参考 rebasing 与独立多项式级数近似尚未实现。
+  C ABI/Python 也还没有高精度字符串中心 API。细节见
   [docs/high-precision.md](docs/high-precision.md)。
 - Vulkan/CUDA 后端当前是 GPU-only + CPU 回退，没有 CPU+GPU 混合调度；对低迭代/浅缩放场景，
   GPU 传输与回读开销可能使其不如 CPU。
@@ -458,7 +460,7 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 - `MandelbrotPerturbation.cpp` + `MandelbrotPerturbation_{avx2,avx512,neon}.cpp` – 扰动行内核：标量参考实现/回退、标量 BLA 行内核，以及 AVX2 四路、AVX-512 八路、NEON 两路 double 内核（普通扰动与 BLA）。
 - `BlaTable.{h,cpp}` – BLA 表构建（bivariate linear approximation），按参考轨道合并线性块，并生成供 GPU 使用的扁平 entries/offsets。
 - `src/VulkanBackend.cpp` + `shaders/` – 可选 Vulkan 计算后端：设备/内存管理、命令缓冲、direct f32/f64 与 BLA 扰动管线、SPIR-V 与回读；`src/RenderBackend.h` 是 CPU/GPU 共用的一帧接口（含 `render_perturbation`）。
-- `src/CudaBackend.cpp` + `src/CudaKernel.cu` – 可选 CUDA 后端：Driver API 动态加载、PTX 内核嵌入、设备缓冲与 pinned 回读；目前为 direct-only，BLA 待实现。
+- `src/CudaBackend.cpp` + `src/CudaKernel.cu` – 可选 CUDA 后端：Driver API 动态加载、PTX 内核嵌入、设备缓冲与 pinned 回读；支持 direct 与 BLA 扰动帧（BLA 需 `--gpu-bla`）。
 - `MandelbrotKernel.cpp` – 运行时 CPU 探测与内核选择（`__cpuid`/`_xgetbv` 或 `__builtin_cpu_supports`）。
 - `ThreadPool.cpp` / `CommandLine.cpp` – 线程池与命令行解析。
 

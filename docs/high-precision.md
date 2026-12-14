@@ -103,32 +103,42 @@ MPFR/GMP，Windows 复制 vcpkg DLL，macOS 使用 Homebrew 的 `mpfr`/`gmp`。�
 - **真正的多参考 rebasing**：当前 glitch 只回退到直接 double，尚未按 glitch 重新计算
   高精度参考轨道；极深视角仍可能出现块状伪影；
 - **独立的多项式级数近似**：当前用 BLA 线性块跳过迭代，尚未实现二变量/多项式 SA；
-- **CUDA BLA 内核**：Vulkan BLA 已实现；CUDA 仍只处理直接帧；
 - **C ABI / Python 的高精度字符串中心 API**：目前只有 CLI 和 C++ 核心接口；库调用者仍使用
   `double` 中心；
 - **逐像素变精度**：不打算实现，精度按序列固定，必要时按帧切换；
 - **double-double / double-single 内核**：后续用于消费级 GPU 的性能路径。
 
-## GPU BLA（Vulkan 已实现，CUDA 计划）
+## GPU BLA（Vulkan/CUDA 已实现，默认 opt-in）
 
-GPU BLA 不能复用 direct shader/kernel，需要独立数据通路。Vulkan 版本已实现：
+GPU BLA 不能复用 direct shader/kernel，需要独立数据通路。核心与两个后端均已实现：
 
 - `BlaTable` 额外保存扁平化 `entries` 和 `entry_offsets`（CSR 风格），供 GPU 直接扫描；
 - `RenderBackend` 新增 `supports_perturbation()` 与 `render_perturbation(PerturbationFrameJob)`；
-  `Mandelbrot` 在扰动路径优先尝试 GPU BLA，失败后回退 CPU BLA；
-- Vulkan 新增独立 BLA 描述符集、缓冲和 `shaders/mandelbrot_bla.comp`：
-  上传参考轨道、BLA entries/offsets、颜色表；每线程一个像素，执行与 CPU 相同的
-  块查找、跳块、逃逸检查和 glitch 直接迭代回退；
-- 参考轨道/BLA 表每个扰动帧上传一次（约几百 KB），输出仍走现有 staging 回读和行带分块；
-- 无 FP64 支持、BLA 资源分配失败或设备丢失时回退 CPU BLA。
+  `Mandelbrot` 在显式启用 GPU BLA 时优先尝试后端，失败后回退 CPU BLA；
+- Vulkan：独立 BLA 描述符集、缓冲和 `shaders/mandelbrot_bla.comp`；上传参考轨道、
+  BLA entries/offsets、颜色表；每线程一个像素，执行与 CPU 相同的块查找、跳块、
+  逃逸检查和 glitch 直接迭代回退；
+- CUDA：`mandelbrot_bla_f64` kernel + 驱动 API 缓冲，使用同一份扁平化 BLA 表和
+  `PerturbationFrameJob`；PTX 构建期嵌入，运行期仍只依赖 NVIDIA 驱动；
+- 参考轨道/BLA 表每个扰动帧上传一次（几百 KB），输出走现有 staging/回读和行带分块；
+- 无 FP64 支持、资源分配失败或设备丢失时回退 CPU BLA。
 
-开发期验证：lavapipe（软件 Vulkan）下，Vulkan BLA 与 CPU 标量 BLA 在 64×64、
-`1e14`/`1e16`、`maxiter=256` 的内部/边界视角逐像素迭代数完全一致；7 行行带
-（`MB_GPU_TILE_ROWS=7`）也通过。
+正确性验证：
 
-CUDA 尚未实现，设计相同：上传参考轨道/BLA 表，新增 `mandelbrot_bla_f64` kernel
-和驱动 API 缓冲，PTX 嵌入；当前 CI 只能做编译检查。真实 GPU 上的 BLA 性能尚未基准，
-1080p 仍以 CPU BLA 为推荐路径；GPU BLA 的主要潜在收益在 4K/8K 和块跳块率高的视角。
+- lavapipe（软件 Vulkan）：Vulkan BLA 与 CPU 标量 BLA 在 64×64、`1e14`/`1e16`、
+  `maxiter=256` 的内部/边界视角逐像素迭代数完全一致；7 行行带也通过；
+- RTX 5060 Laptop（CUDA）：同样的 64×64 BLA 对比逐像素一致，包含行带。
+
+性能基准（render-only，CPU 24 线程，RTX 5060 Laptop，`c=i` 边界视角）：
+
+| 分辨率 | CPU BLA 平均 | CUDA BLA 平均 | CPU/CUDA |
+|---|---:|---:|---:|
+| 1920×1080 | 7.50 ms | 9.34 ms | 0.80× |
+| 3840×2160 | 32.54 ms | 34.96 ms | 0.93× |
+
+因此 GPU BLA 目前是**显式 opt-in**（`--gpu-bla`），默认仍走 CPU BLA；1080p/4K 的
+`c=i` 边界视角没有收益。未来可在真实 GPU 上扫描更规整的内部视角、8K 或不同架构后，
+再考虑自动策略。
 
 ## 固定精度还是变精度
 
@@ -339,8 +349,9 @@ scalar direct 4.18 ms，AVX2 扰动 3.84 ms。也就是说，SIMD 扰动已经�
   仍有 11 ULP，但已有 1.8% serious 像素；因此只按 4 ULP 切换偏晚。若要求低误差导出，
   阈值可能需要提高到 8–16 ULP，或改成基于误差估计的自适应策略。当前可用
   `--perturbation-threshold` 调整默认阈值，便于继续做扫描。
-- 下一步优先级：CUDA BLA、真实 GPU 上的 BLA 性能基准、真正的多参考 rebasing、
-  多项式级数近似，以及在不同中心/分辨率上扫描阈值；再决定是否引入 double-double/float-float。
+- 下一步优先级：GPU BLA 自动策略、更多真实 GPU 视角基准（内部/8K）、真正的多参考
+  rebasing、多项式级数近似，以及在不同中心/分辨率上扫描阈值；再决定是否引入
+  double-double/float-float。
 
 ## 复现与测试
 
@@ -361,4 +372,5 @@ ctest --test-dir build/linux-gcc --output-on-failure -R high_precision
 - AVX2 扰动与对应标量内核的逐像素迭代数完全一致（内部与边界视角）；
 - AVX2/AVX-512/NEON BLA 与标量 BLA 的逐像素迭代数一致（对应内核在当前 CPU 可用时运行；
   AVX-512 通过 SDE、NEON 通过 qemu-aarch64 做过开发期验证）；
-- `gpu_tests` 在 Vulkan 可用时比较 GPU BLA 与 CPU 标量 BLA（包括小行带），lavapipe 下逐像素一致。
+- `gpu_tests` 在 Vulkan/CUDA 可用时比较 GPU BLA 与 CPU 标量 BLA（包括小行带）；
+  lavapipe 与 RTX 5060 下均逐像素一致。

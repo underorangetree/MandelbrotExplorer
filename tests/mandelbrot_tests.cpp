@@ -140,7 +140,9 @@ void test_command_line_success() {
     CHECK(config.codec == "mp4v");
     CHECK(config.quality == -1);
     CHECK(config.perturbation_threshold_ulps == 4.0); // default
-    std::vector<std::string> args = {"prog", "--size", "100x50", "--maxiter", "10", "--fps", "2", "--duration", "3", "-o", "out.mp4", "--kernel", "scalar", "--precision", "float32", "--backend", "gpu", "--threads", "3", "--codec", "h264", "--quality", "80", "--center", "-0.5,0.5", "--start-zoom", "2", "--end-zoom", "1024", "--perturbation-threshold", "8"};
+    CHECK(!config.force_direct);
+    CHECK(!config.gpu_bla);
+    std::vector<std::string> args = {"prog", "--size", "100x50", "--maxiter", "10", "--fps", "2", "--duration", "3", "-o", "out.mp4", "--kernel", "scalar", "--precision", "float32", "--backend", "gpu", "--threads", "3", "--codec", "h264", "--quality", "80", "--center", "-0.5,0.5", "--start-zoom", "2", "--end-zoom", "1024", "--perturbation-threshold", "8", "--force-direct", "--gpu-bla"};
     auto result = parse(args, config);
     CHECK(!result.has_value());
     CHECK(config.kernel == "scalar");
@@ -162,6 +164,8 @@ void test_command_line_success() {
     CHECK(config.animation.start_zoom == 2.0);
     CHECK(config.animation.end_zoom == 1024.0);
     CHECK(config.perturbation_threshold_ulps == 8.0);
+    CHECK(config.force_direct);
+    CHECK(config.gpu_bla);
 }
 
 void test_command_line_high_precision_center_text() {

@@ -323,7 +323,8 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
             backend_error_ = "GPU backend failed; falling back to the CPU";
         }
     }
-    if (use_perturbation && backend_ != nullptr && !perturbation_backend_failed_ &&
+    if (use_perturbation && gpu_perturbation_enabled_ && backend_ != nullptr &&
+        !perturbation_backend_failed_ &&
         backend_->supports_perturbation() && bla_table_ != nullptr &&
         std::string_view(perturbation_kernel_name_).starts_with("bla") &&
         !reference_orbit_->escaped &&
