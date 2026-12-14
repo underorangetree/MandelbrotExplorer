@@ -212,6 +212,7 @@ struct VulkanBackend::Impl {
 
     auto init(int requested_device_index) -> bool {
         profile = !read_environment("MB_VULKAN_PROFILE").empty();
+        const bool allow_software = !read_environment("MB_GPU_ALLOW_SOFTWARE").empty();
         std::uint32_t instance_version = VK_API_VERSION_1_2;
         const VkResult version_result = vkEnumerateInstanceVersion(&instance_version);
         if (version_result != VK_SUCCESS || instance_version < VK_API_VERSION_1_2) {
@@ -284,7 +285,7 @@ struct VulkanBackend::Impl {
             for (std::uint32_t index = 0; index < device_count; ++index) {
                 VkPhysicalDeviceProperties properties{};
                 vkGetPhysicalDeviceProperties(devices[index], &properties);
-                if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) {
+                if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU && !allow_software) {
                     continue;
                 }
                 int score = 0;

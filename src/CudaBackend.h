@@ -23,7 +23,7 @@ public:
     [[nodiscard]] auto device_name() const -> const char* override;
     [[nodiscard]] auto supports_fp64() const -> bool override;
     [[nodiscard]] auto measure_fp64_ratio() -> double override;
-    [[nodiscard]] auto last_error() const -> const char*;
+    [[nodiscard]] auto last_error() const -> const char* override;
 
 private:
     struct Impl;

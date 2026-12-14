@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <new>
+#include <string>
 #include <vector>
 #include "ThreadPool.h"
 #include "MandelbrotKernel.h"
@@ -64,6 +65,8 @@ private:
     const char* kernel_name_ = "unknown";
     Schedule schedule_ = Schedule::Tiled;
     RenderBackend* backend_ = nullptr;
+    bool backend_failed_ = false;
+    std::string backend_error_;
 public:
     // _threads = 0 selects std::thread::hardware_concurrency() render threads.
     Mandelbrot(int _width = 1920, int _height = 1080, int _maxIterations = 2000, int _threads = 0);
@@ -73,10 +76,23 @@ public:
     auto operator=(Mandelbrot&&) -> Mandelbrot& = delete;
     void setView(double new_zoom, double new_offset_x, double new_offset_y);
     void set_schedule(Schedule schedule) { schedule_ = schedule; }
+    // Minimum spacing between adjacent float32 coordinates of the current view,
+    // measured in ULPs at the local coordinate magnitude. 0 means adjacent
+    // pixels map to the same float (the image becomes blocky); values below
+    // about 2 indicate severe quantization. This uses the actual float32
+    // coordinate arrays, so center magnitude and resolution are accounted for.
+    [[nodiscard]] auto float32_min_step_ulps() const -> double;
     // Selects a non-CPU backend (for example the optional Vulkan backend) for
     // subsequent generate*() calls. A backend failing a frame falls back to the
-    // CPU kernels. The backend must outlive this object; pass nullptr to clear.
-    void set_backend(RenderBackend* backend) { backend_ = backend; }
+    // CPU kernels and is disabled until set_backend() is called again. The
+    // backend must outlive this object; pass nullptr to clear.
+    void set_backend(RenderBackend* backend) {
+        backend_ = backend;
+        backend_failed_ = false;
+        backend_error_.clear();
+    }
+    [[nodiscard]] auto backend_failed() const -> bool { return backend_failed_; }
+    [[nodiscard]] auto backend_error() const -> const char* { return backend_error_.c_str(); }
     // Selects the inner-loop arithmetic for subsequent renders. The default is
     // Float64; Float32 is faster but is not suitable for deep zooms.
     void set_precision(Precision precision) { precision_ = precision; }

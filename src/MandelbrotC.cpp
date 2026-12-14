@@ -24,6 +24,8 @@ struct mb_context {
     std::unique_ptr<RenderBackend> backend;
     mb_backend requested_backend = MB_BACKEND_CPU;
     mb_backend active_backend = MB_BACKEND_CPU;
+    bool backend_failed = false;
+    std::string backend_error;
     mb_context(int width, int height, int max_iterations, int threads)
         : impl(width, height, max_iterations, threads) {
     }
@@ -68,6 +70,11 @@ template <typename Render>
 auto render_and_report(mb_context* ctx, Render&& render) -> mb_status {
     ctx->impl.reset_cancel();
     const mb_status status = guard([&] { render(ctx->impl); });
+    if (ctx->impl.backend_failed()) {
+        ctx->active_backend = MB_BACKEND_CPU;
+        ctx->backend_failed = true;
+        ctx->backend_error = ctx->impl.backend_error();
+    }
     if (status != MB_OK) {
         return status;
     }
@@ -165,6 +172,8 @@ void clear_context_backend(mb_context& ctx) {
     ctx.impl.set_backend(nullptr);
     ctx.backend.reset();
     ctx.active_backend = MB_BACKEND_CPU;
+    ctx.backend_failed = false;
+    ctx.backend_error.clear();
 }
 
 // Applies the backend policy to a context. AUTO falls back to CPU when no GPU
@@ -214,6 +223,8 @@ auto set_context_backend(mb_context& ctx, mb_backend requested) -> mb_status {
     ctx.active_backend = mb_backend_from_name(created->name());
     ctx.backend = std::move(created);
     ctx.requested_backend = requested;
+    ctx.backend_failed = false;
+    ctx.backend_error.clear();
     return MB_OK;
 }
 
@@ -449,22 +460,42 @@ const char* mb_backend_name(const mb_context* ctx) {
     }
 }
 
+int mb_backend_failed(const mb_context* ctx) {
+    return ctx != nullptr && ctx->backend_failed ? 1 : 0;
+}
+
+const char* mb_backend_error(const mb_context* ctx) {
+    if (ctx == nullptr || !ctx->backend_failed) {
+        return nullptr;
+    }
+    return ctx->backend_error.c_str();
+}
+
 const char* mb_device_name(const mb_context* ctx) {
-    return ctx != nullptr && ctx->backend != nullptr ? ctx->backend->device_name() : nullptr;
+    return ctx != nullptr && !ctx->backend_failed && ctx->backend != nullptr
+               ? ctx->backend->device_name()
+               : nullptr;
 }
 
 int mb_supports_fp64(const mb_context* ctx) {
     if (ctx == nullptr) {
         return -1;
     }
-    return (ctx->backend == nullptr || ctx->backend->supports_fp64()) ? 1 : 0;
+    return (!ctx->backend_failed && ctx->backend != nullptr && !ctx->backend->supports_fp64()) ? 0 : 1;
 }
 
 double mb_fp64_ratio(const mb_context* ctx) {
     if (ctx == nullptr) {
         return 0.0;
     }
-    return ctx->backend != nullptr ? ctx->backend->measure_fp64_ratio() : 1.0;
+    return !ctx->backend_failed && ctx->backend != nullptr ? ctx->backend->measure_fp64_ratio() : 1.0;
+}
+
+double mb_float32_min_step_ulps(const mb_context* ctx) {
+    if (ctx == nullptr) {
+        return -1.0;
+    }
+    return ctx->impl.float32_min_step_ulps();
 }
 
 mb_status mb_set_pixel_order(mb_context* ctx, mb_pixel_order order) {

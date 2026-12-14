@@ -192,12 +192,18 @@ def _configure(library: ctypes.CDLL) -> None:
     library.mb_get_backend.restype = c_int
     library.mb_backend_name.argtypes = [c_void_p]
     library.mb_backend_name.restype = c_char_p
+    library.mb_backend_failed.argtypes = [c_void_p]
+    library.mb_backend_failed.restype = c_int
+    library.mb_backend_error.argtypes = [c_void_p]
+    library.mb_backend_error.restype = c_char_p
     library.mb_device_name.argtypes = [c_void_p]
     library.mb_device_name.restype = c_char_p
     library.mb_supports_fp64.argtypes = [c_void_p]
     library.mb_supports_fp64.restype = c_int
     library.mb_fp64_ratio.argtypes = [c_void_p]
     library.mb_fp64_ratio.restype = c_double
+    library.mb_float32_min_step_ulps.argtypes = [c_void_p]
+    library.mb_float32_min_step_ulps.restype = c_double
     library.mb_set_pixel_order.argtypes = [c_void_p, c_int]
     library.mb_render.argtypes = [c_void_p]
     library.mb_render_into.argtypes = [c_void_p, POINTER(c_ubyte), c_size_t]
@@ -433,6 +439,17 @@ class Mandelbrot:
         return name.decode() if name else "cpu"
 
     @property
+    def backend_failed(self) -> bool:
+        """True after a GPU backend failure; subsequent renders use the CPU."""
+        return self._lib.mb_backend_failed(self._handle) == 1
+
+    @property
+    def backend_error(self) -> str | None:
+        """Reason for the last GPU backend failure, if any."""
+        message = self._lib.mb_backend_error(self._handle)
+        return message.decode() if message else None
+
+    @property
     def device_name(self) -> str | None:
         """Name of the active GPU device, or None for the CPU backend."""
         name = self._lib.mb_device_name(self._handle)
@@ -447,6 +464,15 @@ class Mandelbrot:
     def fp64_ratio(self) -> float:
         """Measured FP64/FP32 throughput ratio (1.0 for CPU)."""
         return float(self._lib.mb_fp64_ratio(self._handle))
+
+    @property
+    def float32_min_step_ulps(self) -> float:
+        """Minimum adjacent float32 coordinate spacing of the view, in ULPs.
+
+        ``0`` means adjacent pixels collapse to the same float; values below
+        about ``2`` indicate visible quantization/blockiness.
+        """
+        return float(self._lib.mb_float32_min_step_ulps(self._handle))
 
     # -- configuration -----------------------------------------------------
     def set_view(self, zoom: float, center_x: float, center_y: float) -> None:

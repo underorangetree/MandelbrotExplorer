@@ -185,9 +185,13 @@ MandelbrotExplorer --backend vulkan --precision float32 -o vulkan.mp4
 - `MB_CUDA_DEVICE=<index>` 选择 CUDA 设备；`MB_GPU_DEVICE=<index>` 选择 Vulkan 物理设备
   （序号见 `vulkaninfo --summary`）。
 - `MB_CUDA_PROFILE=1` / `MB_VULKAN_PROFILE=1` 打印每帧的上传、提交与回读耗时。
+- `MB_GPU_ALLOW_SOFTWARE=1` 允许使用 Mesa lavapipe 等 CPU 软件 Vulkan（主要用于 CI/测试）。
 - C ABI（`mb_set_backend` / `mb_render_params.backend` / `mb_video_params.backend`）与 Python
   绑定同样支持这些后端；C ABI 还提供 `mb_get_backend`、`mb_device_name`、`mb_supports_fp64`
   和 `mb_fp64_ratio`。
+- GPU 渲染失败（device lost、驱动错误等）时，该后端会被禁用并自动回退 CPU，CLI 只警告一次；
+  C ABI 可用 `mb_backend_failed`/`mb_backend_error` 查询，Python 对应 `backend_failed`/
+  `backend_error`。重新调用 `mb_set_backend`/`set_backend` 才会重试 GPU。
 - CPU+GPU 混合调度尚未实现；Vulkan 需要 Vulkan 1.2 与 `storageBuffer8BitAccess`，CUDA 需要
   NVIDIA 驱动。不满足时显式 GPU 后端返回退出码/`MB_GPU_UNAVAILABLE`。
 
@@ -226,7 +230,8 @@ mb_destroy(ctx);
 对应的可选字段；`mb_video_params` 需 `struct_size` 覆盖到该字段），默认 `MB_FLOAT64`。
 后端可用 `mb_set_backend()` 切换（`mb_render_params.backend` 与 `mb_video_params.backend` 为
 对应的追加字段），`mb_get_backend`/`mb_backend_name`/`mb_device_name`/`mb_supports_fp64`/
-`mb_fp64_ratio` 用于查询；默认 `MB_BACKEND_CPU`。
+`mb_fp64_ratio` 用于查询；`mb_float32_min_step_ulps` 返回当前视角相邻 float32 坐标的 ULP 间距
+（0 表示已塌缩）；默认 `MB_BACKEND_CPU`。
 
 视频导出在独立的 OpenCV 版共享库 `mandelbrot_explorer_video` 中（核心 `mandelbrot_explorer` 保持无依赖）：
 
@@ -295,8 +300,10 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 已知限制：
 
 - 缓动曲线形状（三次贝塞尔）与每帧倍率的推算规则目前不可调，只能设置中心与两端的缩放值。
-- `--precision float32` 的坐标只有约 7 位有效十进制数字，缩放超过约 1e5（或中心坐标较大）后
-  会出现块状/失真；深缩放请保持默认的 `float64`（CLI 在动画终点缩放超过 1e4 时会打印警告）。
+- `--precision float32` 的坐标只有约 7 位有效十进制数字。缩放深度是否可用取决于**坐标量级的
+  float ULP**，而不只是像素间距：中心坐标越大，相邻像素越容易舍入到同一个 float。CLI 会扫描实际
+  float32 坐标，在相邻像素落到同一 float（0 ULP）或间距小于 2 ULP 时打印警告；深缩放请用
+  `float64` 或减小 `--end-zoom`。
 - Vulkan/CUDA 后端当前是 GPU-only + CPU 回退，没有 CPU+GPU 混合调度；对低迭代/浅缩放场景，
   GPU 传输与回读开销可能使其不如 CPU。
 - 消费级 GPU 的 FP64 吞吐通常远低于 FP32（实测比例因卡而异）；`--backend auto` 会在比例低于

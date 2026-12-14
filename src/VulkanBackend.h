@@ -31,7 +31,7 @@ public:
     // Measures the practical FP64/FP32 throughput ratio with a small GPU
     // microbenchmark. Returns 0 when FP64 is unsupported. Cached per backend.
     [[nodiscard]] auto measure_fp64_ratio() -> double override;
-    [[nodiscard]] auto last_error() const -> const char*;
+    [[nodiscard]] auto last_error() const -> const char* override;
 
 private:
     struct Impl;

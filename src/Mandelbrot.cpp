@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include "MandelbrotLimits.h"
@@ -111,6 +112,34 @@ void Mandelbrot::setView(double new_zoom, double new_offset_x, double new_offset
     }
 }
 
+auto Mandelbrot::float32_min_step_ulps() const -> double {
+    double minimum = std::numeric_limits<double>::infinity();
+    const auto scan = [&minimum](const float* values, int count) {
+        for (int index = 1; index < count; ++index) {
+            float low = values[index - 1];
+            float high = values[index];
+            if (low == high) {
+                minimum = 0.0;
+                return;
+            }
+            if (high < low) {
+                std::swap(low, high);
+            }
+            const float next = std::nextafterf(low, std::numeric_limits<float>::infinity());
+            const double ulp = static_cast<double>(next) - static_cast<double>(low);
+            if (ulp > 0.0) {
+                minimum = std::min(minimum, (static_cast<double>(high) - low) / ulp);
+            }
+        }
+    };
+    scan(r_data_f.get(), width);
+    if (minimum == 0.0) {
+        return 0.0;
+    }
+    scan(i_data_f.get(), height);
+    return minimum;
+}
+
 void Mandelbrot::render_tile(int row_index, int x_begin, int x_end) {
     uint8_t* const row_color = color_output_ != nullptr
         ? color_output_ + (static_cast<size_t>(row_index) * color_step_)
@@ -174,7 +203,7 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
     color_step_ = targets.bgr_stride;
     iteration_output_ = reinterpret_cast<uint8_t*>(targets.iterations);
     iteration_step_ = targets.iterations_stride;
-    if (backend_ != nullptr) {
+    if (backend_ != nullptr && !backend_failed_) {
         const bool single = precision_ == Precision::Float32;
         const FrameJob job{
             .width = width,
@@ -198,6 +227,11 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
             iteration_output_ = nullptr;
             iteration_step_ = 0;
             return;
+        }
+        backend_failed_ = true;
+        backend_error_ = backend_->last_error();
+        if (backend_error_.empty()) {
+            backend_error_ = "GPU backend failed; falling back to the CPU";
         }
     }
     if (schedule_ == Schedule::PerRow) {

@@ -36,4 +36,6 @@ public:
     // Practical FP64/FP32 throughput ratio (1.0 = same speed). Backends may
     // measure this lazily; the default assumes no significant FP64 penalty.
     [[nodiscard]] virtual auto measure_fp64_ratio() -> double { return 1.0; }
+    // Human-readable reason for the last failed render(); empty if none.
+    [[nodiscard]] virtual auto last_error() const -> const char* { return ""; }
 };

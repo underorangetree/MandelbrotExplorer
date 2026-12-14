@@ -264,20 +264,34 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
 
     const double total_frames = config.fps * config.duration_seconds;
     if (config.precision == "float32") {
-        // float32 coordinates run out of resolution after roughly 1e4-1e5x;
-        // warn instead of silently producing blocky output.
-        const double final_zoom = mandelbrot::animation_zoom(
-            std::floor(total_frames - 1.0), total_frames, config.animation);
-        if (final_zoom > 1.0e4) {
-            std::cerr << "Warning: float32 precision is only suitable for shallow zooms; this animation "
-                      << "reaches zoom " << final_zoom
-                      << ". Use --precision float64 to avoid artifacts.\n";
+        // The hard limit is the float ULP at the coordinate magnitude, not an
+        // absolute pixel spacing: adding a tiny delta to a large center loses
+        // low bits when rounding to float. Check the actual float32 coordinate
+        // arrays at both ends of the animation (the tightest zoom is one of
+        // them) instead of using a fixed zoom threshold.
+        const double last_frame = std::max(0.0, std::ceil(total_frames) - 1.0);
+        const double start_zoom = mandelbrot::animation_zoom(0.0, total_frames, config.animation);
+        const double end_zoom = mandelbrot::animation_zoom(last_frame, total_frames, config.animation);
+        mandelbrot.setView(start_zoom, config.animation.center_x, config.animation.center_y);
+        double min_step = mandelbrot.float32_min_step_ulps();
+        mandelbrot.setView(end_zoom, config.animation.center_x, config.animation.center_y);
+        min_step = std::min(min_step, mandelbrot.float32_min_step_ulps());
+        if (min_step <= 0.0) {
+            std::cerr << "Warning: float32 coordinates collapse at this view "
+                         "(adjacent pixels map to the same float); use --precision float64 "
+                         "or reduce --end-zoom to avoid blocky output.\n";
+        } else if (min_step < 2.0) {
+            std::cerr << std::format(
+                "Warning: float32 pixel spacing is only {:.2f} ULP at the deepest view; "
+                "expect visible quantization/blockiness. Use --precision float64 or reduce --end-zoom.\n",
+                min_step);
         }
     }
     double zoom = NAN;
     double render_speed = 0.0;
     double progress_update_elapsed = 0;
     int frame = 0;
+    bool backend_failure_reported = false;
     auto render_start_time = std::chrono::steady_clock::now();
     try {
         for (; frame < total_frames; ++frame) {
@@ -299,6 +313,11 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
             TimePoint start = std::chrono::steady_clock::now();
             mandelbrot.generate_into(frame_buffers[static_cast<std::size_t>(index)].storage.data,
                                      frame_buffers[static_cast<std::size_t>(index)].storage.step);
+            if (!backend_failure_reported && mandelbrot.backend_failed()) {
+                std::cerr << "Warning: " << mandelbrot.backend_error()
+                          << "; continuing on the CPU.\n";
+                backend_failure_reported = true;
+            }
             TimePoint end = std::chrono::steady_clock::now();
             double elapsed = static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(end - start).count()) / 1'000'000.0;
             progress_update_elapsed += elapsed;

@@ -144,6 +144,13 @@ MB_API int mb_get_backend(const mb_context* ctx);
 /* Active backend name ("cpu", "vulkan", "cuda"); NULL for a NULL context. */
 MB_API const char* mb_backend_name(const mb_context* ctx);
 
+/* Non-zero after the GPU backend failed and the context switched to CPU.
+ * The backend stays disabled until mb_set_backend() is called again. */
+MB_API int mb_backend_failed(const mb_context* ctx);
+
+/* Human-readable reason for the last backend failure; NULL when none. */
+MB_API const char* mb_backend_error(const mb_context* ctx);
+
 /* GPU device name of the active backend; NULL for CPU or a NULL context. */
 MB_API const char* mb_device_name(const mb_context* ctx);
 
@@ -153,6 +160,12 @@ MB_API int mb_supports_fp64(const mb_context* ctx);
 /* Practical FP64/FP32 throughput ratio of the active GPU (1.0 for CPU).
  * This may run a short GPU microbenchmark on first use; 0.0 for NULL. */
 MB_API double mb_fp64_ratio(const mb_context* ctx);
+
+/* Minimum spacing between adjacent float32 coordinates of the current view,
+ * measured in ULPs at the local coordinate magnitude. 0 means adjacent pixels
+ * collapse to the same float (blocky output); values below 2 indicate severe
+ * quantization. -1.0 for a NULL context. */
+MB_API double mb_float32_min_step_ulps(const mb_context* ctx);
 
 /* Rebuilds the color map in the requested channel order; affects subsequent
  * renders only. */

@@ -11,8 +11,9 @@ wheel 与现有 CI 不受影响。
 - CPU 新增 float32 内层计算选项（`--precision float32`），全部架构内核提供 float32 入口。
 - 里程碑 A 已开始：可选 Vulkan compute 与 CUDA compute 后端（`MANDELBROT_EXPLORER_WITH_GPU` /
   `MANDELBROT_EXPLORER_WITH_CUDA`，默认 OFF）、CLI/C ABI/Python 后端选择、float32/float64 内核、
-  设备选择/回退、FP64 实测警告与 `gpu_backend`/`cli_vulkan`/`cli_cuda` 测试。混合 CPU+GPU 调度、
-  多 GPU、软件 Vulkan CI 与精度/深度对照表尚未完成。
+  设备选择/回退、FP64 实测警告、GPU 失败后禁用并回退 CPU、软件 Vulkan/CUDA 编译 CI 与
+  `gpu_backend`/`cli_vulkan`/`cli_cuda` 测试。混合 CPU+GPU 调度、多 GPU、精度/深度对照表与
+  自动化性能门槛尚未完成。
 - CI 全绿：Linux x64/ARM64（gcc/clang，含 ASan/UBSan 与行覆盖率门槛 90%）、Windows MSVC、
   macOS arm64；`v*` tag 自动构建 wheel、创建 Release 并发布 PyPI。
 - 加性演进机制已就位：`struct_size`、`SOVERSION`、语义化版本政策（见 README「公开 API 与版本策略」）。
@@ -31,9 +32,9 @@ wheel 与现有 CI 不受影响。
 - [x] 接口（全部加性）：CLI `--backend cpu|gpu|vulkan|cuda|auto`（`--kernel` 保留）、C ABI 扩展、Python 参数
 - [ ] 渲染目标抽象：CPU/GPU/预览共用同一帧目标与调度接口（泛化 `FrameTargets`），避免多套渲染路径
 - [ ] 多 GPU 设备选择；显存受限时的分块渲染
-- [ ] 健壮性：device lost/驱动错误 → 回退 CPU 并提示一次
-- [ ] 测试与基准：无 GPU 时跳过（沿用 exit 3 机制）；CI 用**软件 Vulkan**（lavapipe/SwiftShader）跑
-      功能冒烟；GPU/CPU 一致性基准；记录性能基线防止回退
+- [x] 健壮性：device lost/驱动错误 → 禁用 GPU、回退 CPU 并提示一次（C ABI/Python 可查询原因）
+- [x] 测试与基准：无 GPU 时跳过（沿用 exit 3 机制）；CI 用软件 Vulkan（lavapipe）跑功能冒烟、
+  CUDA 编译 job；GPU/CPU 一致性基准；benchmark smoke 输出性能基线（自动门槛后续）
 - [ ] （可选，延后）扰动理论 + 系列近似，支撑深缩放的实时预览与导出
 
 ## 里程碑 B：预览与实时渲染（0.7 - 0.8）

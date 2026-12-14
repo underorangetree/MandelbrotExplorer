@@ -21,6 +21,12 @@
   保护旧尾部填充）。Python 绑定新增 `Mandelbrot(..., backend=...)`、`set_backend()`、
   `backend`/`device_name`/`supports_fp64`/`fp64_ratio`，以及 `render_frame`/`render_image`/
   `write_video(..., backend=...)`。
+- 新增 `mb_float32_min_step_ulps` / Python `float32_min_step_ulps`：按当前视角的实际 float32
+  坐标给出相邻像素的 ULP 间距；CLI 的 float32 深缩放警告改为扫描实际坐标，区分“坐标塌缩”
+  与“小于 2 ULP 的严重量化”，不再使用固定缩放阈值。
+- GPU 失败处理：device lost/驱动错误时后端被禁用并立即回退 CPU，避免每帧重复失败；CLI 只警告
+  一次，C ABI 新增 `mb_backend_failed`/`mb_backend_error`，Python 对应 `backend_failed`/
+  `backend_error`。重新调用 `mb_set_backend`/`set_backend` 才会重试 GPU。
 - CPU float32 计算选项：CLI `--precision float32`（默认 `float64`）。所有架构内核
   （scalar / AVX2 / AVX-512 / NEON）都新增 float32 入口，SIMD 每次迭代处理两倍像素；
   C ABI 新增 `mb_set_precision` / `mb_get_precision` 与 `mb_render_params.precision`

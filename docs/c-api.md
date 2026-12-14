@@ -63,9 +63,12 @@ target_link_libraries(app PRIVATE MandelbrotExplorer::mandelbrot_explorer_video)
 
 默认 `MB_FLOAT64`；`mb_set_precision(ctx, MB_FLOAT32)` 切换到单精度内层迭代，SIMD 每次可处理
 两倍像素（吞吐通常提升 1.3–2×），但 float 坐标只有约 7 位有效十进制数字，只适合浅层缩放。
+实际可用深度取决于坐标量级的 float ULP（中心离 0 越远越差），不只是像素间距。
 `mb_get_precision(ctx)` 查询当前值（`MB_FLOAT64` / `MB_FLOAT32`，`NULL` 返回 -1）。
 一次性 API 使用 `mb_render_params.precision`，视频 API 使用 `mb_video_params.precision`
 （两者都是后加字段，仅当 `struct_size` 覆盖时读取，默认 `MB_FLOAT64`）。
+`mb_float32_min_step_ulps(ctx)` 返回当前视角下相邻 float32 坐标在 ULP 度量下的最小间距：
+`0` 表示相邻像素落到同一个 float（画面块状），小于约 `2` 表示量化明显；`NULL` 返回 -1。
 
 ### GPU
 
@@ -85,8 +88,10 @@ mb_set_backend(ctx, MB_BACKEND_VULKAN);
 
 查询接口：`mb_get_backend`（实际生效的 CPU/Vulkan/CUDA）、`mb_backend_name`、
 `mb_device_name`、`mb_supports_fp64`、`mb_fp64_ratio`（首次调用可能运行短 GPU 基准）。
-一次性 API 使用 `mb_render_params.backend`，视频 API 使用 `mb_video_params.backend`；两者都是
-追加的可选字段，仅当 `struct_size` 覆盖时读取，默认 `MB_BACKEND_CPU`。
+渲染失败时后端会禁用并回退 CPU；`mb_backend_failed`/`mb_backend_error` 查询原因，之后需再次
+调用 `mb_set_backend` 才会重试 GPU。一次性 API 使用 `mb_render_params.backend`，视频 API 使用
+`mb_video_params.backend`；两者都是追加的可选字段，仅当 `struct_size` 覆盖时读取，默认
+`MB_BACKEND_CPU`。
 
 ### 迭代数组
 

@@ -1,0 +1,111 @@
+name: GPU backends
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+# Least privilege: the workflows only read the repository.
+permissions:
+  contents: read
+
+jobs:
+  vulkan-software:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Mesa lavapipe reports VK_PHYSICAL_DEVICE_TYPE_CPU; opt in for CI.
+      MB_GPU_ALLOW_SOFTWARE: "1"
+
+    steps:
+    - uses: actions/checkout@v6
+
+    - name: Install OpenCV, numpy and software Vulkan
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libopencv-dev python3-numpy \
+          libvulkan-dev vulkan-tools mesa-vulkan-drivers
+
+    - name: Select the lavapipe ICD
+      shell: bash
+      run: |
+        icd="$(ls /usr/share/vulkan/icd.d/*lvp*.json /usr/share/vulkan/icd.d/*lavapipe*.json 2>/dev/null | head -n 1 || true)"
+        if [ -z "$icd" ]; then
+          echo "No lavapipe ICD found; the GPU tests would be skipped" >&2
+          exit 1
+        fi
+        echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+        echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
+        echo "Using $icd"
+        vulkaninfo --summary
+
+    - name: Configure CMake (Vulkan)
+      run: >
+        cmake -S . -B build-gpu
+        -DCMAKE_BUILD_TYPE=Release
+        -DBUILD_TESTING=ON
+        -DMANDELBROT_EXPLORER_WITH_GPU=ON
+
+    - name: Build
+      run: cmake --build build-gpu
+
+    - name: Test
+      run: ctest --test-dir build-gpu --output-on-failure
+
+    # The regular gpu_backend test is allowed to skip. This run requires the
+    # software Vulkan device to be picked up and the backend to work.
+    - name: Require the Vulkan backend
+      run: ./build-gpu/gpu_tests
+
+    # Non-gating performance smoke: exercise the GPU benchmark path and keep
+    # the output in the log for baseline comparisons.
+    - name: Benchmark smoke
+      env:
+        MB_BACKEND: vulkan
+        MB_PRECISION: float32
+      run: |
+        ./build-gpu/mandelbrot_benchmark 640 360 100 3 1.0 -0.5 0.0
+        ./build-gpu/mandelbrot_benchmark anim 640 360 100 10 1
+
+  cuda-compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: nvidia/cuda:12.8.0-devel-ubuntu24.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+
+    steps:
+    # The CUDA devel image does not necessarily contain git, so install the
+    # build tools first and fetch the exact commit manually.
+    - name: Install tools and checkout
+      shell: bash
+      run: |
+        apt-get update
+        apt-get install -y --no-install-recommends \
+          ca-certificates git cmake ninja-build build-essential python3 python3-numpy
+        git init .
+        git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+        if [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+          git fetch --depth 1 origin "refs/pull/${GITHUB_REF#refs/pull/}"
+        else
+          git fetch --depth 1 origin "${GITHUB_SHA}" || git fetch --depth 1 origin "${GITHUB_REF}"
+        fi
+        git checkout --detach FETCH_HEAD
+
+    - name: Configure CMake (CUDA, no OpenCV)
+      run: >
+        cmake -S . -B build-cuda -G Ninja
+        -DCMAKE_BUILD_TYPE=Release
+        -DBUILD_TESTING=ON
+        -DMANDELBROT_EXPLORER_WITH_VIDEO=OFF
+        -DMANDELBROT_EXPLORER_WITH_CUDA=ON
+
+    - name: Build
+      run: cmake --build build-cuda
+
+    - name: Test
+      # No GPU is attached to the hosted runner, so gpu_backend is expected to
+      # skip with exit code 3; this job verifies compilation and the C ABI.
+      run: ctest --test-dir build-cuda --output-on-failure

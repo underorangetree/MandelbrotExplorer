@@ -52,9 +52,12 @@ int main(void) {
     CHECK(mb_set_backend(NULL, MB_BACKEND_CPU) == MB_INVALID_ARGUMENT);
     CHECK(mb_get_backend(NULL) == -1);
     CHECK(mb_backend_name(NULL) == NULL);
+    CHECK(mb_backend_failed(NULL) == 0);
+    CHECK(mb_backend_error(NULL) == NULL);
     CHECK(mb_device_name(NULL) == NULL);
     CHECK(mb_supports_fp64(NULL) == -1);
     CHECK(mb_fp64_ratio(NULL) == 0.0);
+    CHECK(mb_float32_min_step_ulps(NULL) == -1.0);
     CHECK(mb_set_pixel_order(NULL, MB_BGR) == MB_INVALID_ARGUMENT);
     CHECK(mb_write_image(NULL, "never.bmp", MB_IMAGE_BMP) == MB_INVALID_ARGUMENT);
     CHECK(mb_render_frame(NULL, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
@@ -72,6 +75,10 @@ int main(void) {
     CHECK(mb_set_view(ctx, 1.0, -0.5, 0.0) == MB_OK);
     CHECK(mb_set_view(ctx, 0.0, 0.0, 0.0) == MB_INVALID_ARGUMENT);
     CHECK(mb_set_view(ctx, 1.0, NAN, 0.0) == MB_INVALID_ARGUMENT);
+    CHECK(mb_float32_min_step_ulps(ctx) > 100.0);
+    CHECK(mb_set_view(ctx, 1.0, 1.0e8, 0.0) == MB_OK);
+    CHECK(mb_float32_min_step_ulps(ctx) == 0.0); /* adjacent coordinates collapse */
+    CHECK(mb_set_view(ctx, 1.0, -0.5, 0.0) == MB_OK);
     CHECK(mb_set_kernel(ctx, "scalar") == MB_OK);
     CHECK(strcmp(mb_kernel_name(ctx), "scalar") == 0);
     CHECK(mb_set_kernel(ctx, "bogus") == MB_INVALID_ARGUMENT);
@@ -84,6 +91,8 @@ int main(void) {
     CHECK(mb_set_precision(ctx, MB_FLOAT64) == MB_OK);
     CHECK(mb_get_backend(ctx) == MB_BACKEND_CPU);
     CHECK(strcmp(mb_backend_name(ctx), "cpu") == 0);
+    CHECK(mb_backend_failed(ctx) == 0);
+    CHECK(mb_backend_error(ctx) == NULL);
     CHECK(mb_device_name(ctx) == NULL);
     CHECK(mb_supports_fp64(ctx) == 1);
     CHECK(mb_fp64_ratio(ctx) == 1.0);

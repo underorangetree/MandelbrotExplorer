@@ -42,6 +42,7 @@ def main() -> int:
 
     with me.Mandelbrot(64, 32, max_iterations=64, threads=2, kernel="scalar") as ctx:
         ctx.set_view(1.0, -0.5, 0.0)
+        check(ctx.float32_min_step_ulps > 100.0, "shallow float32 step count")
         colors, iterations = ctx.render(colors=True, iterations=True)
         check(colors.shape == (32, 64, 3) and colors.dtype == np.uint8, "color shape/dtype")
         check(iterations.shape == (32, 64) and iterations.dtype == np.int32, "iteration shape/dtype")
@@ -50,6 +51,8 @@ def main() -> int:
         check(ctx.storage_width >= 64, "padded storage width")
         check(ctx.precision == "float64", "default precision")
         check(ctx.backend == "cpu", "default backend")
+        check(not ctx.backend_failed, "no backend failure")
+        check(ctx.backend_error is None, "no backend error")
         check(ctx.device_name is None, "CPU has no device name")
         check(ctx.supports_fp64, "CPU supports float64")
         check(ctx.fp64_ratio == 1.0, "CPU fp64 ratio")
@@ -68,12 +71,12 @@ def main() -> int:
         else:
             raise AssertionError("an unknown backend must raise ValueError")
 
+        ctx.set_precision("float32")
         ctx.set_backend("auto")
         check(ctx.backend in {"cpu", "vulkan", "cuda"}, "auto backend resolves")
         ctx.set_backend("cpu")
         check(ctx.backend == "cpu", "backend can be switched back")
 
-        ctx.set_precision("float32")
         for name in ("cuda", "vulkan"):
             try:
                 ctx.set_backend(name)

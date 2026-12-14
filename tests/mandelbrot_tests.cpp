@@ -496,6 +496,75 @@ void test_float32_rendering() {
     CHECK(cv::norm(generate_mat(mandelbrot), reference, cv::NORM_INF) == 0.0);
 }
 
+// A failed backend must fall back to CPU, report the error, and stay disabled
+// until it is selected again (avoiding a GPU attempt on every frame).
+struct FailingBackend final : RenderBackend {
+    int render_calls = 0;
+    auto render(const FrameJob&) -> bool override {
+        ++render_calls;
+        return false;
+    }
+    [[nodiscard]] auto name() const -> const char* override { return "failing"; }
+    [[nodiscard]] auto last_error() const -> const char* override { return "simulated device lost"; }
+};
+
+void test_backend_failure_fallback() {
+    Mandelbrot reference(64, 32, 64);
+    reference.setView(1.0, -0.5, 0.0);
+    const cv::Mat expected = generate_mat(reference);
+
+    FailingBackend failing;
+    Mandelbrot mandelbrot(64, 32, 64);
+    mandelbrot.setView(1.0, -0.5, 0.0);
+    mandelbrot.set_backend(&failing);
+    CHECK(!mandelbrot.backend_failed());
+
+    const cv::Mat first = generate_mat(mandelbrot);
+    CHECK(failing.render_calls == 1);
+    CHECK(mandelbrot.backend_failed());
+    CHECK(std::string(mandelbrot.backend_error()) == "simulated device lost");
+    CHECK(cv::norm(first, expected, cv::NORM_INF) == 0.0);
+
+    const cv::Mat second = generate_mat(mandelbrot);
+    CHECK(failing.render_calls == 1); // disabled after the failure
+    CHECK(cv::norm(second, expected, cv::NORM_INF) == 0.0);
+
+    mandelbrot.set_backend(&failing);
+    CHECK(!mandelbrot.backend_failed());
+    static_cast<void>(generate_mat(mandelbrot));
+    CHECK(failing.render_calls == 2);
+
+    mandelbrot.set_backend(nullptr);
+    CHECK(!mandelbrot.backend_failed());
+    CHECK(std::string(mandelbrot.backend_error()).empty());
+    CHECK(cv::norm(generate_mat(mandelbrot), expected, cv::NORM_INF) == 0.0);
+}
+
+// Float32 accuracy depends on the ULP at the coordinate magnitude, not just on
+// the pixel spacing: a large center swallows a small delta when rounded to
+// float, so adjacent pixels can share the same coordinate.
+void test_float32_coordinate_quantization() {
+    Mandelbrot shallow(64, 16, 16);
+    shallow.set_precision(Mandelbrot::Precision::Float32);
+    shallow.setView(1.0, 0.0, 0.0);
+    CHECK(shallow.float32_min_step_ulps() > 100.0);
+
+    Mandelbrot centered(64, 16, 16);
+    centered.set_precision(Mandelbrot::Precision::Float32);
+    centered.setView(1.0e5, 0.0, 0.0);
+    CHECK(centered.float32_min_step_ulps() > 100.0);
+
+    Mandelbrot offset_center(64, 16, 16);
+    offset_center.set_precision(Mandelbrot::Precision::Float32);
+    offset_center.setView(1.0e5, 1.0e8, 0.0);
+    CHECK(offset_center.float32_min_step_ulps() == 0.0);
+
+    Mandelbrot deep(64, 16, 16);
+    deep.set_precision(Mandelbrot::Precision::Float32);
+    deep.setView(1.0e7, -0.743643887037158704752191506114774, 0.131825904205311970493132056385139);
+    CHECK(deep.float32_min_step_ulps() == 0.0);
+}
+
 // generate_into() must render the same pixels as generate() into a
 // caller-provided storage buffer, and must reject buffers the kernels would
 // write past (wrong type, too few rows, narrower than the padded width).
@@ -800,6 +869,8 @@ auto main() -> int {
     test_float32_kernels_match_scalar();
     test_forced_kernel_rendering();
     test_float32_rendering();
+    test_float32_coordinate_quantization();
+    test_backend_failure_fallback();
     test_generate_into();
     test_iterations_and_pixel_order();
     test_video_codec_mapping();
