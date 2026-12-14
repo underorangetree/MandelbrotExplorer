@@ -8,6 +8,7 @@
 #include <cstring>
 #include <deque>
 #include <exception>
+#include <fstream>
 #include <format>
 #include <iostream>
 #include <memory>
@@ -267,6 +268,17 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
     if (config.quality >= 0 && !writer.set(cv::VIDEOWRITER_PROP_QUALITY, static_cast<double>(config.quality))) {
         std::cerr << "Warning: the " << config.codec << " encoder does not support --quality.\n";
     }
+
+    std::ofstream frame_times;
+    if (!config.frame_times_file.empty()) {
+        frame_times.open(config.frame_times_file);
+        if (!frame_times) {
+            std::cerr << "Could not open the frame-times file for write: "
+                      << config.frame_times_file << "\n";
+            return static_cast<int>(ExitStatus::InvalidArgument);
+        }
+        frame_times << "frame,zoom,render_ms\n";
+    }
     const std::string kernel_description =
         gpu_backend != nullptr ? std::string(gpu_backend->name()) + " compute" : mandelbrot.kernel_name();
     std::cout << std::format("Video will be saved to {}. Using {} threads. Backend: {}. Kernel: {}. Precision: {}. Codec: {}.\n", config.output_file, mandelbrot.thread_count(), backend_description, kernel_description, config.precision, config.codec);
@@ -392,6 +404,9 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
             }
             TimePoint end = std::chrono::steady_clock::now();
             double elapsed = static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(end - start).count()) / 1'000'000.0;
+            if (frame_times) {
+                frame_times << std::format("{},{:.17g},{:.6f}\n", frame, zoom, elapsed * 1000.0);
+            }
             progress_update_elapsed += elapsed;
             if (elapsed > 0.0) {
                 render_speed = (0.63 * render_speed) + (0.37 / elapsed);

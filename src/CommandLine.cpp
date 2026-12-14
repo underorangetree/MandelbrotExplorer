@@ -54,7 +54,8 @@ const std::unordered_map<std::string, int> subcommand_index = {
     {"--precision", 14},
     {"--backend", 15},
     {"--device", 16},
-    {"--perturbation-threshold", 17}
+    {"--perturbation-threshold", 17},
+    {"--frame-times", 18}
 };
 
 auto parse_int(const std::string& value, const std::string& arg, int min_value, int max_value) -> std::optional<int> {
@@ -102,6 +103,7 @@ void print_usage(const char* program) {
               << "  -h, --help             Show this help message and exit\n"
               << "  -v, --version          Show the version and exit\n"
               << "  -o, --output <file>    Set output video file name (default: " << defaults.output_file << ")\n"
+              << "  --frame-times <file>  Write per-frame render times as CSV (frame,zoom,render_ms)\n"
               << "  -s, --size <WxH>       Set video size (default: " << defaults.width << 'x' << defaults.height << ")\n"
               << "  --width <value>        Set video width (default: " << defaults.width << ")\n"
               << "  --height <value>       Set video height (default: " << defaults.height << ")\n"
@@ -304,6 +306,13 @@ auto parse_command_line(std::span<char* const> args, RenderConfig& config) -> st
                     config.perturbation_threshold_ulps = *parsed;
                     break;
                 }
+                case 18:
+                    if (value.empty()) {
+                        std::cerr << "Frame-times file name must not be empty.\n";
+                        return ExitStatus::InvalidArgument;
+                    }
+                    config.frame_times_file = value;
+                    break;
                 default:
                     std::cerr << "Unsolved argument: " << arg << "\nPlease report this bug.\n";
                     return ExitStatus::Bug;

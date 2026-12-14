@@ -200,6 +200,7 @@ Windows 上用 vcpkg 预设构建时，OpenCV 运行库（含其第三方依赖�
 -h, --help            显示帮助并退出
 -v, --version         显示版本并退出
 -o, --output <file>   输出文件名（默认 mandelbrot.mp4）
+--frame-times <file>  写出每帧渲染耗时 CSV（frame,zoom,render_ms）
 -s, --size <WxH>      视频尺寸 WxH（默认 1920x1080）
 --width <value>       视频宽度（默认 1920）
 --height <value>      视频高度（默认 1080）
@@ -225,6 +226,17 @@ Windows 上用 vcpkg 预设构建时，OpenCV 运行库（含其第三方依赖�
 ```bash
 MandelbrotExplorer -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
 ```
+
+逐帧耗时与折线图：
+```bash
+MandelbrotExplorer -s 1920x1080 --maxiter 2000 --fps 60 --duration 10 \
+  --start-zoom 0.5 --end-zoom 1e20 --center 0,1 \
+  -o deep.mp4 --frame-times deep_times.csv
+python tools/frame_time_chart.py deep_times.csv deep_times.svg
+```
+CSV 记录的是每帧 `generate_into` 的渲染耗时，不包括视频编码/写盘时间；
+折线图脚本只依赖 Python 标准库，输出 SVG。可以用 `--mark-zoom <zoom> --mark-label <text>`
+在第一个达到该 zoom 的帧处画竖线（例如标记 BLA 起点）。
 
 参数会被校验：宽/高 `[1, 32768]`、`--maxiter` `[1, 1000000]`、`--fps` `[0.001, 1000]`、
 `--duration` `[0.001, 86400]`、`--threads` `[0, 1024]`、`--quality` `[0, 100]`、`--device` `[-1, 255]`、`--center` 坐标

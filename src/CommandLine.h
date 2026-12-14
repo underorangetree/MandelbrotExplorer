@@ -12,6 +12,7 @@ struct RenderConfig {
     double fps = 60.0;
     double duration_seconds = 10.0;
     std::string output_file = "mandelbrot.mp4";
+    std::string frame_times_file; // optional CSV: frame,zoom,render_ms
     std::string kernel = "auto"; // auto, scalar, avx2, avx512, neon
     std::string precision = "float64"; // float64, float32
     std::string backend = "auto"; // auto, cpu, gpu, vulkan, cuda
