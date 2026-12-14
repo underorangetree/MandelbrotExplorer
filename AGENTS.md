@@ -60,8 +60,9 @@ Before handing off, make sure the build succeeds and `ctest` passes. `cli_small_
 - `src/ViewSequence.h` / `src/VideoCodec.h` - parameterized zoom animation (`ZoomAnimation`: center + start/end zoom, cubic ease, per-frame base derived from the frame count) and codec name -> fourcc mapping used by the app, the benchmark and the video API.
 - `cmake/MandelbrotExplorerConfig.cmake.in` - package config template; the install exports `MandelbrotExplorer::mandelbrot_explorer` and (with video) `MandelbrotExplorer::mandelbrot_explorer_video` for `find_package`.
 - `bindings/python/` - ctypes + numpy binding for the C ABI (`selftest.py` is registered as the `python_binding` ctest when a Python interpreter is found); `pyproject.toml`, `stage_libraries.py` and `retag_wheel.py` bundle the native library into platform-tagged wheels; `manylinux_build.sh` builds the Linux wheel inside the manylinux image and `check_version.py` guards releases against version mismatches.
+- `tools/precision_table.py` - generates the FP32/FP64 precision/depth table; `--check` validates its float32 values against `mb_float32_min_step_ulps` (registered as the `precision_table` ctest). `tools/precision_compare.py` - manual f32-vs-f64 boundary-difference script.
 - `src/MandelbrotKernel.{h,cpp}` - `RowContext`, kernel declarations, runtime `select_kernel()`.
-- `src/RenderBackend.h` - optional non-CPU frame backend interface (`FrameJob`/`RenderBackend`).
+- `src/RenderBackend.h` - optional non-CPU frame backend interface (`FrameJob`/`RenderBackend`, `device_index()`, `tile_rows()`); `Mandelbrot::generate_frame` slices a frame into row bands when a backend asks for it.
 - `src/BackendSelection.h` - shared backend factory/selection (`BackendChoice`, CUDA-before-Vulkan for `gpu`/`auto`), used by the C ABI and video API.
 - `src/VulkanBackend.{h,cpp}` - optional Vulkan compute backend (device selection, device-local buffers + staging readback, float64/float32 pipelines, FP64 microbenchmark). Built only with `MANDELBROT_EXPLORER_WITH_GPU=ON`.
 - `shaders/` - GLSL compute shaders and `embed_spirv.py`; `src/VulkanShaderData.h` is the checked-in SPIR-V (regenerate with the `vulkan_shaders` target after editing shaders).
@@ -105,6 +106,7 @@ Before handing off, make sure the build succeeds and `ctest` passes. `cli_small_
 ## Docs
 - `README.md` is user-facing; keep it in sync when CLI behavior changes.
 - `docs/c-api.md` - C ABI tutorial (Chinese, user-facing); keep it in sync with the headers.
+- `docs/precision.md` - FP32/FP64 precision/depth table; regenerate it with `tools/precision_table.py` when the coordinate formula changes.
 - `CHANGELOG.md` - user-facing release notes (Keep a Changelog); add entries when releasing.
 - `ROADMAP.md` - the plan to 1.0.
 - `LICENSE` - MIT.

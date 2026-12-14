@@ -31,8 +31,8 @@ wheel 与现有 CI 不受影响。
 - [x] 精度（0.7 范围）：FP64 与 FP32 内核、与 CPU 内核的逐位/容差对比、设备能力不足时的明确警告、
       `auto` 的 FP64 实测回退、float32 坐标 ULP 诊断（0 = 塌缩，< 2 = 严重量化）。
       double-single、扰动理论/系列近似与渐进细化移至 0.8
-- [ ] 精度/深度对照表（文档）：0.7 先覆盖 FP32 / FP64 在各缩放范围、分辨率与中心坐标下的可靠性，
-      作为"实时预览深度上限"与降级策略的依据；0.8 随 double-single / 扰动一起扩展
+- [x] 精度/深度对照表（文档）：`docs/precision.md` 覆盖 FP32 / FP64 的坐标 ULP 上限、默认动画的
+      运行时 ULP 与 f32/f64 实测差异；0.8 随 double-single / 扰动一起扩展
 - [x] 接口（全部加性）：CLI `--backend cpu|gpu|vulkan|cuda|auto`（`--kernel` 保留）、C ABI 扩展、Python 参数
 - [x] 渲染目标抽象：CPU/GPU 共用 `FrameTargets`/`FrameJob`/`RenderBackend`；预览调度与渐进细化随 0.8
 - [x] 多 GPU 设备选择：CLI `--device`、C ABI `mb_set_device`/`mb_get_device` 与一次性/视频参数、
@@ -76,7 +76,7 @@ wheel 与现有 CI 不受影响。
 - [x] wheel 带 Vulkan：Linux/Windows 构建启用 `MANDELBROT_EXPLORER_WITH_GPU=ON` 并打包 loader；
       macOS wheel 明确为 CPU-only
 - [x] 多 GPU 设备参数与显存分块
-- [ ] 精度/深度对照表（FP32/FP64）
+- [x] 精度/深度对照表（FP32/FP64，`docs/precision.md`）
 - [x] CI 边界写入 README/AGENTS：只做软件 Vulkan + 编译验证，真实 GPU 由手动/自建 runner 验证
 - [ ] 全平台 CI 绿灯后由 tag 触发 Release + PyPI
 

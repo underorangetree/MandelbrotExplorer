@@ -312,7 +312,8 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 - `--precision float32` 的坐标只有约 7 位有效十进制数字。缩放深度是否可用取决于**坐标量级的
   float ULP**，而不只是像素间距：中心坐标越大，相邻像素越容易舍入到同一个 float。CLI 会扫描实际
   float32 坐标，在相邻像素落到同一 float（0 ULP）或间距小于 2 ULP 时打印警告；深缩放请用
-  `float64` 或减小 `--end-zoom`。
+  `float64` 或减小 `--end-zoom`。不同中心量级/分辨率的完整对照表见
+  [docs/precision.md](docs/precision.md)。
 - Vulkan/CUDA 后端当前是 GPU-only + CPU 回退，没有 CPU+GPU 混合调度；对低迭代/浅缩放场景，
   GPU 传输与回读开销可能使其不如 CPU。
 - 消费级 GPU 的 FP64 吞吐通常远低于 FP32（实测比例因卡而异）；`--backend auto` 会在比例低于
