@@ -8,6 +8,8 @@ wheel 与现有 CI 不受影响。
 
 - `v0.6.0` 已发布：GitHub Release + PyPI（`mandelbrot-explorer`，Trusted Publishing）；CLI、C ABI
   共享库、视频 API、Python 绑定、自定义视角、CMake 包与 CPack 均已就绪。
+- 当前代码/包版本为 **0.7.0**（`CMakeLists.txt`、Python `__version__`、`CHANGELOG` 已更新），
+  tag 与 PyPI 发布暂未执行。
 - CPU 新增 float32 内层计算选项（`--precision float32`），全部架构内核提供 float32 入口。
 - 里程碑 A 已基本完成：可选 Vulkan compute 与 CUDA compute 后端（`MANDELBROT_EXPLORER_WITH_GPU` /
   `MANDELBROT_EXPLORER_WITH_CUDA`，默认 OFF）、CLI/C ABI/Python 后端选择、float32/float64 内核、
@@ -72,7 +74,8 @@ wheel 与现有 CI 不受影响。
 
 ## 0.7 发布条件
 
-- [ ] 版本升到 `0.7.0`：`CMakeLists.txt`、Python `__version__`、`CHANGELOG` 与 tag 一致
+- [x] 版本升到 `0.7.0`：`CMakeLists.txt`、Python `__version__`、`CHANGELOG` 已更新
+- [ ] 打 `v0.7.0` tag（触发 Release + PyPI；暂缓执行）
 - [x] wheel 带 Vulkan：Linux/Windows 构建启用 `MANDELBROT_EXPLORER_WITH_GPU=ON` 并打包 loader；
       macOS wheel 明确为 CPU-only
 - [x] 多 GPU 设备参数与显存分块

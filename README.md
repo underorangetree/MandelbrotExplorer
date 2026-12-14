@@ -294,7 +294,7 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 
 三者遵循[语义化版本](https://semver.org/lang/zh-CN/)：**0.x 期间次版本号递增表示可能包含破坏性
 变更**（会记录在 [CHANGELOG.md](CHANGELOG.md)），修订号只修复问题；1.0 之后破坏性变更只随主版本号
-发生。0.x 期间依赖 C ABI 的程序建议固定到具体版本（如 `mandelbrot-explorer==0.6.0`）。动态库的
+发生。0.x 期间依赖 C ABI 的程序建议固定到具体版本（如 `mandelbrot-explorer==0.7.0`）。动态库的
 `SOVERSION` 目前为 `0`，1.0 起跟随主版本号。
 
 ## 平台支持与已知限制

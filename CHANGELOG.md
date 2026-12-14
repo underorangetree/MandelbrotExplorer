@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-14
+
 ### 新增
 
 - 可选 CUDA compute 后端（`-DMANDELBROT_EXPLORER_WITH_CUDA=ON`）：构建期用 nvcc 将内核编译为
@@ -118,6 +120,7 @@
   黑体辐射颜色映射，MP4 导出与平滑缩放动画。
 - 参数校验与 `--help`；macOS（Homebrew）构建支持。
 
-[Unreleased]: https://github.com/underorangetree/MandelbrotExplorer/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/underorangetree/MandelbrotExplorer/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/underorangetree/MandelbrotExplorer/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/underorangetree/MandelbrotExplorer/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/underorangetree/MandelbrotExplorer/releases/tag/v0.5.0
