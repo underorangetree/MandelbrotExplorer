@@ -1,0 +1,182 @@
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <memory>
+#include <string>
+#include <vector>
+#include "Mandelbrot.h"
+#ifdef MANDELBROT_EXPLORER_WITH_GPU
+#include "VulkanBackend.h"
+#endif
+#ifdef MANDELBROT_EXPLORER_WITH_CUDA
+#include "CudaBackend.h"
+#endif
+
+#define CHECK(condition)                                                                        \
+    do {                                                                                        \
+        if (!(condition)) {                                                                     \
+            std::fprintf(stderr, "CHECK failed: %s (%s:%d)\n", #condition, __FILE__, __LINE__); \
+            return false;                                                                       \
+        }                                                                                       \
+    } while (false)
+
+namespace {
+
+struct Frame {
+    std::vector<std::uint8_t> colors;
+    std::vector<std::int32_t> iterations;
+};
+
+auto render(Mandelbrot& mandelbrot, bool colors, bool iterations) -> Frame {
+    Frame frame;
+    const std::size_t stride = static_cast<std::size_t>(mandelbrot.storage_width()) * 3;
+    frame.colors.resize(colors ? static_cast<std::size_t>(mandelbrot.frame_height()) * stride : 0);
+    frame.iterations.resize(iterations
+                                ? static_cast<std::size_t>(mandelbrot.frame_height()) * mandelbrot.storage_width()
+                                : 0);
+    mandelbrot.generate_frame({
+        .bgr = colors ? frame.colors.data() : nullptr,
+        .bgr_stride = colors ? stride : 0,
+        .iterations = iterations ? frame.iterations.data() : nullptr,
+        .iterations_stride = iterations
+                                 ? static_cast<std::size_t>(mandelbrot.storage_width()) * sizeof(std::int32_t)
+                                 : 0,
+    });
+    return frame;
+}
+
+auto compare(const Frame& reference, const Frame& actual, int width, int height) -> bool {
+    const std::size_t pixels = static_cast<std::size_t>(width) * height;
+    if (!reference.iterations.empty()) {
+        std::size_t differences = 0;
+        for (std::size_t index = 0; index < pixels; ++index) {
+            differences += reference.iterations[index] != actual.iterations[index] ? 1 : 0;
+        }
+        if (differences > std::max<std::size_t>(1, pixels / 1000)) {
+            std::fprintf(stderr, "GPU/CPU iteration mismatch: %zu / %zu pixels\n", differences, pixels);
+            return false;
+        }
+        std::printf("  iteration differences: %zu / %zu\n", differences, pixels);
+    }
+    if (!reference.colors.empty()) {
+        std::size_t differences = 0;
+        for (std::size_t index = 0; index < pixels; ++index) {
+            const std::size_t offset = index * 3;
+            differences += (reference.colors[offset] != actual.colors[offset] ||
+                            reference.colors[offset + 1] != actual.colors[offset + 1] ||
+                            reference.colors[offset + 2] != actual.colors[offset + 2])
+                               ? 1
+                               : 0;
+        }
+        if (differences > std::max<std::size_t>(1, pixels / 1000)) {
+            std::fprintf(stderr, "GPU/CPU color mismatch: %zu / %zu pixels\n", differences, pixels);
+            return false;
+        }
+        std::printf("  color differences: %zu / %zu\n", differences, pixels);
+    }
+    return true;
+}
+
+auto test_backend(RenderBackend& backend) -> bool {
+    std::printf("%s device: %s (fp64 %s)\n", backend.name(), backend.device_name(),
+                backend.supports_fp64() ? "supported" : "unsupported");
+
+    constexpr int width = 320;
+    constexpr int height = 240;
+    constexpr int max_iterations = 300;
+    constexpr double center_x = -0.743643887037158704752191506114774;
+    constexpr double center_y = 0.131825904205311970493132056385139;
+    const std::array<double, 4> zooms = {0.8, 100.0, 10000.0, 1000000.0};
+
+    for (const bool single : {true, false}) {
+        if (!single && !backend.supports_fp64()) {
+            std::printf("skipping float64: device has no FP64 support\n");
+            continue;
+        }
+        std::printf("%s:\n", single ? "float32" : "float64");
+        Mandelbrot cpu(width, height, max_iterations, 2);
+        Mandelbrot gpu(width, height, max_iterations, 2);
+        gpu.set_backend(&backend);
+        cpu.set_precision(single ? Mandelbrot::Precision::Float32 : Mandelbrot::Precision::Float64);
+        gpu.set_precision(single ? Mandelbrot::Precision::Float32 : Mandelbrot::Precision::Float64);
+
+        for (const double zoom : zooms) {
+            std::printf(" zoom %g\n", zoom);
+            cpu.setView(zoom, center_x, center_y);
+            gpu.setView(zoom, center_x, center_y);
+            const Frame reference = render(cpu, true, true);
+            const Frame actual = render(gpu, true, true);
+            CHECK(compare(reference, actual, cpu.storage_width(), height));
+        }
+
+        // The color map is rebuilt on pixel-order changes and uploaded again.
+        cpu.set_pixel_order(Mandelbrot::PixelOrder::Rgb);
+        gpu.set_pixel_order(Mandelbrot::PixelOrder::Rgb);
+        cpu.setView(1.0, -0.5, 0.0);
+        gpu.setView(1.0, -0.5, 0.0);
+        CHECK(compare(render(cpu, true, true), render(gpu, true, true), cpu.storage_width(), height));
+        cpu.set_pixel_order(Mandelbrot::PixelOrder::Bgr);
+        gpu.set_pixel_order(Mandelbrot::PixelOrder::Bgr);
+
+        // Iterations-only output must work without a color target.
+        cpu.setView(1.0, 0.0, 0.0);
+        gpu.setView(1.0, 0.0, 0.0);
+        const Frame reference_iterations = render(cpu, false, true);
+        const Frame actual_iterations = render(gpu, false, true);
+        CHECK(compare(reference_iterations, actual_iterations, cpu.storage_width(), height));
+        CHECK(reference_iterations.iterations[(height / 2) * cpu.storage_width() + cpu.storage_width() / 2] ==
+              max_iterations);
+
+        // A caller-provided stride wider than the storage width must be honoured.
+        const int wide_stride = (gpu.storage_width() + 16) * 3;
+        std::vector<std::uint8_t> wide(static_cast<std::size_t>(height) * wide_stride, 0xCD);
+        gpu.generate_frame({.bgr=wide.data(), .bgr_stride=static_cast<std::size_t>(wide_stride)});
+        const Frame narrow = render(gpu, true, false);
+        bool same_valid_region = true;
+        for (int row = 0; row < height; ++row) {
+            for (int column = 0; column < gpu.storage_width() * 3; ++column) {
+                same_valid_region = same_valid_region &&
+                                    wide[static_cast<std::size_t>(row) * wide_stride + column] ==
+                                        narrow.colors[static_cast<std::size_t>(row) * gpu.storage_width() * 3 + column];
+            }
+        }
+        CHECK(same_valid_region);
+    }
+    return true;
+}
+
+} // namespace
+
+auto main() -> int {
+    int tested = 0;
+    std::string error;
+#ifdef MANDELBROT_EXPLORER_WITH_GPU
+    if (const std::unique_ptr<VulkanBackend> backend = VulkanBackend::create_with_error(-1, error)) {
+        if (!test_backend(*backend)) {
+            return 1;
+        }
+        ++tested;
+    } else {
+        std::printf("skipping Vulkan backend: %s\n", error.c_str());
+    }
+    error.clear();
+#endif
+#ifdef MANDELBROT_EXPLORER_WITH_CUDA
+    if (const std::unique_ptr<CudaBackend> backend = CudaBackend::create_with_error(-1, error)) {
+        if (!test_backend(*backend)) {
+            return 1;
+        }
+        ++tested;
+    } else {
+        std::printf("skipping CUDA backend: %s\n", error.c_str());
+    }
+#endif
+    if (tested == 0) {
+        std::printf("no GPU backend available\n");
+        return 3;
+    }
+    std::printf("gpu backend OK\n");
+    return 0;
+}

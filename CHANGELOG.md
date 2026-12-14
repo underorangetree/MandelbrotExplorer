@@ -7,6 +7,14 @@
 
 ### 新增
 
+- 可选 CUDA compute 后端（`-DMANDELBROT_EXPLORER_WITH_CUDA=ON`）：构建期用 nvcc 将内核编译为
+  PTX 并嵌入二进制，运行期通过 CUDA Driver API 动态加载，只需 NVIDIA 驱动（不依赖 cudart DLL）。
+  CLI `--backend cuda|gpu|vulkan|auto`：`gpu`/`auto` 优先 CUDA 再 Vulkan，`cuda`/`vulkan` 为显式
+  选择；新增 `MB_CUDA_DEVICE`、`MB_CUDA_PROFILE`、`gpu_backend` 与 `cli_cuda` 测试。
+- 可选 Vulkan compute 后端（`-DMANDELBROT_EXPLORER_WITH_GPU=ON`）：Vulkan 计算着色器直接写入
+  颜色/迭代输出；设备优先独显，可用 `MB_GPU_DEVICE` 选择，GPU 失败时自动回退 CPU。`auto`
+  会实测 FP64/FP32 比例，低于 1/8 时 float64 走 CPU；显式 GPU float64 会打印警告但仍运行。
+  新增 `gpu_backend` 与 CLI 测试（无设备时跳过），benchmark 支持 `MB_BACKEND`。
 - CPU float32 计算选项：CLI `--precision float32`（默认 `float64`）。所有架构内核
   （scalar / AVX2 / AVX-512 / NEON）都新增 float32 入口，SIMD 每次迭代处理两倍像素；
   C ABI 新增 `mb_set_precision` / `mb_get_precision` 与 `mb_render_params.precision`

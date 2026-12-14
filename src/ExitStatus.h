@@ -6,5 +6,6 @@ enum ExitStatus : std::uint8_t {
     InvalidArgument,
     VideoWriterError,
     MemoryAllocationError,
-    RuntimeError
+    RuntimeError,
+    GpuUnavailable
 };

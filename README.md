@@ -11,6 +11,7 @@
 ## 特性
 - 🚀 运行时分派的 SIMD 加速 – 启动时按运行 CPU 自动选择标量 / AVX2 / AVX-512（x86）/ NEON（ARM）内核，每次迭代同时处理多个像素点。
 - ⚡ 可选 float32 内层计算 – `--precision float32` 让每个 SIMD 向量容纳两倍像素（吞吐通常提升 1.3–2×），适合浅层缩放；默认 float64。
+- 🎮 可选 Vulkan/CUDA GPU 后端 – `--backend gpu|vulkan|cuda|auto` 用计算着色器/内核渲染，CPU 内核作为回退；消费级显卡的 FP64 很慢时会自动警告/回退。
 - 🧵 多线程渲染 – 线程池配合按行的原子任务窃取，动态均衡各行的负载。
 - 🎨 彩色可视化 – 采用近似 <6000K 黑体辐射颜色映射。
 - 🎥 视频导出 – 生成 MP4 视频，支持平滑缩放动画。
@@ -69,6 +70,29 @@ cmake --build build --config Release
 Linux 上可先 `sudo apt install libopencv-dev`；Windows 上手动使用 vcpkg 时加上
 `-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`。
 
+### 启用 GPU 后端（可选）
+
+GPU 后端默认关闭，核心库仍然不依赖 Vulkan/CUDA/OpenCV。可以单独或同时启用：
+
+```bash
+# Vulkan（跨厂商）
+cmake --preset windows-msvc-vs2026 -DMANDELBROT_EXPLORER_WITH_GPU=ON
+cmake --build --preset windows-msvc-vs2026-release
+
+# CUDA（NVIDIA，需要 CUDA Toolkit 提供 nvcc）
+cmake --preset windows-msvc-vs2026 -DMANDELBROT_EXPLORER_WITH_CUDA=ON
+cmake --build --preset windows-msvc-vs2026-release
+```
+
+Vulkan 需要 Vulkan 1.2 驱动、头文件和 loader（vcpkg：`vcpkg install vulkan-headers vulkan-loader`）；
+Linux 另需 `libvulkan-dev`，macOS 需 MoltenVK。着色器的 SPIR-V 已生成并提交在
+`src/VulkanShaderData.h`，普通构建不需要 shader 编译器；修改 `shaders/*.comp` 后可用
+`vulkan_shaders` target 重新生成（需要 `glslang[tools]`，或手动运行 `shaders/embed_spirv.py`）。
+
+CUDA 后端在构建期用 nvcc 将内核编译为 PTX 并嵌入二进制，运行期通过
+`nvcuda.dll`/`libcuda.so.1` 动态加载 CUDA Driver API，因此**不需要 cudart 运行库**，只需要 NVIDIA
+驱动。PTX 默认目标为 `compute_75`，可用 `-DMANDELBROT_CUDA_PTX_ARCH=compute_XX` 覆盖。
+
 ## 安装
 
 ```bash
@@ -108,6 +132,7 @@ Windows 上用 vcpkg 预设构建时，OpenCV 运行库（含其第三方依赖�
 --threads <value>     渲染线程数，0 = 自动（默认 0）
 --kernel <name>       强制使用指定内核：auto|scalar|avx2|avx512|neon（默认 auto）
 --precision <name>    CPU 计算精度：float64|float32（默认 float64；float32 更快，仅适合浅层缩放）
+--backend <name>      渲染后端：cpu|gpu|vulkan|cuda|auto（默认 cpu；gpu 优先 CUDA 再 Vulkan）
 --codec <name>        输出编码器：mp4v|h264|h265|vp9|av1|mjpg（默认 mp4v）
 --quality <value>     编码质量 0-100（默认 -1，即编码器默认值）
 --center <X,Y>        动画/视角中心（默认 -0.743644,0.131826，海马谷深焦点）
@@ -123,7 +148,8 @@ MandelbrotExplorer -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
 参数会被校验：宽/高 `[1, 32768]`、`--maxiter` `[1, 1000000]`、`--fps` `[0.001, 1000]`、
 `--duration` `[0.001, 86400]`、`--threads` `[0, 1024]`、`--quality` `[0, 100]`、`--center` 坐标
 `[-10, 10]`、`--start-zoom`/`--end-zoom` `[1e-12, 1e12]`，`--codec` 限
-`mp4v|h264|h265|vp9|av1|mjpg`，`--precision` 限 `float64|float32`，且 `FPS × 时长 ≥ 1` 帧；非法输入会打印错误并退出。
+`mp4v|h264|h265|vp9|av1|mjpg`，`--precision` 限 `float64|float32`，`--backend` 限
+`cpu|gpu|vulkan|cuda|auto`，且 `FPS × 时长 ≥ 1` 帧；非法输入会打印错误并退出。
 编码器是否可用取决于 OpenCV 的构建（FFmpeg 后端）；打不开时会报错退出，
 `--quality` 不被某编码器支持时打印警告并继续。
 
@@ -137,10 +163,31 @@ MandelbrotExplorer -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
 | 3 | 无法打开视频编码器（无可用后端；ctest 以此为跳过标志） |
 | 4 | 内存分配失败 |
 | 5 | OpenCV 或运行期错误 |
+| 6 | 请求了 GPU 后端但对应 Vulkan/CUDA 不可用或不支持所需精度 |
 
 缩放动画默认围绕海马谷深焦点做指数缩放，缓动为三次贝塞尔（等价于 smoothstep）：每帧倍率由
 帧数推算，因此最后一帧精确到达 `--end-zoom`；`--start-zoom` 与 `--end-zoom` 相等即静态视角，
 `--end-zoom` 小于起始值则是缩小动画。曲线与默认值定义在 `src/ViewSequence.h`。
+
+### GPU 后端
+
+```bash
+MandelbrotExplorer --backend gpu --precision float32 -s 1920x1080 --fps 30 --duration 5 -o gpu.mp4
+MandelbrotExplorer --backend cuda --precision float32 -o cuda.mp4
+MandelbrotExplorer --backend vulkan --precision float32 -o vulkan.mp4
+```
+
+- `--backend gpu`：优先 CUDA（NVIDIA），不可用时尝试 Vulkan；两者都不可用时报错退出。
+- `--backend cuda` / `--backend vulkan`：只使用指定后端，不自动切换。
+- `--backend auto`：与 `gpu` 相同的选择顺序，但不可用或 FP64 过慢时自动回退 CPU。
+- float64 会先实测 GPU 的 FP64/FP32 吞吐比，低于 1/8 时 `auto` 走 CPU；显式
+  `gpu`/`cuda`/`vulkan` 会打印比例和警告但仍继续。
+- `MB_CUDA_DEVICE=<index>` 选择 CUDA 设备；`MB_GPU_DEVICE=<index>` 选择 Vulkan 物理设备
+  （序号见 `vulkaninfo --summary`）。
+- `MB_CUDA_PROFILE=1` / `MB_VULKAN_PROFILE=1` 打印每帧的上传、提交与回读耗时。
+- 当前 GPU 后端只接入 CLI 与 benchmark，C ABI/Python 仍使用 CPU；CPU+GPU 混合调度尚未实现。
+- Vulkan 需要 Vulkan 1.2 与 `storageBuffer8BitAccess`；CUDA 需要 NVIDIA 驱动。不满足时
+  显式 GPU 后端返回退出码 6。
 
 ## 作为库使用（C ABI）
 构建后会生成共享库 `mandelbrot_explorer`（`libmandelbrot_explorer.so` / `mandelbrot_explorer.dll`）和 C 头文件
@@ -214,7 +261,8 @@ ctest --test-dir build --output-on-failure
 mandelbrot_benchmark             # 固定视角，对比按行与原子任务窃取调度
 mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 ```
-用环境变量选择内核/精度：`MB_KERNEL=avx2 MB_PRECISION=float32 mandelbrot_benchmark`。
+用环境变量选择内核/精度/后端：`MB_KERNEL=avx2 MB_PRECISION=float32 MB_BACKEND=cuda mandelbrot_benchmark`
+（`MB_BACKEND` 可为 `cpu|gpu|vulkan|cuda|auto`）。
 
 ## 公开 API 与版本策略
 
@@ -243,6 +291,10 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 - 缓动曲线形状（三次贝塞尔）与每帧倍率的推算规则目前不可调，只能设置中心与两端的缩放值。
 - `--precision float32` 的坐标只有约 7 位有效十进制数字，缩放超过约 1e5（或中心坐标较大）后
   会出现块状/失真；深缩放请保持默认的 `float64`（CLI 在动画终点缩放超过 1e4 时会打印警告）。
+- Vulkan/CUDA 后端当前是 GPU-only + CPU 回退，没有 CPU+GPU 混合调度；对低迭代/浅缩放场景，
+  GPU 传输与回读开销可能使其不如 CPU。
+- 消费级 GPU 的 FP64 吞吐通常远低于 FP32（实测比例因卡而异）；`--backend auto` 会在比例低于
+  1/8 时回退 CPU，显式 GPU float64 会打印警告但仍尊重选择。
 - 视频导出依赖 OpenCV 的编码后端；`--quality` 是否生效由具体编码器决定。
 - Python wheel：Linux 需要 glibc >= 2.28（manylinux_2_28），macOS wheel 为 arm64 且 macOS 版本
   要求与构建 runner 一致（当前为 14+）；其余平台从源码构建。
@@ -255,6 +307,8 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
   API、颜色（BGR/RGB）与 int32 迭代数组输出、BMP/PNM 写图、取消。
 - `MandelbrotOpenCV.h` – 可选的 OpenCV 适配（`generate_mat`/`generate_into_mat`）。
 - `MandelbrotKernel_{scalar,avx2,avx512,neon}.cpp` – 每架构的内层迭代内核（每份都提供 float64 与 float32 两个入口）。
+- `src/VulkanBackend.cpp` + `shaders/` – 可选 Vulkan 计算后端：设备/内存管理、命令缓冲、SPIR-V 管线与回读；`src/RenderBackend.h` 是 CPU/GPU 共用的一帧接口。
+- `src/CudaBackend.cpp` + `src/CudaKernel.cu` – 可选 CUDA 后端：Driver API 动态加载、PTX 内核嵌入、设备缓冲与 pinned 回读；构建期需要 nvcc，运行期只需要 NVIDIA 驱动。
 - `MandelbrotKernel.cpp` – 运行时 CPU 探测与内核选择（`__cpuid`/`_xgetbv` 或 `__builtin_cpu_supports`）。
 - `ThreadPool.cpp` / `CommandLine.cpp` – 线程池与命令行解析。
 
@@ -263,5 +317,7 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 本项目基于 [MIT 许可证](LICENSE) 发布。
 
 第三方依赖：[OpenCV](https://opencv.org/)（Apache-2.0 许可证），发布二进制时请一并保留其许可声明。
+可选 GPU 后端使用 Vulkan Headers/Loader（Apache-2.0）；`glslang` 仅在重新生成 SPIR-V 时需要。
+CUDA 后端构建时需要 NVIDIA CUDA Toolkit（遵循 NVIDIA 的许可），运行期只需要 NVIDIA 驱动。
 
 变更记录见 [CHANGELOG.md](CHANGELOG.md)，通往 1.0 的计划见 [ROADMAP.md](ROADMAP.md)。

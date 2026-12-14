@@ -8,6 +8,7 @@
 #include <vector>
 #include "ThreadPool.h"
 #include "MandelbrotKernel.h"
+#include "RenderBackend.h"
 class Mandelbrot {
 public:
     // Work-splitting strategy. Tiled is the default; PerRow reproduces the old
@@ -62,6 +63,7 @@ private:
     RowKernelF kernel_f32_ = nullptr;
     const char* kernel_name_ = "unknown";
     Schedule schedule_ = Schedule::Tiled;
+    RenderBackend* backend_ = nullptr;
 public:
     // _threads = 0 selects std::thread::hardware_concurrency() render threads.
     Mandelbrot(int _width = 1920, int _height = 1080, int _maxIterations = 2000, int _threads = 0);
@@ -71,6 +73,10 @@ public:
     auto operator=(Mandelbrot&&) -> Mandelbrot& = delete;
     void setView(double new_zoom, double new_offset_x, double new_offset_y);
     void set_schedule(Schedule schedule) { schedule_ = schedule; }
+    // Selects a non-CPU backend (for example the optional Vulkan backend) for
+    // subsequent generate*() calls. A backend failing a frame falls back to the
+    // CPU kernels. The backend must outlive this object; pass nullptr to clear.
+    void set_backend(RenderBackend* backend) { backend_ = backend; }
     // Selects the inner-loop arithmetic for subsequent renders. The default is
     // Float64; Float32 is faster but is not suitable for deep zooms.
     void set_precision(Precision precision) { precision_ = precision; }

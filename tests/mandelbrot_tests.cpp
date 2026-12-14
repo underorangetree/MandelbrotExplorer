@@ -133,13 +133,15 @@ void test_command_line_success() {
     RenderConfig config;
     CHECK(config.kernel == "auto"); // default
     CHECK(config.precision == "float64"); // default
+    CHECK(config.backend == "cpu"); // default
     CHECK(config.codec == "mp4v");
     CHECK(config.quality == -1);
-    std::vector<std::string> args = {"prog", "--size", "100x50", "--maxiter", "10", "--fps", "2", "--duration", "3", "-o", "out.mp4", "--kernel", "scalar", "--precision", "float32", "--threads", "3", "--codec", "h264", "--quality", "80", "--center", "-0.5,0.5", "--start-zoom", "2", "--end-zoom", "1024"};
+    std::vector<std::string> args = {"prog", "--size", "100x50", "--maxiter", "10", "--fps", "2", "--duration", "3", "-o", "out.mp4", "--kernel", "scalar", "--precision", "float32", "--backend", "gpu", "--threads", "3", "--codec", "h264", "--quality", "80", "--center", "-0.5,0.5", "--start-zoom", "2", "--end-zoom", "1024"};
     auto result = parse(args, config);
     CHECK(!result.has_value());
     CHECK(config.kernel == "scalar");
     CHECK(config.precision == "float32");
+    CHECK(config.backend == "gpu");
     CHECK(config.threads == 3);
     CHECK(config.codec == "h264");
     CHECK(config.quality == 80);
@@ -206,6 +208,7 @@ void test_command_line_errors() {
         {"prog", "--kernel", "bogus"},
         {"prog", "--precision", "bogus"},
         {"prog", "--precision", "float16"},
+        {"prog", "--backend", "bogus"},
         {"prog", "--threads", "-1"},
         {"prog", "--threads", "abc"},
         {"prog", "--threads", "1025"},
@@ -246,6 +249,11 @@ void test_command_line_boundaries_accepted() {
         {"prog", "--kernel", "auto"},
         {"prog", "--precision", "float64"},
         {"prog", "--precision", "float32"},
+        {"prog", "--backend", "cpu"},
+        {"prog", "--backend", "gpu"},
+        {"prog", "--backend", "vulkan"},
+        {"prog", "--backend", "cuda"},
+        {"prog", "--backend", "auto"},
         {"prog", "--threads", "0"},
         {"prog", "--threads", "1024"},
         {"prog", "--codec", "mp4v"},

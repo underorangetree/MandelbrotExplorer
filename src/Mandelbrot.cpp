@@ -174,6 +174,32 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
     color_step_ = targets.bgr_stride;
     iteration_output_ = reinterpret_cast<uint8_t*>(targets.iterations);
     iteration_step_ = targets.iterations_stride;
+    if (backend_ != nullptr) {
+        const bool single = precision_ == Precision::Float32;
+        const FrameJob job{
+            .width = width,
+            .height = height,
+            .max_iterations = max_iterations,
+            .float32 = single,
+            .r_data = single ? static_cast<const void*>(r_data_f.get())
+                             : static_cast<const void*>(r_data.get()),
+            .i_data = single ? static_cast<const void*>(i_data_f.get())
+                             : static_cast<const void*>(i_data.get()),
+            .color_map = color_map.data(),
+            .color = targets.bgr,
+            .color_stride = targets.bgr_stride,
+            .iterations = targets.iterations,
+            .iterations_stride = targets.iterations_stride,
+            .cancelled = &cancel_requested_
+        };
+        if (backend_->render(job)) {
+            color_output_ = image.data();
+            color_step_ = static_cast<size_t>(width) * 3;
+            iteration_output_ = nullptr;
+            iteration_step_ = 0;
+            return;
+        }
+    }
     if (schedule_ == Schedule::PerRow) {
         for (int row_index = 0; row_index < height && !is_cancelled(); ++row_index) {
             thread_pool.enqueue([this, row_index]() {

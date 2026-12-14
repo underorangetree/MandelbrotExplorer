@@ -5,12 +5,23 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <opencv2/core.hpp>
 #include "Mandelbrot.h"
 #include "MandelbrotOpenCV.h"
 #include "ViewSequence.h"
+#ifdef MANDELBROT_EXPLORER_WITH_GPU
+#include "VulkanBackend.h"
+#endif
+#ifdef MANDELBROT_EXPLORER_WITH_CUDA
+#include "CudaBackend.h"
+#endif
 
 namespace {
+
+#if defined(MANDELBROT_EXPLORER_WITH_GPU) || defined(MANDELBROT_EXPLORER_WITH_CUDA)
+std::unique_ptr<RenderBackend> gpu_backend;
+#endif
 
 struct Measurement {
     double seconds_per_frame;
@@ -39,9 +50,52 @@ void apply_precision_from_env(Mandelbrot& mandelbrot) {
     std::exit(1);
 }
 
+void apply_backend_from_env(Mandelbrot& mandelbrot) {
+    const char* const backend_name = std::getenv("MB_BACKEND");
+    if (backend_name == nullptr || std::strcmp(backend_name, "cpu") == 0) {
+        return;
+    }
+#if defined(MANDELBROT_EXPLORER_WITH_GPU) || defined(MANDELBROT_EXPLORER_WITH_CUDA)
+    if (!gpu_backend) {
+        std::string error;
+#ifdef MANDELBROT_EXPLORER_WITH_CUDA
+        if (std::strcmp(backend_name, "cuda") == 0 || std::strcmp(backend_name, "gpu") == 0 ||
+            std::strcmp(backend_name, "auto") == 0) {
+            gpu_backend = CudaBackend::create_with_error(-1, error);
+        }
+#endif
+#ifdef MANDELBROT_EXPLORER_WITH_GPU
+        if (!gpu_backend && (std::strcmp(backend_name, "vulkan") == 0 ||
+                             std::strcmp(backend_name, "gpu") == 0 ||
+                             std::strcmp(backend_name, "auto") == 0)) {
+            gpu_backend = VulkanBackend::create_with_error(-1, error);
+        }
+#endif
+        if (!gpu_backend) {
+            std::fprintf(stderr, "Could not initialize the %s backend: %s\n", backend_name, error.c_str());
+            std::exit(1);
+        }
+        std::fprintf(stderr, "GPU: %s (%s, fp64 %s)\n", gpu_backend->device_name(), gpu_backend->name(),
+                     gpu_backend->supports_fp64() ? "supported" : "unsupported");
+    }
+    const char* const precision = std::getenv("MB_PRECISION");
+    const bool want_fp64 = precision == nullptr || std::strcmp(precision, "float64") == 0 ||
+                           std::strcmp(precision, "double") == 0;
+    if (want_fp64 && !gpu_backend->supports_fp64()) {
+        std::fprintf(stderr, "The selected GPU does not support float64; use MB_PRECISION=float32\n");
+        std::exit(1);
+    }
+    mandelbrot.set_backend(gpu_backend.get());
+#else
+    std::fprintf(stderr, "This build has no GPU backend; use MB_BACKEND=cpu\n");
+    std::exit(1);
+#endif
+}
+
 void apply_environment(Mandelbrot& mandelbrot) {
     apply_kernel_from_env(mandelbrot);
     apply_precision_from_env(mandelbrot);
+    apply_backend_from_env(mandelbrot);
 }
 
 auto measure(Mandelbrot::Schedule schedule, int width, int height, int max_iterations,

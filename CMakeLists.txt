@@ -16,6 +16,8 @@ endif()
 # With -DMANDELBROT_EXPLORER_WITH_VIDEO=OFF only the dependency-free core
 # library and the C ABI are built (used by the Python wheel job).
 option(MANDELBROT_EXPLORER_WITH_VIDEO "Build the OpenCV-based video API and the CLI application" ON)
+option(MANDELBROT_EXPLORER_WITH_GPU "Build the optional Vulkan compute backend" OFF)
+option(MANDELBROT_EXPLORER_WITH_CUDA "Build the optional CUDA compute backend" OFF)
 
 if(MANDELBROT_EXPLORER_WITH_VIDEO)
     find_package(OpenCV REQUIRED COMPONENTS core videoio)
@@ -32,6 +34,7 @@ add_library(mandelbrot_explorer_core STATIC
     src/MandelbrotKernel.cpp
     src/MandelbrotKernel.h
     src/MandelbrotKernel_scalar.cpp
+    src/RenderBackend.h
     src/ThreadPool.cpp
     src/ThreadPool.h
 )
@@ -68,6 +71,91 @@ if(_mandelbrot_arch MATCHES "x86_64|amd64|x64|i[3-6]86")
 elseif((_mandelbrot_arch MATCHES "aarch64|arm64") AND NOT MSVC)
     target_sources(mandelbrot_explorer_core PRIVATE src/MandelbrotKernel_neon.cpp)
     set_source_files_properties(src/MandelbrotKernel_neon.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
+
+# Optional Vulkan compute backend. It lives in its own static library so the
+# core stays free of Vulkan dependencies; the CLI links it only when enabled.
+if(MANDELBROT_EXPLORER_WITH_GPU)
+    find_package(Vulkan QUIET)
+    if(NOT Vulkan_FOUND)
+        find_path(MANDELBROT_VULKAN_INCLUDE_DIR vulkan/vulkan.h)
+        find_library(MANDELBROT_VULKAN_LIBRARY NAMES vulkan-1 vulkan)
+        if(NOT MANDELBROT_VULKAN_INCLUDE_DIR OR NOT MANDELBROT_VULKAN_LIBRARY)
+            message(FATAL_ERROR "MANDELBROT_EXPLORER_WITH_GPU requires Vulkan headers and the vulkan-1 loader")
+        endif()
+        add_library(Vulkan::Vulkan UNKNOWN IMPORTED)
+        set_target_properties(Vulkan::Vulkan PROPERTIES
+            IMPORTED_LOCATION "${MANDELBROT_VULKAN_LIBRARY}"
+            INTERFACE_INCLUDE_DIRECTORIES "${MANDELBROT_VULKAN_INCLUDE_DIR}")
+    endif()
+    add_library(mandelbrot_explorer_gpu STATIC
+        src/VulkanBackend.cpp
+        src/VulkanBackend.h
+        src/VulkanShaderData.h)
+    target_link_libraries(mandelbrot_explorer_gpu PUBLIC mandelbrot_explorer_core Vulkan::Vulkan)
+
+    # Optional convenience target: regenerate the checked-in SPIR-V header.
+    # Normal builds use src/VulkanShaderData.h and need no shader compiler.
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    find_program(GLSLANG_VALIDATOR NAMES glslangValidator glslang)
+    if(Python3_Interpreter_FOUND AND GLSLANG_VALIDATOR)
+        add_custom_target(vulkan_shaders
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/embed_spirv.py
+                    --glslang ${GLSLANG_VALIDATOR}
+                    --output ${CMAKE_CURRENT_SOURCE_DIR}/src/VulkanShaderData.h
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+            COMMENT "Regenerating Vulkan shader SPIR-V")
+    endif()
+endif()
+
+# Optional CUDA compute backend. The kernel is compiled to PTX at build time
+# and embedded; the CUDA driver API is loaded dynamically at runtime, so the
+# executable only needs the NVIDIA driver (no cudart DLL).
+if(MANDELBROT_EXPLORER_WITH_CUDA)
+    include(CheckLanguage)
+    check_language(CUDA)
+    if(NOT CMAKE_CUDA_COMPILER)
+        message(FATAL_ERROR "MANDELBROT_EXPLORER_WITH_CUDA requires the NVIDIA CUDA Toolkit (nvcc)")
+    endif()
+    enable_language(CUDA)
+    find_package(CUDAToolkit REQUIRED)
+
+    set(MANDELBROT_CUDA_PTX_ARCH "compute_75" CACHE STRING
+        "CUDA PTX target passed to nvcc -arch for the embedded Mandelbrot kernel")
+    set(_mandelbrot_cuda_ptx "${CMAKE_CURRENT_BINARY_DIR}/mandelbrot_cuda.ptx")
+    set(_mandelbrot_cuda_header "${CMAKE_CURRENT_BINARY_DIR}/CudaPtxData.h")
+    set(_mandelbrot_cuda_host_flags)
+    if(MSVC)
+        set(_mandelbrot_cuda_host_flags -Xcompiler /utf-8)
+    endif()
+    add_custom_command(
+        OUTPUT "${_mandelbrot_cuda_ptx}"
+        COMMAND "${CMAKE_CUDA_COMPILER}" -ptx -O3 -std=c++17 -arch=${MANDELBROT_CUDA_PTX_ARCH}
+                -ccbin "${CMAKE_CXX_COMPILER}"
+                ${_mandelbrot_cuda_host_flags}
+                -o "${_mandelbrot_cuda_ptx}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/CudaKernel.cu"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/CudaKernel.cu"
+        COMMENT "Compiling CUDA kernel to PTX")
+    add_custom_command(
+        OUTPUT "${_mandelbrot_cuda_header}"
+        COMMAND ${CMAKE_COMMAND}
+                -DPTX_FILE=${_mandelbrot_cuda_ptx}
+                -DOUTPUT_FILE=${_mandelbrot_cuda_header}
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_cuda_ptx.cmake"
+        DEPENDS "${_mandelbrot_cuda_ptx}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_cuda_ptx.cmake"
+        COMMENT "Embedding CUDA PTX")
+    add_library(mandelbrot_explorer_cuda STATIC
+        src/CudaBackend.cpp
+        src/CudaBackend.h
+        "${_mandelbrot_cuda_header}")
+    target_include_directories(mandelbrot_explorer_cuda PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}"
+        ${CUDAToolkit_INCLUDE_DIRS})
+    if(MSVC)
+        target_compile_options(mandelbrot_explorer_cuda PRIVATE /utf-8)
+    endif()
+    target_link_libraries(mandelbrot_explorer_cuda PUBLIC mandelbrot_explorer_core)
 endif()
 
 # Shared library with a C ABI, callable from other languages through FFI.
@@ -119,6 +207,14 @@ if(MANDELBROT_EXPLORER_WITH_VIDEO)
 
     add_executable(${PROJECT_NAME} src/main.cpp)
     target_link_libraries(${PROJECT_NAME} PRIVATE mandelbrot_explorer_core ${OpenCV_LIBS})
+    if(MANDELBROT_EXPLORER_WITH_GPU)
+        target_link_libraries(${PROJECT_NAME} PRIVATE mandelbrot_explorer_gpu)
+        target_compile_definitions(${PROJECT_NAME} PRIVATE MANDELBROT_EXPLORER_WITH_GPU=1)
+    endif()
+    if(MANDELBROT_EXPLORER_WITH_CUDA)
+        target_link_libraries(${PROJECT_NAME} PRIVATE mandelbrot_explorer_cuda)
+        target_compile_definitions(${PROJECT_NAME} PRIVATE MANDELBROT_EXPLORER_WITH_CUDA=1)
+    endif()
     install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     # On Windows the OpenCV runtime and its own dependencies must sit next to
     # the executable. With the vcpkg toolchain, enabling
@@ -149,6 +245,12 @@ install(FILES
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/MandelbrotExplorer)
 
 set(_mandelbrot_targets mandelbrot_explorer_core mandelbrot_explorer)
+if(MANDELBROT_EXPLORER_WITH_GPU)
+    list(APPEND _mandelbrot_targets mandelbrot_explorer_gpu)
+endif()
+if(MANDELBROT_EXPLORER_WITH_CUDA)
+    list(APPEND _mandelbrot_targets mandelbrot_explorer_cuda)
+endif()
 if(MANDELBROT_EXPLORER_WITH_VIDEO)
     list(APPEND _mandelbrot_targets mandelbrot_explorer_video ${PROJECT_NAME})
 endif()
@@ -192,6 +294,22 @@ if(BUILD_TESTING)
         set_tests_properties(python_binding PROPERTIES SKIP_RETURN_CODE 3)
     endif()
 
+    if(MANDELBROT_EXPLORER_WITH_GPU OR MANDELBROT_EXPLORER_WITH_CUDA)
+        add_executable(gpu_tests tests/gpu_tests.cpp)
+        target_link_libraries(gpu_tests PRIVATE mandelbrot_explorer_core)
+        if(MANDELBROT_EXPLORER_WITH_GPU)
+            target_link_libraries(gpu_tests PRIVATE mandelbrot_explorer_gpu)
+            target_compile_definitions(gpu_tests PRIVATE MANDELBROT_EXPLORER_WITH_GPU=1)
+        endif()
+        if(MANDELBROT_EXPLORER_WITH_CUDA)
+            target_link_libraries(gpu_tests PRIVATE mandelbrot_explorer_cuda)
+            target_compile_definitions(gpu_tests PRIVATE MANDELBROT_EXPLORER_WITH_CUDA=1)
+        endif()
+        add_test(NAME gpu_backend COMMAND gpu_tests)
+        # Exit code 3 = no usable GPU backend: skipped, like the video backend.
+        set_tests_properties(gpu_backend PROPERTIES SKIP_RETURN_CODE 3)
+    endif()
+
     if(MANDELBROT_EXPLORER_WITH_VIDEO)
         add_executable(mandelbrot_tests tests/mandelbrot_tests.cpp)
         target_link_libraries(mandelbrot_tests PRIVATE mandelbrot_explorer_core ${OpenCV_LIBS})
@@ -199,6 +317,14 @@ if(BUILD_TESTING)
 
         add_executable(mandelbrot_benchmark tests/benchmark.cpp)
         target_link_libraries(mandelbrot_benchmark PRIVATE mandelbrot_explorer_core ${OpenCV_LIBS})
+        if(MANDELBROT_EXPLORER_WITH_GPU)
+            target_link_libraries(mandelbrot_benchmark PRIVATE mandelbrot_explorer_gpu)
+            target_compile_definitions(mandelbrot_benchmark PRIVATE MANDELBROT_EXPLORER_WITH_GPU=1)
+        endif()
+        if(MANDELBROT_EXPLORER_WITH_CUDA)
+            target_link_libraries(mandelbrot_benchmark PRIVATE mandelbrot_explorer_cuda)
+            target_compile_definitions(mandelbrot_benchmark PRIVATE MANDELBROT_EXPLORER_WITH_CUDA=1)
+        endif()
 
         add_executable(video_api_smoke tests/video_api_smoke.c)
         target_link_libraries(video_api_smoke PRIVATE mandelbrot_explorer_video)
@@ -236,6 +362,21 @@ if(BUILD_TESTING)
         set_tests_properties(cli_float32 PROPERTIES
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
             SKIP_RETURN_CODE 3)
+
+        if(MANDELBROT_EXPLORER_WITH_GPU)
+            add_test(NAME cli_vulkan COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 16 --fps 2 --duration 1 --backend vulkan --precision float32 -o ctest_vulkan.mp4)
+            # Exit code 6 = no usable Vulkan backend: skipped.
+            set_tests_properties(cli_vulkan PROPERTIES
+                WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+                SKIP_RETURN_CODE 6)
+        endif()
+
+        if(MANDELBROT_EXPLORER_WITH_CUDA)
+            add_test(NAME cli_cuda COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 16 --fps 2 --duration 1 --backend cuda --precision float32 -o ctest_cuda.mp4)
+            set_tests_properties(cli_cuda PROPERTIES
+                WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+                SKIP_RETURN_CODE 6)
+        endif()
     endif()
 endif()
 

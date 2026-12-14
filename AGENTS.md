@@ -11,6 +11,8 @@ A single executable with runtime-dispatched SIMD (scalar / AVX2 / NEON) and mult
 - CMake >= 3.23
 - OpenCV 4.x (`core`, `videoio`)
 - Optional: vcpkg (the Windows presets use it to provide OpenCV)
+- Optional GPU backend: Vulkan 1.2 headers + loader (`vulkan-headers`, `vulkan-loader` in vcpkg)
+- Optional CUDA backend: NVIDIA CUDA Toolkit (nvcc) at build time; runtime uses only the NVIDIA driver
 
 ## Build and test
 Prefer the CMake presets in `CMakePresets.json`.
@@ -21,6 +23,8 @@ cmake --preset windows-msvc-vs2026
 cmake --build --preset windows-msvc-vs2026-release
 ctest --test-dir build/windows-msvc-vs2026 -C Release --output-on-failure
 ```
+
+Add `-DMANDELBROT_EXPLORER_WITH_GPU=ON` to the configure step to build the optional Vulkan backend; the CLI then links it. Add `-DMANDELBROT_EXPLORER_WITH_CUDA=ON` for the optional CUDA backend (requires CUDA Toolkit/nvcc; the kernel is embedded as PTX and the driver API is loaded dynamically). Vulkan/CUDA tests and `cli_vulkan`/`cli_cuda` skip when no device/backend is available.
 
 Linux (system OpenCV):
 ```
@@ -45,7 +49,7 @@ the matching `*-relwithdebinfo` configure preset first for Ninja/Linux/macOS
 
 `-DMANDELBROT_EXPLORER_WITH_VIDEO=OFF` builds only the dependency-free core library and C ABI (used by the Python wheel workflow, and usable where OpenCV is unavailable).
 
-Before handing off, make sure the build succeeds and `ctest` passes. `cli_small_render` is skipped (exit code 3) when no usable video backend is available; that is expected.
+Before handing off, make sure the build succeeds and `ctest` passes. `cli_small_render` is skipped (exit code 3) when no usable video backend is available, and `cli_vulkan`/`cli_cuda`/`gpu_backend` are skipped (exit codes 6/6/3) without the corresponding GPU backend; that is expected.
 
 ## Layout
 - `src/main.cpp` - entry point (`run()` plus top-level exception handling), progress output, and the render->encode pipeline (a small frame-buffer pool feeding a writer thread).
@@ -57,22 +61,29 @@ Before handing off, make sure the build succeeds and `ctest` passes. `cli_small_
 - `cmake/MandelbrotExplorerConfig.cmake.in` - package config template; the install exports `MandelbrotExplorer::mandelbrot_explorer` and (with video) `MandelbrotExplorer::mandelbrot_explorer_video` for `find_package`.
 - `bindings/python/` - ctypes + numpy binding for the C ABI (`selftest.py` is registered as the `python_binding` ctest when a Python interpreter is found); `pyproject.toml`, `stage_libraries.py` and `retag_wheel.py` bundle the native library into platform-tagged wheels; `manylinux_build.sh` builds the Linux wheel inside the manylinux image and `check_version.py` guards releases against version mismatches.
 - `src/MandelbrotKernel.{h,cpp}` - `RowContext`, kernel declarations, runtime `select_kernel()`.
+- `src/RenderBackend.h` - optional non-CPU frame backend interface (`FrameJob`/`RenderBackend`).
+- `src/VulkanBackend.{h,cpp}` - optional Vulkan compute backend (device selection, device-local buffers + staging readback, float64/float32 pipelines, FP64 microbenchmark). Built only with `MANDELBROT_EXPLORER_WITH_GPU=ON`.
+- `shaders/` - GLSL compute shaders and `embed_spirv.py`; `src/VulkanShaderData.h` is the checked-in SPIR-V (regenerate with the `vulkan_shaders` target after editing shaders).
+- `src/CudaBackend.{h,cpp}` + `src/CudaKernel.cu` - optional CUDA backend (driver API loaded dynamically, PTX compiled at build time and embedded via `cmake/embed_cuda_ptx.cmake`, pinned readback). Built only with `MANDELBROT_EXPLORER_WITH_CUDA=ON`; no cudart runtime dependency.
 - `src/MandelbrotKernel_{scalar,avx2,avx512,neon}.cpp` - per-architecture inner-loop kernels; each exposes a float64 and a float32 entry point.
 - `src/ThreadPool.{h,cpp}` - thread pool.
 - `src/CommandLine.{h,cpp}` - CLI parsing and `RenderConfig`.
 - `src/MandelbrotLimits.h` - single source of truth for dimension/iteration bounds.
 - `src/ExitStatus.h` - process exit codes.
-- `tests/mandelbrot_tests.cpp` - unit and CLI tests; `tests/benchmark.cpp` - benchmark; `tests/c_api_smoke.c` - C ABI smoke test.
+- `tests/mandelbrot_tests.cpp` - unit and CLI tests; `tests/benchmark.cpp` - benchmark; `tests/c_api_smoke.c` - C ABI smoke test; `tests/gpu_tests.cpp` - GPU/CPU output consistency test for Vulkan and CUDA (skips backends that are unavailable).
 
 ## Conventions and gotchas
 - Comments are in English; identifiers use `lower_snake_case`; 4-space indentation; `#pragma once` in headers; keep the return-type style of the file you are editing.
 - Architecture kernels: only `MandelbrotKernel_avx2.cpp` is compiled with `/arch:AVX2` (MSVC) or `-mavx2 -mfma` (GCC/Clang), and only `MandelbrotKernel_avx512.cpp` with `/arch:AVX512` or `-mavx512f`; every other translation unit stays on the baseline instruction set. The kernel files have no `#if` guards; CMake decides which ones are compiled.
 - Runtime dispatch: when changing kernels or adding an architecture, update the CPU detection and `KernelSelection` in `MandelbrotKernel.cpp`. `KernelSelection` carries both the float64 and float32 entry points of the selected kernel.
 - The scalar kernel is a bit-exact reference: `MandelbrotKernel_scalar.cpp` must mirror the SIMD kernels operation for operation (same `std::fma` usage, same association, same `< 4.0` escape test) in both precisions, otherwise `test_kernel_matches_scalar` / `test_float32_kernels_match_scalar` fail.
+- The Vulkan shader mirrors the same recurrence and FMA order. GPU and CPU currently match bit-for-bit on tested devices, but `tests/gpu_tests.cpp` allows a small boundary-pixel tolerance for other drivers/vendors. The GPU backend requires Vulkan 1.2 + `storageBuffer8BitAccess`, uses device-local buffers with a staging upload/download path, and falls back to CPU whenever `RenderBackend::render` returns false.
+- GPU policy: `--backend auto`/`gpu` tries CUDA first then Vulkan; `cuda`/`vulkan` are explicit. `auto` measures the FP64/FP32 ratio for float64 and falls back to CPU below 1/8; explicit GPU float64 warns but proceeds. `MANDELBROT_EXPLORER_WITH_GPU`/`MANDELBROT_EXPLORER_WITH_CUDA` default OFF and the GPU backends are not yet exposed through the C ABI/Python binding.
+- CUDA: the kernel is compiled to PTX at build time (`nvcc -ptx -arch=compute_75`, configurable via `MANDELBROT_CUDA_PTX_ARCH`) and embedded by `cmake/embed_cuda_ptx.cmake`; `CudaBackend.cpp` loads the CUDA Driver API dynamically and must not link cudart. Runtime needs only the NVIDIA driver. Bump the PTX arch if a future toolkit drops the default target.
 - Width padding and cropping: the framework pads the width to a multiple of 32 (the widest kernel block is 16 columns for float64 and 32 columns for AVX-512 float32, so 32 stays a safe multiple); `generate()` returns an ROI cropped to the requested width (possibly a non-continuous `cv::Mat`; the video writer handles `step`).
 - Frame buffers: `generate_into(buffer, stride)` needs a BGR8 buffer with `height` rows of at least `storage_width() * 3` bytes (stride in bytes); the OpenCV adapter (`MandelbrotOpenCV.h`) validates `CV_8UC3` targets. `main.cpp` rotates a small pool so the writer thread can encode one frame while the next is being rendered, and never reuses a buffer before its frame has been consumed.
 - Validation: both the CLI and the `Mandelbrot` constructor validate inputs; invalid constructor arguments throw `std::invalid_argument` rather than calling `std::exit`.
-- Exit codes: `ExitStatus` is used both as the process exit code and as the CLI tests' `SKIP_RETURN_CODE` (3 when no video backend is available).
+- Exit codes: `ExitStatus` is used both as the process exit code and as the CLI tests' `SKIP_RETURN_CODE` (3 when no video backend is available, 6 when an explicitly requested GPU backend is unavailable).
 - Timing uses `steady_clock`; `elapsed`/`total_elapsed` can be 0, so guard divisions.
 - Signals: `sigint_flag` is `volatile std::sig_atomic_t`; the handler must not perform I/O.
 - Python packaging: the version in `bindings/python/mandelbrot_explorer/__init__.py` (`__version__`) must match `PROJECT_VERSION`; `selftest.py` verifies it against the loaded library, and wheel jobs stage the native library with `bindings/python/stage_libraries.py`.

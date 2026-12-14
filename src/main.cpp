@@ -8,6 +8,7 @@
 #include <exception>
 #include <format>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <new>
 #include <stdexcept>
@@ -21,6 +22,12 @@
 #include "Mandelbrot.h"
 #include "VideoCodec.h"
 #include "ViewSequence.h"
+#ifdef MANDELBROT_EXPLORER_WITH_GPU
+#include "VulkanBackend.h"
+#endif
+#ifdef MANDELBROT_EXPLORER_WITH_CUDA
+#include "CudaBackend.h"
+#endif
 
 using TimePoint = std::chrono::time_point<std::chrono::steady_clock>;
 
@@ -78,6 +85,47 @@ static void sigint_handler(int) {
     sigint_flag = 1;
 }
 
+// Tries CUDA first for "gpu"/"auto" (NVIDIA-only), then Vulkan. Explicit
+// "cuda"/"vulkan" requests do not fall through to the other backend.
+static auto create_requested_backend(const std::string& requested, std::string& error)
+    -> std::unique_ptr<RenderBackend> {
+#ifdef MANDELBROT_EXPLORER_WITH_CUDA
+    if (requested == "cuda" || requested == "gpu" || requested == "auto") {
+        std::string cuda_error;
+        if (auto cuda = CudaBackend::create_with_error(-1, cuda_error)) {
+            return cuda;
+        }
+        if (requested == "cuda") {
+            error = cuda_error;
+            return nullptr;
+        }
+        error = cuda_error;
+    }
+#endif
+#ifdef MANDELBROT_EXPLORER_WITH_GPU
+    if (requested == "vulkan" || requested == "gpu" || requested == "auto") {
+        std::string vulkan_error;
+        if (auto vulkan = VulkanBackend::create_with_error(-1, vulkan_error)) {
+            return vulkan;
+        }
+        error = vulkan_error;
+        return nullptr;
+    }
+#endif
+    if (requested == "cuda") {
+        if (error.empty()) {
+            error = "the CUDA backend was not built (configure with -DMANDELBROT_EXPLORER_WITH_CUDA=ON)";
+        }
+    } else if (requested == "vulkan" || requested == "gpu") {
+        if (error.empty()) {
+            error = "the Vulkan backend was not built (configure with -DMANDELBROT_EXPLORER_WITH_GPU=ON)";
+        }
+    } else {
+        error = "no GPU backend is available";
+    }
+    return nullptr;
+}
+
 static auto run(const RenderConfig& config, double progress_update_interval) -> int {
     std::signal(SIGINT, sigint_handler);
     Mandelbrot mandelbrot(config.width, config.height, config.max_iterations, config.threads);
@@ -88,6 +136,58 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
     if (config.precision == "float32") {
         mandelbrot.set_precision(Mandelbrot::Precision::Float32);
     }
+    std::string backend_description = "cpu";
+    const bool gpu_auto = config.backend == "auto";
+    const bool gpu_requested = config.backend != "cpu" && !gpu_auto;
+    std::unique_ptr<RenderBackend> gpu_backend;
+    if (config.backend != "cpu") {
+        std::string gpu_error;
+        gpu_backend = create_requested_backend(config.backend, gpu_error);
+        if (!gpu_backend) {
+            if (gpu_requested) {
+                std::cerr << "Could not initialize the " << config.backend << " backend: " << gpu_error << "\n";
+                return static_cast<int>(ExitStatus::GpuUnavailable);
+            }
+        } else if (config.precision == "float64") {
+            if (!gpu_backend->supports_fp64()) {
+                if (gpu_requested) {
+                    std::cerr << "GPU \"" << gpu_backend->device_name()
+                              << "\" does not support float64. Use --backend cpu for float64,"
+                                 " or --precision float32 for GPU rendering.\n";
+                    return static_cast<int>(ExitStatus::GpuUnavailable);
+                }
+                gpu_backend.reset();
+            } else {
+                const double ratio = gpu_backend->measure_fp64_ratio();
+                constexpr double slow_fp64_threshold = 1.0 / 8.0;
+                if (ratio > 0.0 && ratio < slow_fp64_threshold) {
+                    const int divisor = std::max(1, static_cast<int>(std::lround(1.0 / ratio)));
+                    if (gpu_auto) {
+                        std::cerr << std::format(
+                            "GPU FP64 throughput is about 1/{} of FP32; using the CPU for float64"
+                            " (use --backend gpu to force).\n", divisor);
+                        gpu_backend.reset();
+                    } else {
+                        std::cerr << std::format(
+                            "Warning: GPU FP64 throughput is about 1/{} of FP32 (measured);"
+                            " float64 is usually faster with --backend cpu.\n", divisor);
+                    }
+                } else if (ratio <= 0.0) {
+                    if (gpu_auto) {
+                        std::cerr << "Could not measure GPU FP64 throughput; using the CPU for float64.\n";
+                        gpu_backend.reset();
+                    } else {
+                        std::cerr << "Warning: could not measure GPU FP64 throughput;"
+                                     " compare --backend cpu if float64 is slow.\n";
+                    }
+                }
+            }
+        }
+        if (gpu_backend != nullptr) {
+            mandelbrot.set_backend(gpu_backend.get());
+            backend_description = std::string(gpu_backend->name()) + " (" + gpu_backend->device_name() + ")";
+        }
+    }
     const int fourcc = mandelbrot::video_codec_fourcc(config.codec);
     cv::VideoWriter writer(config.output_file, fourcc, config.fps, cv::Size(config.width, config.height));
     if (!writer.isOpened()) {
@@ -97,7 +197,9 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
     if (config.quality >= 0 && !writer.set(cv::VIDEOWRITER_PROP_QUALITY, static_cast<double>(config.quality))) {
         std::cerr << "Warning: the " << config.codec << " encoder does not support --quality.\n";
     }
-    std::cout << std::format("Video will be saved to {}. Using {} threads. Kernel: {}. Precision: {}. Codec: {}.\n", config.output_file, mandelbrot.thread_count(), mandelbrot.kernel_name(), config.precision, config.codec);
+    const std::string kernel_description =
+        gpu_backend != nullptr ? std::string(gpu_backend->name()) + " compute" : mandelbrot.kernel_name();
+    std::cout << std::format("Video will be saved to {}. Using {} threads. Backend: {}. Kernel: {}. Precision: {}. Codec: {}.\n", config.output_file, mandelbrot.thread_count(), backend_description, kernel_description, config.precision, config.codec);
 
     // Render and encode form a producer/consumer pipeline: the main thread
     // renders frame N+1 into a free buffer while the writer thread encodes frame

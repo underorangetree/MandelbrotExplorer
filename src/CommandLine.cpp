@@ -47,7 +47,8 @@ const std::unordered_map<std::string, int> subcommand_index = {
     {"--center", 11},
     {"--start-zoom", 12},
     {"--end-zoom", 13},
-    {"--precision", 14}
+    {"--precision", 14},
+    {"--backend", 15}
 };
 
 auto parse_int(const std::string& value, const std::string& arg, int min_value, int max_value) -> std::optional<int> {
@@ -104,6 +105,7 @@ void print_usage(const char* program) {
               << "  --threads <value>      Set render thread count, 0 = auto (default: " << default_threads << ")\n"
               << "  --kernel <name>        Force a kernel: auto|scalar|avx2|avx512|neon (default: " << defaults.kernel << ")\n"
               << "  --precision <name>     Set the CPU arithmetic precision: float64|float32 (default: " << defaults.precision << ")\n"
+              << "  --backend <name>       Render on cpu|gpu|vulkan|cuda|auto (default: " << defaults.backend << ")\n"
               << "  --codec <name>         Set video codec: mp4v|h264|h265|vp9|av1|mjpg (default: " << defaults.codec << ")\n"
               << "  --quality <value>      Set encoder quality 0-100 (default: " << defaults.quality << ", encoder default)\n"
               << "  --center <X,Y>         Set the animation center (default: " << defaults.animation.center_x << ',' << defaults.animation.center_y << ")\n"
@@ -262,6 +264,15 @@ auto parse_command_line(std::span<char* const> args, RenderConfig& config) -> st
                         return ExitStatus::InvalidArgument;
                     }
                     config.precision = value;
+                    break;
+                case 15:
+                    if (value != "cpu" && value != "gpu" && value != "vulkan" && value != "cuda" &&
+                        value != "auto") {
+                        std::cerr << "Unknown backend for " << arg << ": " << value
+                                  << " (expected cpu, gpu, vulkan, cuda, or auto)\n";
+                        return ExitStatus::InvalidArgument;
+                    }
+                    config.backend = value;
                     break;
                 default:
                     std::cerr << "Unsolved argument: " << arg << "\nPlease report this bug.\n";

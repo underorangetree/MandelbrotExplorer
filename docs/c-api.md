@@ -67,6 +67,11 @@ target_link_libraries(app PRIVATE MandelbrotExplorer::mandelbrot_explorer_video)
 一次性 API 使用 `mb_render_params.precision`，视频 API 使用 `mb_video_params.precision`
 （两者都是后加字段，仅当 `struct_size` 覆盖时读取，默认 `MB_FLOAT64`）。
 
+### GPU
+
+当前 C ABI 仍只使用 CPU。可选的 Vulkan/CUDA 后端目前接入 CLI（`--backend cpu|gpu|vulkan|cuda|auto`）
+和 benchmark（`MB_BACKEND=cuda|vulkan|gpu|auto`），尚未导出为 `mb_*` 接口；后续会以加性方式加入。
+
 ### 迭代数组
 
 `mb_render_outputs()` 可以同时输出颜色和 int32 的每像素逃逸代数：集合内部为
