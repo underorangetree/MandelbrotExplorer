@@ -3,7 +3,6 @@ name: CMake on macOS
 on:
   push:
     branches: [ "main" ]
-    tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
     paths-ignore:
@@ -38,14 +37,14 @@ jobs:
         path: ~/Library/Caches/Homebrew
         key: brew-cache-macos-15-v1
 
-    - name: Install OpenCV and Ninja
-      run: brew install opencv ninja
+    - name: Install OpenCV, Ninja, Vulkan loader and MoltenVK
+      run: brew install opencv ninja vulkan-loader molten-vk
 
     - name: Install numpy for the Python binding test
       run: python -m pip install numpy
 
     - name: Configure CMake
-      run: cmake --preset macos-brew
+      run: cmake --preset macos-brew -DMANDELBROT_EXPLORER_WITH_GPU=ON
 
     - name: Build
       run: cmake --build --preset macos-brew-release --parallel
@@ -62,7 +61,7 @@ jobs:
         cmake --install build/macos-brew --prefix "$stage"
         cp README.md LICENSE CHANGELOG.md "$stage/"
         cp bindings/python/mandelbrot_explorer/THIRD_PARTY_NOTICES.txt "$stage/"
-        cp packaging/macos/RUNNING.txt "$stage/RUNNING.txt"
+        cp packaging/macos/RUNNING-release.txt "$stage/RUNNING.txt"
         mkdir -p "$stage/docs"
         cp docs/precision.md docs/c-api.md "$stage/docs/"
         "$stage/bin/MandelbrotExplorer" --version

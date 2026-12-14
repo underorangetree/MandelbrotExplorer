@@ -132,7 +132,7 @@ Windows 上用 vcpkg 预设构建时，OpenCV 运行库（含其第三方依赖�
 --threads <value>     渲染线程数，0 = 自动（默认 0）
 --kernel <name>       强制使用指定内核：auto|scalar|avx2|avx512|neon（默认 auto）
 --precision <name>    CPU 计算精度：float64|float32（默认 float64；float32 更快，仅适合浅层缩放）
---backend <name>      渲染后端：cpu|gpu|vulkan|cuda|auto（默认 cpu；gpu 优先 CUDA 再 Vulkan）
+--backend <name>      渲染后端：cpu|gpu|vulkan|cuda|auto（默认 auto；优先 CUDA 再 Vulkan，无可用 GPU 或 FP64 过慢时回退 CPU）
 --device <index>      GPU 设备索引（默认 -1 = MB_GPU_DEVICE/MB_CUDA_DEVICE 或自动选择）
 --codec <name>        输出编码器：mp4v|h264|h265|vp9|av1|mjpg（默认 mp4v）
 --quality <value>     编码质量 0-100（默认 -1，即编码器默认值）
@@ -181,6 +181,7 @@ MandelbrotExplorer --backend vulkan --precision float32 -o vulkan.mp4
 - `--backend gpu`：优先 CUDA（NVIDIA），不可用时尝试 Vulkan；两者都不可用时报错退出。
 - `--backend cuda` / `--backend vulkan`：只使用指定后端，不自动切换。
 - `--backend auto`：与 `gpu` 相同的选择顺序，但不可用或 FP64 过慢时自动回退 CPU。
+- CLI 默认使用 `auto`，会尝试 GPU；C ABI/Python 的默认仍是 `cpu`（库调用保持确定性）。
 - `--device <index>` 选择 GPU 设备（0 起）；默认 `-1` 时先看 `MB_GPU_DEVICE`/`MB_CUDA_DEVICE`，
   再按“独显优先”自动选择。
 - 显存受限时后端会自动把帧拆成若干行带（tile）渲染，避免整帧分配失败；带高由设备显存预算决定，

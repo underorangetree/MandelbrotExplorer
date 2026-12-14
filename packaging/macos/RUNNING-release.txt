@@ -1,0 +1,16 @@
+MandelbrotExplorer 0.7.0 — macOS arm64 (GPU)
+=============================================
+
+Requires Homebrew OpenCV and the Vulkan/MoltenVK runtime:
+    brew install opencv vulkan-loader molten-vk
+
+Run:
+    ./bin/MandelbrotExplorer --help
+    ./bin/MandelbrotExplorer -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
+
+The CLI defaults to --backend auto: it tries Vulkan (through MoltenVK) and
+falls back to the CPU. On consumer GPUs float64 may fall back to the CPU by
+the FP64 policy; use --precision float32 for GPU preview/export.
+
+The C ABI/video libraries, headers and CMake package files are under lib/,
+include/ and lib/cmake/. Third-party notices: THIRD_PARTY_NOTICES.txt.

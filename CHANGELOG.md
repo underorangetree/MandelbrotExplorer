@@ -48,6 +48,9 @@
   `Mandelbrot(..., precision=...)`、`set_precision()`、`render_frame(..., precision=...)`、
   `render_image(..., precision=...)` 与 `write_video(..., precision=...)`。
   float32 只有约 7 位有效十进制数字，仅适合浅层缩放；深缩放请使用默认的 float64。
+- CLI 默认后端改为 `auto`：有可用 GPU 时自动尝试 CUDA/Vulkan，失败或 FP64 过慢时回退 CPU；
+  C ABI/Python 的默认仍是 `cpu`。tag 发布新增 GPU release 包（Windows/Linux 带 Vulkan，
+  macOS 经 MoltenVK），自动附加到 GitHub Release；main 推送的 CI 包同样带 Vulkan。
 
 ### 修复
 

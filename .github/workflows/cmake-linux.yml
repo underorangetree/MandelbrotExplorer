@@ -3,7 +3,6 @@ name: CMake on Linux
 on:
   push:
     branches: [ "main" ]
-    tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
     paths-ignore:
@@ -41,7 +40,7 @@ jobs:
     - name: Install OpenCV, Clang and numpy
       run: |
         sudo apt-get update
-        sudo apt-get install -y libopencv-dev clang python3-numpy patchelf
+        sudo apt-get install -y libopencv-dev libvulkan-dev clang python3-numpy patchelf
 
     - name: Configure CMake
       run: >
@@ -50,6 +49,7 @@ jobs:
         -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
         -DCMAKE_BUILD_TYPE=Release
         -DBUILD_TESTING=ON
+        -DMANDELBROT_EXPLORER_WITH_GPU=ON
 
     - name: Build
       run: cmake --build build -j"$(nproc)"
@@ -65,7 +65,7 @@ jobs:
         cmake --install build --prefix "$stage"
         cp README.md LICENSE CHANGELOG.md "$stage/"
         cp bindings/python/mandelbrot_explorer/THIRD_PARTY_NOTICES.txt "$stage/"
-        cp packaging/linux/RUNNING.txt "$stage/RUNNING.txt"
+        cp packaging/linux/RUNNING-release.txt "$stage/RUNNING.txt"
         mkdir -p "$stage/docs"
         cp docs/precision.md docs/c-api.md "$stage/docs/"
         bash tools/package_linux_app.sh "$stage"
