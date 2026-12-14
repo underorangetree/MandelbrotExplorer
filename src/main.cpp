@@ -184,7 +184,7 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
     mandelbrot.setView(deepest_zoom, config.animation.center_x, config.animation.center_y);
     const double f64_min_step = mandelbrot.float64_min_step_ulps();
     bool has_hp_orbit = false;
-    if (f64_min_step < config.perturbation_threshold_ulps) {
+    if (!config.force_direct && f64_min_step < config.perturbation_threshold_ulps) {
 #ifdef MANDELBROT_EXPLORER_WITH_HP
         try {
             const auto bits = mandelbrot::high_precision_bits(

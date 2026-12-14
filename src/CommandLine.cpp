@@ -124,7 +124,8 @@ void print_usage(const char* program) {
               << "                         start-zoom for a static video)\n"
               << "  --perturbation-threshold <ulps>\n"
               << "                         Switch to perturbation below this float64/float32 ULP spacing\n"
-              << "                         when a high-precision orbit is available (default: " << defaults.perturbation_threshold_ulps << ")\n";
+              << "                         when a high-precision orbit is available (default: " << defaults.perturbation_threshold_ulps << ")\n"
+              << "  --force-direct         Disable high-precision/perturbation (timing/debug only)\n";
 }
 
 } // namespace
@@ -321,6 +322,8 @@ auto parse_command_line(std::span<char* const> args, RenderConfig& config) -> st
         else if (arg == "-h" || arg == "--help") {
             print_usage(args.empty() ? "MandelbrotExplorer" : args[0]);
             return ExitStatus::Success;
+        } else if (arg == "--force-direct") {
+            config.force_direct = true;
         } else if (arg == "-v" || arg == "--version") {
             print_version();
             return ExitStatus::Success;

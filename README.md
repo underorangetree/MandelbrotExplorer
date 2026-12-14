@@ -220,6 +220,7 @@ Windows 上用 vcpkg 预设构建时，OpenCV 运行库（含其第三方依赖�
 --end-zoom <value>    结束缩放（默认 = 起始缩放 × 1.05^280；与起始相等即静态视角）
 --perturbation-threshold <ulps>
                       高精度轨道可用时，坐标间距低于该值时切换到扰动（默认 4）
+--force-direct        禁用高精度/扰动，强制 direct（仅计时/调试）
 ```
 
 示例：
@@ -237,6 +238,15 @@ python tools/frame_time_chart.py deep_times.csv deep_times.svg
 CSV 记录的是每帧 `generate_into` 的渲染耗时，不包括视频编码/写盘时间；
 折线图脚本只依赖 Python 标准库，输出 SVG。可以用 `--mark-zoom <zoom> --mark-label <text>`
 在第一个达到该 zoom 的帧处画竖线（例如标记 BLA 起点）。
+
+对比纯 direct 与 BLA：分别用 `--force-direct` 和自动模式生成两个 CSV，再画在同一张图：
+```bash
+MandelbrotExplorer ... --force-direct --frame-times direct.csv -o direct.mp4
+MandelbrotExplorer ... --frame-times auto.csv -o auto.mp4
+python tools/compare_frame_times.py --direct direct.csv --auto auto.csv \
+  --bla-zoom 2.3456e12 --csv compare.csv --svg compare.svg
+```
+比较图使用对数纵轴，蓝色为纯 direct，橙色为 BLA；`--bla-zoom` 之后的帧才计入 BLA。
 
 参数会被校验：宽/高 `[1, 32768]`、`--maxiter` `[1, 1000000]`、`--fps` `[0.001, 1000]`、
 `--duration` `[0.001, 86400]`、`--threads` `[0, 1024]`、`--quality` `[0, 100]`、`--device` `[-1, 255]`、`--center` 坐标

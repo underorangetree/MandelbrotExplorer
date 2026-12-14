@@ -27,6 +27,7 @@ struct RenderConfig {
     std::string center_x_text = mandelbrot::animation_center_x_text;
     std::string center_y_text = mandelbrot::animation_center_y_text;
     double perturbation_threshold_ulps = 4.0; // switch to perturbation below this ULP spacing
+    bool force_direct = false; // disable HP/perturbation (timing/debug only)
 };
 
 // Parses command-line arguments into config.
