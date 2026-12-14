@@ -7,19 +7,21 @@
 
 ### 使用 wheel
 
-CI（`.github/workflows/python-wheels.yml`）为 Linux / Windows / macOS 构建 wheel，wheel 内已捆绑对应平台的
-核心库；Linux wheel 在 manylinux_2_28 容器内构建，兼容较旧的 glibc。推送 `v*` tag 时会自动创建 Release
-并发布到 PyPI（Trusted Publishing）：
+CI（`.github/workflows/python-wheels.yml`）为 Linux x86_64 / Windows x64 / macOS 15+ arm64 构建 wheel，
+wheel 内已捆绑对应平台的核心库；Linux wheel 在 manylinux_2_28 容器内构建，兼容较旧的 glibc。
+当前发布版本为 **0.7.0**；推送 `v*` tag 时会自动创建 Release，并在 Release 资产上传完成后
+发布到 PyPI（Trusted Publishing）：
 
 ```bash
-pip install mandelbrot-explorer                 # 从 PyPI 安装（0.6.0 起）
+pip install mandelbrot-explorer==0.7.0           # 从 PyPI 安装（0.6.0 起）
 # 或从 Release 下载对应平台的 wheel：
 pip install mandelbrot_explorer-*-py3-none-*.whl
 ```
 
 从 0.7.0 起，Linux 与 Windows 的 wheel 包含 Vulkan 后端：Linux 由 auditwheel 把 Vulkan loader
 打包进 wheel，Windows 随包 `vulkan-1.dll`。没有可用 GPU 驱动/ICD 时 `backend="auto"` 仍回退 CPU；
-wheel 不包含 CUDA（需源码构建 + nvcc）；macOS wheel 为 CPU-only（GPU 需要源码构建并安装 MoltenVK）。
+wheel 不包含 CUDA（需源码构建 + nvcc）；macOS wheel 为 CPU-only（macOS 15+ arm64，
+GPU 需要源码构建并安装 MoltenVK）。
 
 wheel 不包含 OpenCV 版的视频库；`write_video` 需要另行构建 `mandelbrot_explorer_video` 并用环境变量
 `MANDELBROT_EXPLORER_VIDEO_LIBRARY` 指向它（见第 4、5 节）。

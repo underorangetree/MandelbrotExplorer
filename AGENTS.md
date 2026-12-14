@@ -102,12 +102,12 @@ Before handing off, make sure the build succeeds and `ctest` passes. `cli_small_
 - `.github/workflows/cmake-macos.yml` - macOS arm64 (Homebrew OpenCV, `macos-brew` preset).
 - `.github/workflows/gpu.yml` - optional GPU backends: Vulkan built and tested against Mesa lavapipe (software Vulkan, including `gpu_tests` and a benchmark smoke), plus a CUDA compile/C ABI job in the NVIDIA CUDA devel container (no GPU attached; GPU tests skip). CI has **no real GPU**: device-lost handling, real CUDA execution, real drivers and performance baselines are manual/self-hosted checks; do not add jobs that assume a GPU.
 - `.github/workflows/python-wheels.yml` - Linux (manylinux container)/Windows/macOS wheels on tags or manually; attaches them to the GitHub release and publishes to PyPI (Trusted Publishing) for `v*` tags. Linux/Windows wheels are built with `MANDELBROT_EXPLORER_WITH_GPU=ON`: manylinux bundles the Vulkan loader via auditwheel and Windows bundles `vulkan-1.dll` through `stage_libraries.py --vulkan`; macOS wheels stay CPU-only. `manylinux_build.sh` installs `vulkan-devel`/`vulkan-loader` and verifies the linked/bundled loader.
-- CI packaging: platform workflows upload GPU-enabled (Vulkan) `package-*` artifacts on `main` pushes (not PRs); the Python-wheels workflow builds GPU-enabled (Vulkan, macOS MoltenVK) packages on `v*` tags and attaches them to the Release. See `packaging/README.md`.
+- CI packaging: platform workflows upload GPU-enabled (Vulkan) `package-*` artifacts on `main` pushes (not PRs); the Python-wheels workflow builds GPU-enabled (Vulkan, macOS MoltenVK) packages on `v*` tags and attaches them to the Release. Its `publish` job depends on `release`, so a packaging/asset failure blocks PyPI. Release notes are auto-generated only when the release is first created; manual edits (e.g. from `CHANGELOG.md`) survive asset re-uploads. See `packaging/README.md`.
 
 ## Docs
 - `README.md` is user-facing; keep it in sync when CLI behavior changes.
 - `docs/c-api.md` - C ABI tutorial (Chinese, user-facing); keep it in sync with the headers.
 - `docs/precision.md` - FP32/FP64 precision/depth table; regenerate it with `tools/precision_table.py` when the coordinate formula changes.
 - `CHANGELOG.md` - user-facing release notes (Keep a Changelog); add entries when releasing.
-- `ROADMAP.md` - the plan to 1.0.
+- `ROADMAP.md` - the plan to 1.0; update the current-status section and release checklists when a version ships.
 - `LICENSE` - MIT.

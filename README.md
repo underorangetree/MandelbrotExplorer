@@ -3,6 +3,8 @@
 高性能的 Mandelbrot 集合视频制作器，使用 C++20 编写，结合 SIMD、多线程与 OpenCV 库，实现视频生成。
 
 ![Static Badge](https://img.shields.io/badge/C++-20-%2300599C?logo=cplusplus)
+![GitHub Release](https://img.shields.io/github/v/release/underorangetree/MandelbrotExplorer)
+![PyPI](https://img.shields.io/pypi/v/mandelbrot-explorer)
 ![GitHub repo size](https://img.shields.io/github/repo-size/underorangetree/MandelbrotExplorer)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
@@ -16,11 +18,47 @@
 - 🎨 彩色可视化 – 采用近似 <6000K 黑体辐射颜色映射。
 - 🎥 视频导出 – 生成 MP4 视频，支持平滑缩放动画。
 
+## 下载与安装
+
+### 预编译发布包
+
+从 [GitHub Releases](https://github.com/underorangetree/MandelbrotExplorer/releases/latest) 下载
+`0.7.0` 的三平台应用包（每个包内含 `RUNNING.txt`、`README.md`、`CHANGELOG.md` 与
+`THIRD_PARTY_NOTICES.txt`）：
+
+| 平台 | 文件 | GPU 支持 |
+| --- | --- | --- |
+| Windows x64 | `MandelbrotExplorer-0.7.0-windows-x64.zip` / `.tar.gz` | Vulkan，随包 `vulkan-1.dll` 与 OpenCV/VC++ 运行库；CUDA 未包含 |
+| Linux x86_64 | `MandelbrotExplorer-0.7.0-linux-x86_64.tar.gz` | Vulkan，随包 loader 与 OpenCV/FFmpeg 运行库 |
+| macOS 15+ arm64 | `MandelbrotExplorer-0.7.0-macos-arm64.zip` / `.tar.gz` | Vulkan via MoltenVK；需 `brew install opencv vulkan-loader molten-vk` |
+
+发布包中的 CLI 默认 `--backend auto`，有可用 GPU 时自动尝试 CUDA/Vulkan，否则回退 CPU。
+消费级 GPU 的 FP64 吞吐通常远低于 FP32，默认 `float64` 时 `auto` 可能选择 CPU；需要 GPU
+渲染时加 `--precision float32`（仅适合浅层缩放）。Windows/Linux 包自带运行库，macOS 包使用
+Homebrew 的 OpenCV 与 MoltenVK；Linux 包的 glibc 符号下限记录在包内 `glibc_requirement.txt`。
+解压后运行 `bin/MandelbrotExplorer`（Windows 为 `bin\MandelbrotExplorer.exe`）。
+
+### Python
+
+```bash
+pip install mandelbrot-explorer==0.7.0
+```
+
+PyPI 提供 Linux x86_64、Windows x64 与 macOS 15+ arm64 wheel；Linux/Windows wheel 自带 Vulkan
+后端（Linux 由 auditwheel 打包 loader，Windows 随包 `vulkan-1.dll`），macOS wheel 为 CPU-only。
+其他平台请从源码构建。视频导出需要另外构建 `mandelbrot_explorer_video` 库，见
+[`bindings/python/README.md`](bindings/python/README.md)。
+
 ## 环境要求
+
+### 从源码构建
+
 - 支持 C++20 的编译器
 - CMake 3.23 或更高版本
 - OpenCV 4.x（需包含开发文件）
 - （可选）vcpkg，用于在 Windows 上获取 OpenCV
+
+使用预编译发布包或 PyPI wheel 时不需要编译环境。
 
 ## 编译
 
@@ -93,7 +131,9 @@ CUDA 后端在构建期用 nvcc 将内核编译为 PTX 并嵌入二进制，运�
 `nvcuda.dll`/`libcuda.so.1` 动态加载 CUDA Driver API，因此**不需要 cudart 运行库**，只需要 NVIDIA
 驱动。PTX 默认目标为 `compute_75`，可用 `-DMANDELBROT_CUDA_PTX_ARCH=compute_XX` 覆盖。
 
-## 安装
+## 从源码安装
+
+构建完成后可安装 CLI、共享库、头文件与 CMake 包：
 
 ```bash
 cmake --install build/windows-msvc-vs2026 --config Release          # 或 --prefix <dir>
@@ -116,6 +156,7 @@ Windows 上用 vcpkg 预设构建时，OpenCV 运行库（含其第三方依赖�
 默认行为：
 - 渲染分辨率 1920×1080、时长 10 秒、60 FPS 的缩放动画。
 - 保存为当前目录下的 `mandelbrot.mp4`。
+- 默认 `--backend auto`：优先 CUDA/Vulkan，无可用 GPU 或 FP64 过慢时回退 CPU。
 - 打印所选 SIMD 内核、线程数，以及渲染进度与性能统计。
 
 ### 命令行参数
@@ -302,9 +343,9 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 
 | 平台 | 构建/测试 | 说明 |
 | --- | --- | --- |
-| Windows x64（MSVC） | CI 覆盖 VS 2022；preset 另有 VS 2026 与 MinGW | `cmake --install`/`cpack` 自带 OpenCV 运行库 |
-| Linux x64 / ARM64（gcc、clang） | CI 覆盖 | 需要系统 OpenCV；ARM64 使用 NEON 内核 |
-| macOS arm64（Apple Clang） | CI 覆盖 | Homebrew OpenCV；Intel Mac 未在 CI 覆盖 |
+| Windows x64（MSVC） | CI 覆盖 VS 2022；preset 另有 VS 2026 与 MinGW | `cmake --install`/`cpack` 自带 OpenCV 运行库；发布包另带 `vulkan-1.dll` |
+| Linux x64 / ARM64（gcc、clang） | CI 覆盖 | 需要系统 OpenCV；ARM64 使用 NEON 内核；发布包自带 OpenCV/FFmpeg 与 Vulkan loader |
+| macOS 15+ arm64（Apple Clang） | CI 覆盖 `macos-15` | Homebrew OpenCV；GPU 发布包另需 `vulkan-loader`/`molten-vk`；Intel Mac 未在 CI 覆盖 |
 | 无 OpenCV 的环境 | `-DMANDELBROT_EXPLORER_WITH_VIDEO=OFF` | 只构建核心库与 C ABI |
 
 已知限制：
@@ -322,8 +363,8 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 - 视频导出依赖 OpenCV 的编码后端；`--quality` 是否生效由具体编码器决定。
 - Python wheel：Linux 需要 glibc >= 2.28（manylinux_2_28）；Linux/Windows wheel 从 0.7.0 起自带
   Vulkan 后端（Linux 由 auditwheel 打包 loader，Windows 随包 `vulkan-1.dll`），但仍然需要可用的
-  GPU 驱动/ICD；wheel 不含 CUDA（需源码构建 + nvcc）；macOS wheel 为 arm64、CPU-only，GPU 需源码
-  构建 + MoltenVK；其余平台从源码构建。
+  GPU 驱动/ICD；wheel 不含 CUDA（需源码构建 + nvcc）；macOS wheel 为 macOS 15+ arm64、CPU-only，
+  GPU 需源码构建 + MoltenVK；其余平台从源码构建。
 - 尚未实现 2x 帧复用等进一步优化（见 ROADMAP）。
 
 ## 架构简介

@@ -4,26 +4,24 @@
 GPU 加速（CPU 预览、GPU 实时渲染）**。GUI 与 GPU 都是可选组件：核心库保持零依赖，headless、Python
 wheel 与现有 CI 不受影响。
 
-## 当前状态（2026-12-14）
+## 当前状态（2026-12-14，0.7.0 已发布）
 
-- `v0.6.0` 已发布：GitHub Release + PyPI（`mandelbrot-explorer`，Trusted Publishing）；CLI、C ABI
-  共享库、视频 API、Python 绑定、自定义视角、CMake 包与 CPack 均已就绪。
-- 当前代码/包版本为 **0.7.0**（`CMakeLists.txt`、Python `__version__`、`CHANGELOG` 已更新），
-  tag 与 PyPI 发布暂未执行。
-- CPU 新增 float32 内层计算选项（`--precision float32`），全部架构内核提供 float32 入口。
-- 里程碑 A 已基本完成：可选 Vulkan compute 与 CUDA compute 后端（`MANDELBROT_EXPLORER_WITH_GPU` /
-  `MANDELBROT_EXPLORER_WITH_CUDA`，默认 OFF）、CLI/C ABI/Python 后端选择、float32/float64 内核、
-  设备选择/回退、多 GPU 设备参数（`--device`/C ABI/Python）、显存受限的行带分块、FP64 实测警告、
-  GPU 失败后禁用并回退 CPU、float32 坐标 ULP 诊断、软件 Vulkan/CUDA 编译 CI 与
-  `gpu_backend`/`cli_vulkan`/`cli_cuda` 测试。
-- **0.7 范围决定**：double-single、扰动理论/系列近似与渐进细化移到 0.8；0.7 的 wheel 带 Vulkan
-  （Linux/Windows，macOS wheel 仍为 CPU）；CI 只做软件 Vulkan（lavapipe）+ CUDA 编译验证，不包含
-  真实 GPU。
+- `v0.7.0` 已发布：GitHub Release + PyPI（`mandelbrot-explorer` 0.7.0，Trusted Publishing）。
+  Release 附带三平台 GPU 应用包（Windows/Linux 带 Vulkan，macOS 经 MoltenVK）与三平台 wheel；
+  CLI、C ABI 共享库、视频 API、Python 绑定、CMake 包与 CPack 均已就绪。
+- 里程碑 A（GPU 后端）已完成，细节见下节；0.7 的 wheel 带 Vulkan（Linux/Windows，macOS wheel
+  仍为 CPU-only），release 应用包带 Vulkan（macOS 经 MoltenVK）。
+- 下一步进入里程碑 B（0.8）：double-single、扰动理论/系列近似、渐进细化、CPU 预览与 GPU
+  实时渲染。
+- CPU 提供 float32 内层计算选项（`--precision float32`），全部架构内核都有 float32 入口；
+  CLI 默认 `--backend auto`（优先 CUDA/Vulkan，失败或 FP64 过慢时回退 CPU），C ABI/Python
+  默认仍为 `cpu`。
 - CI 全绿：Linux x64/ARM64（gcc/clang，含 ASan/UBSan 与覆盖率报告，不设硬门槛）、Windows MSVC、
-  macOS arm64（`macos-15`，`macos-14` 已退役）；`v*` tag 自动构建 wheel、创建 Release 并发布 PyPI。
+  macOS 15+ arm64（`macos-15`，`macos-14` 已退役）；`v*` tag 自动构建 wheel、GPU 应用包、创建
+  Release 并发布 PyPI。
 - 加性演进机制已就位：`struct_size`、`SOVERSION`、语义化版本政策（见 README「公开 API 与版本策略」）。
 
-## 里程碑 A：GPU 后端（0.7）
+## 里程碑 A：GPU 后端（0.7，已完成）
 
 目标：可选的 GPU 渲染后端，结果与 CPU 内核一致、可自动回退。
 
@@ -72,17 +70,24 @@ wheel 与现有 CI 不受影响。
 - [ ] 测试：GUI 逻辑与渲染解耦，CI 仅编译 + headless 冒烟，人工验收清单
 - [ ] （可选）中英双语界面
 
-## 0.7 发布条件
+## 0.7 发布条件（已完成）
 
 - [x] 版本升到 `0.7.0`：`CMakeLists.txt`、Python `__version__`、`CHANGELOG` 已更新
-- [ ] 打 `v0.7.0` tag（触发 Release + PyPI；暂缓执行）
+- [x] 打 `v0.7.0` tag（触发 Release + PyPI）
 - [x] wheel 带 Vulkan：Linux/Windows 构建启用 `MANDELBROT_EXPLORER_WITH_GPU=ON` 并打包 loader；
       macOS wheel 明确为 CPU-only
 - [x] 多 GPU 设备参数与显存分块
 - [x] 精度/深度对照表（FP32/FP64，`docs/precision.md`）
 - [x] CI 边界写入 README/AGENTS：只做软件 Vulkan + 编译验证，真实 GPU 由手动/自建 runner 验证
-- [ ] 全平台 CI 绿灯后由 tag 触发 Release + PyPI
+- [x] 全平台 CI 绿灯后由 tag 触发 Release + PyPI
+- [x] GitHub Release 附带三平台 GPU 应用包与 SHA256 校验；PyPI 发布在 Release 成功后执行
 
+## 0.8 发布条件（计划）
+
+- [ ] 版本升到 `0.8.0`：`CMakeLists.txt`、Python `__version__`、`CHANGELOG`
+- [ ] double-single 与扰动/系列近似通过 CPU/GPU 一致性和深缩放精度测试
+- [ ] 渐进细化、CPU 预览与 GPU 实时渲染可取消/切换视角，并在真实 GPU 上完成人工验收
+- [ ] 全平台 CI 绿灯后打 `v0.8.0` tag，复用现有 wheel + GPU 应用包 + Release/PyPI 流程
 
 ## 其他 1.0 前可做（加性）
 
@@ -96,7 +101,7 @@ wheel 与现有 CI 不受影响。
 ## 1.0 判定
 
 - 里程碑 A/B/C 完成，公开面（CLI/C ABI/Python/CMake 包）只做加性演进；
-- 发布流程复用现有 tag → wheel/Release/PyPI 自动化；
+- 发布流程复用现有 tag → wheel + GPU 应用包 → GitHub Release → PyPI 自动化；
 - `SOVERSION` 跟随主版本（1.0.0 → `libmandelbrot_explorer.so.1`）。
 
 ## 非目标（1.0 前不考虑）
