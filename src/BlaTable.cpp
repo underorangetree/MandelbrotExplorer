@@ -102,6 +102,16 @@ auto build_bla_table(const ReferenceOrbit& orbit, double c_max, double epsilon)
             return a.length > b.length;
         });
     }
+    table->offsets.resize(static_cast<std::size_t>(points) + 1);
+    table->entries.clear();
+    for (int start = 0; start < points; ++start) {
+        table->offsets[static_cast<std::size_t>(start)] =
+            static_cast<std::int32_t>(table->entries.size());
+        const auto& entries = table->by_start[static_cast<std::size_t>(start)];
+        table->entries.insert(table->entries.end(), entries.begin(), entries.end());
+    }
+    table->offsets[static_cast<std::size_t>(points)] =
+        static_cast<std::int32_t>(table->entries.size());
     return table;
 }
 

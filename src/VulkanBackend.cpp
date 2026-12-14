@@ -14,6 +14,9 @@
 
 namespace {
 
+static_assert(sizeof(mandelbrot::BlaEntry) == 48,
+              "BlaEntry layout must match mandelbrot_bla.comp");
+
 auto vk_result_name(VkResult result) -> const char* {
     switch (result) {
         case VK_SUCCESS: return "VK_SUCCESS";
@@ -40,6 +43,16 @@ auto vk_result_name(VkResult result) -> const char* {
 constexpr std::uint32_t workgroup_size = 16;
 constexpr int buffer_count = 5;
 enum BufferIndex : int { r_buffer_index, i_buffer_index, color_buffer_index, iteration_buffer_index, color_map_buffer_index };
+constexpr int bla_buffer_count = 7;
+enum BlaBufferIndex : int {
+    bla_orbit_real_index,
+    bla_orbit_imag_index,
+    bla_color_index,
+    bla_iteration_index,
+    bla_color_map_index,
+    bla_entries_index,
+    bla_offsets_index
+};
 constexpr const char* portability_subset_extension = "VK_KHR_portability_subset";
 
 auto read_environment(const char* name) -> std::string {
@@ -65,6 +78,21 @@ struct PushConstants {
     std::uint32_t write_mask;
 };
 
+struct BlaPushConstants {
+    std::uint32_t width;
+    std::uint32_t height;
+    std::uint32_t max_iterations;
+    std::uint32_t write_mask;
+    std::uint32_t reference_points;
+    std::uint32_t first_row;
+    std::uint32_t entry_count;
+    std::uint32_t frame_height;
+    double center_low_real;
+    double center_low_imag;
+    double delta;
+    double glitch_g;
+};
+
 } // namespace
 
 struct VulkanBackend::Impl {
@@ -84,6 +112,35 @@ struct VulkanBackend::Impl {
     VkShaderModule shader_f64 = VK_NULL_HANDLE;
     VkPipeline pipeline_f32 = VK_NULL_HANDLE;
     VkPipeline pipeline_f64 = VK_NULL_HANDLE;
+
+    VkDescriptorSetLayout bla_set_layout = VK_NULL_HANDLE;
+    VkDescriptorPool bla_descriptor_pool = VK_NULL_HANDLE;
+    VkDescriptorSet bla_descriptor_set = VK_NULL_HANDLE;
+    VkPipelineLayout bla_pipeline_layout = VK_NULL_HANDLE;
+    VkShaderModule bla_shader = VK_NULL_HANDLE;
+    VkPipeline bla_pipeline = VK_NULL_HANDLE;
+    std::array<VkBuffer, bla_buffer_count> bla_buffers{};
+    std::array<VkDeviceMemory, bla_buffer_count> bla_memories{};
+    VkBuffer bla_upload_staging = VK_NULL_HANDLE;
+    VkDeviceMemory bla_upload_staging_memory = VK_NULL_HANDLE;
+    void* bla_upload_mapped = nullptr;
+    VkBuffer bla_download_staging = VK_NULL_HANDLE;
+    VkDeviceMemory bla_download_staging_memory = VK_NULL_HANDLE;
+    void* bla_download_mapped = nullptr;
+    VkDeviceSize bla_orbit_real_size = 0;
+    VkDeviceSize bla_orbit_imag_size = 0;
+    VkDeviceSize bla_color_size = 0;
+    VkDeviceSize bla_iteration_size = 0;
+    VkDeviceSize bla_color_map_size = 0;
+    VkDeviceSize bla_entries_size = 0;
+    VkDeviceSize bla_offsets_size = 0;
+    std::vector<std::uint8_t> bla_readback;
+    bool bla_resources_ready = false;
+    int bla_width = 0;
+    int bla_height = 0;
+    int bla_max_iterations = 0;
+    int bla_reference_points = 0;
+    int bla_entry_count = 0;
 
     std::array<VkBuffer, buffer_count> buffers{};
     std::array<VkDeviceMemory, buffer_count> memories{};
@@ -492,11 +549,77 @@ struct VulkanBackend::Impl {
                                   mandelbrot::vulkan::mandelbrot_f64_spv_size, shader_f64)) {
             return false;
         }
-        if (!create_pipeline(shader_f32, pipeline_f32)) {
+        if (!create_pipeline(shader_f32, pipeline_f32, pipeline_layout)) {
             return false;
         }
-        if (fp64_supported && !create_pipeline(shader_f64, pipeline_f64)) {
+        if (fp64_supported && !create_pipeline(shader_f64, pipeline_f64, pipeline_layout)) {
             return false;
+        }
+
+        if (fp64_supported) {
+            std::array<VkDescriptorSetLayoutBinding, bla_buffer_count> bla_bindings{};
+            for (int index = 0; index < bla_buffer_count; ++index) {
+                bla_bindings[index].binding = static_cast<std::uint32_t>(index);
+                bla_bindings[index].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                bla_bindings[index].descriptorCount = 1;
+                bla_bindings[index].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+            }
+            VkDescriptorSetLayoutCreateInfo bla_layout_info{};
+            bla_layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+            bla_layout_info.bindingCount = static_cast<std::uint32_t>(bla_bindings.size());
+            bla_layout_info.pBindings = bla_bindings.data();
+            result = vkCreateDescriptorSetLayout(device, &bla_layout_info, nullptr, &bla_set_layout);
+            if (result != VK_SUCCESS) {
+                return set_error("vkCreateDescriptorSetLayout (BLA) failed: " +
+                                 std::string(vk_result_name(result)));
+            }
+
+            VkDescriptorPoolSize bla_pool_size{};
+            bla_pool_size.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            bla_pool_size.descriptorCount = bla_buffer_count;
+            VkDescriptorPoolCreateInfo bla_pool_info{};
+            bla_pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+            bla_pool_info.maxSets = 1;
+            bla_pool_info.poolSizeCount = 1;
+            bla_pool_info.pPoolSizes = &bla_pool_size;
+            result = vkCreateDescriptorPool(device, &bla_pool_info, nullptr, &bla_descriptor_pool);
+            if (result != VK_SUCCESS) {
+                return set_error("vkCreateDescriptorPool (BLA) failed: " +
+                                 std::string(vk_result_name(result)));
+            }
+
+            VkDescriptorSetAllocateInfo bla_allocate_info{};
+            bla_allocate_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+            bla_allocate_info.descriptorPool = bla_descriptor_pool;
+            bla_allocate_info.descriptorSetCount = 1;
+            bla_allocate_info.pSetLayouts = &bla_set_layout;
+            result = vkAllocateDescriptorSets(device, &bla_allocate_info, &bla_descriptor_set);
+            if (result != VK_SUCCESS) {
+                return set_error("vkAllocateDescriptorSets (BLA) failed: " +
+                                 std::string(vk_result_name(result)));
+            }
+
+            VkPushConstantRange bla_push_range{};
+            bla_push_range.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+            bla_push_range.offset = 0;
+            bla_push_range.size = sizeof(BlaPushConstants);
+            VkPipelineLayoutCreateInfo bla_pipeline_info{};
+            bla_pipeline_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+            bla_pipeline_info.setLayoutCount = 1;
+            bla_pipeline_info.pSetLayouts = &bla_set_layout;
+            bla_pipeline_info.pushConstantRangeCount = 1;
+            bla_pipeline_info.pPushConstantRanges = &bla_push_range;
+            result = vkCreatePipelineLayout(device, &bla_pipeline_info, nullptr, &bla_pipeline_layout);
+            if (result != VK_SUCCESS) {
+                return set_error("vkCreatePipelineLayout (BLA) failed: " +
+                                 std::string(vk_result_name(result)));
+            }
+
+            if (!create_shader_module(mandelbrot::vulkan::mandelbrot_bla_spv,
+                                      mandelbrot::vulkan::mandelbrot_bla_spv_size, bla_shader) ||
+                !create_pipeline(bla_shader, bla_pipeline, bla_pipeline_layout)) {
+                return false;
+            }
         }
         return true;
     }
@@ -513,7 +636,7 @@ struct VulkanBackend::Impl {
         return true;
     }
 
-    auto create_pipeline(VkShaderModule module, VkPipeline& pipeline) -> bool {
+    auto create_pipeline(VkShaderModule module, VkPipeline& pipeline, VkPipelineLayout layout) -> bool {
         VkPipelineShaderStageCreateInfo stage_info{};
         stage_info.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         stage_info.stage = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -522,7 +645,7 @@ struct VulkanBackend::Impl {
         VkComputePipelineCreateInfo pipeline_info{};
         pipeline_info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
         pipeline_info.stage = stage_info;
-        pipeline_info.layout = pipeline_layout;
+        pipeline_info.layout = layout;
         const VkResult result = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipeline_info, nullptr, &pipeline);
         if (result != VK_SUCCESS) {
             return set_error("vkCreateComputePipelines failed: " + std::string(vk_result_name(result)));
@@ -530,10 +653,53 @@ struct VulkanBackend::Impl {
         return true;
     }
 
+    auto destroy_bla_resources() -> void {
+        if (device == VK_NULL_HANDLE) {
+            return;
+        }
+        for (int index = 0; index < bla_buffer_count; ++index) {
+            if (bla_buffers[index] != VK_NULL_HANDLE) {
+                vkDestroyBuffer(device, bla_buffers[index], nullptr);
+                bla_buffers[index] = VK_NULL_HANDLE;
+            }
+            if (bla_memories[index] != VK_NULL_HANDLE) {
+                vkFreeMemory(device, bla_memories[index], nullptr);
+                bla_memories[index] = VK_NULL_HANDLE;
+            }
+        }
+        if (bla_upload_staging != VK_NULL_HANDLE) {
+            vkDestroyBuffer(device, bla_upload_staging, nullptr);
+            bla_upload_staging = VK_NULL_HANDLE;
+        }
+        if (bla_upload_staging_memory != VK_NULL_HANDLE) {
+            vkFreeMemory(device, bla_upload_staging_memory, nullptr);
+            bla_upload_staging_memory = VK_NULL_HANDLE;
+        }
+        bla_upload_mapped = nullptr;
+        if (bla_download_staging != VK_NULL_HANDLE) {
+            vkDestroyBuffer(device, bla_download_staging, nullptr);
+            bla_download_staging = VK_NULL_HANDLE;
+        }
+        if (bla_download_staging_memory != VK_NULL_HANDLE) {
+            vkFreeMemory(device, bla_download_staging_memory, nullptr);
+            bla_download_staging_memory = VK_NULL_HANDLE;
+        }
+        bla_download_mapped = nullptr;
+        bla_orbit_real_size = 0;
+        bla_orbit_imag_size = 0;
+        bla_color_size = 0;
+        bla_iteration_size = 0;
+        bla_color_map_size = 0;
+        bla_entries_size = 0;
+        bla_offsets_size = 0;
+        bla_resources_ready = false;
+    }
+
     auto destroy_resources() -> void {
         if (device == VK_NULL_HANDLE) {
             return;
         }
+        destroy_bla_resources();
         for (int index = 0; index < buffer_count; ++index) {
             if (buffers[index] != VK_NULL_HANDLE) {
                 vkDestroyBuffer(device, buffers[index], nullptr);
@@ -668,6 +834,319 @@ struct VulkanBackend::Impl {
                                 (static_cast<std::uint32_t>(color[1]) << 8) |
                                 (static_cast<std::uint32_t>(color[2]) << 16);
         }
+    }
+
+    auto ensure_bla_resources(const PerturbationFrameJob& job) -> bool {
+        if (device == VK_NULL_HANDLE || bla_pipeline == VK_NULL_HANDLE) {
+            return set_error("Vulkan BLA pipeline is not initialized");
+        }
+        if (job.width <= 0 || job.height <= 0 || job.frame_height < job.height ||
+            job.first_row < 0 || job.first_row + job.height > job.frame_height ||
+            job.max_iterations <= 0 || job.reference_points < 2 ||
+            job.entry_count <= 0 || job.reference_real == nullptr ||
+            job.reference_imag == nullptr || job.entries == nullptr ||
+            job.entry_offsets == nullptr || job.color_map == nullptr) {
+            return set_error("invalid BLA frame job");
+        }
+        if (bla_resources_ready && bla_width == job.width && bla_height == job.frame_height &&
+            bla_max_iterations == job.max_iterations &&
+            bla_reference_points == job.reference_points &&
+            bla_entry_count == job.entry_count) {
+            return true;
+        }
+        vkDeviceWaitIdle(device);
+        destroy_bla_resources();
+        bla_width = job.width;
+        bla_height = job.frame_height;
+        bla_max_iterations = job.max_iterations;
+        bla_reference_points = job.reference_points;
+        bla_entry_count = job.entry_count;
+
+        const VkDeviceSize width = static_cast<VkDeviceSize>(job.width);
+        const VkDeviceSize height = static_cast<VkDeviceSize>(job.frame_height);
+        const VkDeviceSize pixels = width * height;
+        if (pixels > std::numeric_limits<VkDeviceSize>::max() / 4) {
+            return set_error("BLA frame is too large for Vulkan buffers");
+        }
+        bla_orbit_real_size = static_cast<VkDeviceSize>(job.reference_points) * sizeof(double);
+        bla_orbit_imag_size = bla_orbit_real_size;
+        bla_color_size = pixels * 3;
+        bla_iteration_size = pixels * 4;
+        bla_color_map_size = (static_cast<VkDeviceSize>(job.max_iterations) + 1) * 4;
+        bla_entries_size = static_cast<VkDeviceSize>(job.entry_count) * sizeof(mandelbrot::BlaEntry);
+        bla_offsets_size = (static_cast<VkDeviceSize>(job.reference_points) + 1) * sizeof(std::int32_t);
+
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(physical_device, &properties);
+        const VkDeviceSize input_sizes[bla_buffer_count] = {
+            bla_orbit_real_size, bla_orbit_imag_size, bla_color_size, bla_iteration_size,
+            bla_color_map_size, bla_entries_size, bla_offsets_size
+        };
+        for (VkDeviceSize size : input_sizes) {
+            if (size > properties.limits.maxStorageBufferRange) {
+                return set_error("BLA frame exceeds the device's maxStorageBufferRange");
+            }
+        }
+
+        constexpr VkBufferUsageFlags input_usage =
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        constexpr VkBufferUsageFlags output_usage =
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        const VkBufferUsageFlags usages[bla_buffer_count] = {
+            input_usage, input_usage, output_usage, output_usage, input_usage,
+            input_usage, input_usage
+        };
+        for (int index = 0; index < bla_buffer_count; ++index) {
+            void* unused_mapping = nullptr;
+            if (!create_buffer(input_sizes[index], usages[index],
+                               VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, false,
+                               bla_buffers[index], bla_memories[index], unused_mapping)) {
+                destroy_bla_resources();
+                return false;
+            }
+        }
+
+        const VkMemoryPropertyFlags staging_memory =
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        const VkDeviceSize upload_size =
+            bla_orbit_real_size + bla_orbit_imag_size + bla_color_map_size +
+            bla_entries_size + bla_offsets_size;
+        if (upload_size > std::numeric_limits<VkDeviceSize>::max() - bla_color_size ||
+            !create_buffer(upload_size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, staging_memory, true,
+                           bla_upload_staging, bla_upload_staging_memory, bla_upload_mapped) ||
+            !create_buffer(bla_color_size + bla_iteration_size,
+                           VK_BUFFER_USAGE_TRANSFER_DST_BIT, staging_memory, true,
+                           bla_download_staging, bla_download_staging_memory, bla_download_mapped,
+                           VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) {
+            destroy_bla_resources();
+            return false;
+        }
+        bla_readback.resize(static_cast<std::size_t>(std::max(bla_color_size, bla_iteration_size)));
+
+        std::array<VkDescriptorBufferInfo, bla_buffer_count> buffer_infos{};
+        std::array<VkWriteDescriptorSet, bla_buffer_count> writes{};
+        for (int index = 0; index < bla_buffer_count; ++index) {
+            buffer_infos[index].buffer = bla_buffers[index];
+            buffer_infos[index].offset = 0;
+            buffer_infos[index].range = VK_WHOLE_SIZE;
+            writes[index].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[index].dstSet = bla_descriptor_set;
+            writes[index].dstBinding = static_cast<std::uint32_t>(index);
+            writes[index].descriptorCount = 1;
+            writes[index].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            writes[index].pBufferInfo = &buffer_infos[index];
+        }
+        vkUpdateDescriptorSets(device, static_cast<std::uint32_t>(writes.size()), writes.data(),
+                               0, nullptr);
+        bla_resources_ready = true;
+        return true;
+    }
+
+    auto upload_bla(const PerturbationFrameJob& job) -> void {
+        auto* const base = static_cast<std::uint8_t*>(bla_upload_mapped);
+        VkDeviceSize offset = 0;
+        std::memcpy(base + offset, job.reference_real,
+                    static_cast<std::size_t>(bla_orbit_real_size));
+        offset += bla_orbit_real_size;
+        std::memcpy(base + offset, job.reference_imag,
+                    static_cast<std::size_t>(bla_orbit_imag_size));
+        offset += bla_orbit_imag_size;
+        auto* const packed_map = reinterpret_cast<std::uint32_t*>(base + offset);
+        for (int index = 0; index <= job.max_iterations; ++index) {
+            const std::array<std::uint8_t, 3>& color = job.color_map[index];
+            packed_map[index] = static_cast<std::uint32_t>(color[0]) |
+                                (static_cast<std::uint32_t>(color[1]) << 8) |
+                                (static_cast<std::uint32_t>(color[2]) << 16);
+        }
+        offset += bla_color_map_size;
+        std::memcpy(base + offset, job.entries, static_cast<std::size_t>(bla_entries_size));
+        offset += bla_entries_size;
+        std::memcpy(base + offset, job.entry_offsets, static_cast<std::size_t>(bla_offsets_size));
+    }
+
+    auto copy_bla_outputs(const PerturbationFrameJob& job, VkDeviceSize band_color_size) -> void {
+        if (job.color != nullptr) {
+            std::memcpy(bla_readback.data(), bla_download_mapped,
+                        static_cast<std::size_t>(band_color_size));
+            for (int row = 0; row < job.height; ++row) {
+                std::uint8_t* target = job.color + static_cast<std::size_t>(row) * job.color_stride;
+                const std::uint8_t* source =
+                    bla_readback.data() + static_cast<std::size_t>(row) * job.width * 3;
+                std::memcpy(target, source, static_cast<std::size_t>(job.width) * 3);
+            }
+        }
+        if (job.iterations != nullptr) {
+            const auto* mapped_iterations =
+                static_cast<const std::uint8_t*>(bla_download_mapped) + band_color_size;
+            const VkDeviceSize band_iteration_size =
+                static_cast<VkDeviceSize>(job.width) * static_cast<VkDeviceSize>(job.height) *
+                sizeof(std::int32_t);
+            std::memcpy(bla_readback.data(), mapped_iterations,
+                        static_cast<std::size_t>(band_iteration_size));
+            for (int row = 0; row < job.height; ++row) {
+                std::uint8_t* target = reinterpret_cast<std::uint8_t*>(job.iterations) +
+                                       static_cast<std::size_t>(row) * job.iterations_stride;
+                const std::uint8_t* source = bla_readback.data() +
+                                             static_cast<std::size_t>(row) * job.width *
+                                             sizeof(std::int32_t);
+                std::memcpy(target, source,
+                            static_cast<std::size_t>(job.width) * sizeof(std::int32_t));
+            }
+        }
+    }
+
+    auto render_perturbation(const PerturbationFrameJob& job) -> bool {
+        using Clock = std::chrono::steady_clock;
+        auto last_mark = Clock::now();
+        const auto mark = [&](const char* label) {
+            if (!profile) {
+                return;
+            }
+            const auto now = Clock::now();
+            std::fprintf(stderr, "[vulkan] %-10s %8.3f ms\n", label,
+                         std::chrono::duration<double, std::milli>(now - last_mark).count());
+            last_mark = now;
+        };
+        if (device == VK_NULL_HANDLE || !fp64_supported || bla_pipeline == VK_NULL_HANDLE) {
+            return set_error("the selected Vulkan device has no BLA pipeline");
+        }
+        if (job.cancelled != nullptr && job.cancelled->load(std::memory_order_relaxed)) {
+            return true;
+        }
+        if (!ensure_bla_resources(job)) {
+            return false;
+        }
+        mark("bla-res");
+        upload_bla(job);
+        mark("bla-upload");
+
+        VkResult result = vkResetCommandBuffer(command_buffer, 0);
+        if (result != VK_SUCCESS) {
+            return set_error("vkResetCommandBuffer failed: " + std::string(vk_result_name(result)));
+        }
+        VkCommandBufferBeginInfo begin_info{};
+        begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        begin_info.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        result = vkBeginCommandBuffer(command_buffer, &begin_info);
+        if (result != VK_SUCCESS) {
+            return set_error("vkBeginCommandBuffer failed: " + std::string(vk_result_name(result)));
+        }
+
+        const auto copy_buffer = [this](VkBuffer source, VkBuffer target, VkDeviceSize source_offset,
+                                        VkDeviceSize target_offset, VkDeviceSize size) {
+            VkBufferCopy region{};
+            region.srcOffset = source_offset;
+            region.dstOffset = target_offset;
+            region.size = size;
+            vkCmdCopyBuffer(command_buffer, source, target, 1, &region);
+        };
+        VkDeviceSize upload_offset = 0;
+        upload_offset += bla_orbit_real_size;
+        copy_buffer(bla_upload_staging, bla_buffers[bla_orbit_real_index], 0, 0,
+                    bla_orbit_real_size);
+        copy_buffer(bla_upload_staging, bla_buffers[bla_orbit_imag_index], upload_offset, 0,
+                    bla_orbit_imag_size);
+        upload_offset += bla_orbit_imag_size;
+        copy_buffer(bla_upload_staging, bla_buffers[bla_color_map_index], upload_offset, 0,
+                    bla_color_map_size);
+        upload_offset += bla_color_map_size;
+        copy_buffer(bla_upload_staging, bla_buffers[bla_entries_index], upload_offset, 0,
+                    bla_entries_size);
+        upload_offset += bla_entries_size;
+        copy_buffer(bla_upload_staging, bla_buffers[bla_offsets_index], upload_offset, 0,
+                    bla_offsets_size);
+
+        VkMemoryBarrier upload_barrier{};
+        upload_barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        upload_barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        upload_barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(command_buffer,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             0, 1, &upload_barrier, 0, nullptr, 0, nullptr);
+
+        vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE, bla_pipeline);
+        vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                                bla_pipeline_layout, 0, 1, &bla_descriptor_set, 0, nullptr);
+        const BlaPushConstants push{
+            static_cast<std::uint32_t>(job.width),
+            static_cast<std::uint32_t>(job.height),
+            static_cast<std::uint32_t>(job.max_iterations),
+            static_cast<std::uint32_t>((job.iterations != nullptr ? 1U : 0U) |
+                                       (job.color != nullptr ? 2U : 0U)),
+            static_cast<std::uint32_t>(job.reference_points),
+            static_cast<std::uint32_t>(job.first_row),
+            static_cast<std::uint32_t>(job.entry_count),
+            static_cast<std::uint32_t>(job.frame_height),
+            job.center_low_real,
+            job.center_low_imag,
+            job.delta,
+            1e-8
+        };
+        vkCmdPushConstants(command_buffer, bla_pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT,
+                           0, sizeof(push), &push);
+        vkCmdDispatch(command_buffer,
+                      (static_cast<std::uint32_t>(job.width) + workgroup_size - 1) / workgroup_size,
+                      (static_cast<std::uint32_t>(job.height) + workgroup_size - 1) / workgroup_size,
+                      1);
+
+        VkMemoryBarrier compute_barrier{};
+        compute_barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        compute_barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        compute_barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        vkCmdPipelineBarrier(command_buffer,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             0, 1, &compute_barrier, 0, nullptr, 0, nullptr);
+        const VkDeviceSize band_color_size =
+            static_cast<VkDeviceSize>(job.width) * static_cast<VkDeviceSize>(job.height) * 3;
+        const VkDeviceSize band_iteration_size =
+            static_cast<VkDeviceSize>(job.width) * static_cast<VkDeviceSize>(job.height) *
+            sizeof(std::int32_t);
+        if (job.color != nullptr) {
+            copy_buffer(bla_buffers[bla_color_index], bla_download_staging, 0, 0, band_color_size);
+        }
+        if (job.iterations != nullptr) {
+            copy_buffer(bla_buffers[bla_iteration_index], bla_download_staging, 0,
+                        band_color_size, band_iteration_size);
+        }
+
+        VkMemoryBarrier host_barrier{};
+        host_barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        host_barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        host_barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+        vkCmdPipelineBarrier(command_buffer,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_HOST_BIT,
+                             0, 1, &host_barrier, 0, nullptr, 0, nullptr);
+
+        result = vkEndCommandBuffer(command_buffer);
+        if (result != VK_SUCCESS) {
+            return set_error("vkEndCommandBuffer failed: " + std::string(vk_result_name(result)));
+        }
+        mark("bla-record");
+
+        VkSubmitInfo submit_info{};
+        submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+        submit_info.commandBufferCount = 1;
+        submit_info.pCommandBuffers = &command_buffer;
+        result = vkResetFences(device, 1, &fence);
+        if (result != VK_SUCCESS) {
+            return set_error("vkResetFences failed: " + std::string(vk_result_name(result)));
+        }
+        result = vkQueueSubmit(queue, 1, &submit_info, fence);
+        if (result != VK_SUCCESS) {
+            return set_error("vkQueueSubmit failed: " + std::string(vk_result_name(result)));
+        }
+        result = vkWaitForFences(device, 1, &fence, VK_TRUE,
+                                 std::numeric_limits<std::uint64_t>::max());
+        if (result != VK_SUCCESS) {
+            return set_error("vkWaitForFences failed: " + std::string(vk_result_name(result)));
+        }
+        mark("bla-gpu");
+        copy_bla_outputs(job, band_color_size);
+        mark("bla-readback");
+        return true;
     }
 
     auto render(const FrameJob& job) -> bool {
@@ -897,6 +1376,11 @@ struct VulkanBackend::Impl {
             if (pipeline_f64 != VK_NULL_HANDLE) vkDestroyPipeline(device, pipeline_f64, nullptr);
             if (shader_f32 != VK_NULL_HANDLE) vkDestroyShaderModule(device, shader_f32, nullptr);
             if (shader_f64 != VK_NULL_HANDLE) vkDestroyShaderModule(device, shader_f64, nullptr);
+            if (bla_pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, bla_pipeline, nullptr);
+            if (bla_shader != VK_NULL_HANDLE) vkDestroyShaderModule(device, bla_shader, nullptr);
+            if (bla_pipeline_layout != VK_NULL_HANDLE) vkDestroyPipelineLayout(device, bla_pipeline_layout, nullptr);
+            if (bla_descriptor_pool != VK_NULL_HANDLE) vkDestroyDescriptorPool(device, bla_descriptor_pool, nullptr);
+            if (bla_set_layout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device, bla_set_layout, nullptr);
             if (pipeline_layout != VK_NULL_HANDLE) vkDestroyPipelineLayout(device, pipeline_layout, nullptr);
             if (descriptor_pool != VK_NULL_HANDLE) vkDestroyDescriptorPool(device, descriptor_pool, nullptr);
             if (descriptor_set_layout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device, descriptor_set_layout, nullptr);
@@ -933,6 +1417,14 @@ auto VulkanBackend::create_with_error(int device_index, std::string& error) -> s
 
 auto VulkanBackend::render(const FrameJob& job) -> bool {
     return impl_->render(job);
+}
+
+auto VulkanBackend::supports_perturbation() const -> bool {
+    return impl_->fp64_supported && impl_->bla_pipeline != VK_NULL_HANDLE;
+}
+
+auto VulkanBackend::render_perturbation(const PerturbationFrameJob& job) -> bool {
+    return impl_->render_perturbation(job);
 }
 
 auto VulkanBackend::name() const -> const char* {

@@ -1,0 +1,151 @@
+#version 460
+#extension GL_ARB_gpu_shader_fp64 : require
+#extension GL_EXT_shader_8bit_storage : require
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer ZReal { double z_real[]; };
+layout(set = 0, binding = 1) readonly buffer ZImag { double z_imag[]; };
+layout(set = 0, binding = 2) writeonly buffer Colors { uint8_t colors[]; };
+layout(set = 0, binding = 3) writeonly buffer Iterations { int iterations[]; };
+layout(set = 0, binding = 4) readonly buffer ColorMap { uint color_map[]; };
+
+struct BlaEntry {
+    int start;
+    int span;
+    double a_real;
+    double a_imag;
+    double b_real;
+    double b_imag;
+    double radius;
+};
+
+layout(set = 0, binding = 5) readonly buffer Entries { BlaEntry entries[]; };
+layout(set = 0, binding = 6) readonly buffer EntryOffsets { int entry_offsets[]; };
+
+layout(push_constant) uniform Push {
+    uint width;
+    uint height;
+    uint max_iterations;
+    uint write_mask;
+    uint reference_points;
+    uint first_row;
+    uint entry_count;
+    uint frame_height;
+    double center_low_real;
+    double center_low_imag;
+    double delta;
+    double glitch_g;
+} pc;
+
+void main() {
+    const uint x = gl_GlobalInvocationID.x;
+    const uint y = gl_GlobalInvocationID.y;
+    if (x >= pc.width || y >= pc.height) {
+        return;
+    }
+
+    const int max_iterations = int(pc.max_iterations);
+    const int row = int(pc.first_row) + int(y);
+    const double dc_real =
+        pc.center_low_real + double(int(x) - int(pc.width) / 2) * pc.delta;
+    const double dc_imag =
+        pc.center_low_imag + double(row - int(pc.frame_height) / 2) * pc.delta;
+
+    double dzr = 0.0;
+    double dzi = 0.0;
+    int iter = 0;
+
+    while (iter < max_iterations) {
+        if (iter + 1 >= int(pc.reference_points)) {
+            break;
+        }
+        if (iter > 0) {
+            const double zr = z_real[iter] + dzr;
+            const double zi = z_imag[iter] + dzi;
+            const double magnitude = fma(zr, zr, zi * zi);
+            if (magnitude >= 4.0) {
+                break;
+            }
+            const double ref_real = z_real[iter];
+            const double ref_imag = z_imag[iter];
+            const double ref_magnitude = ref_real * ref_real + ref_imag * ref_imag;
+            if (magnitude < pc.glitch_g * ref_magnitude) {
+                // Conservative fallback: finish this pixel with direct double
+                // iteration from the current absolute position.
+                const double cr = z_real[1] + dc_real;
+                const double ci = z_imag[1] + dc_imag;
+                double zr_direct = zr;
+                double zi_direct = zi;
+                while (iter < max_iterations &&
+                       zr_direct * zr_direct + zi_direct * zi_direct < 4.0) {
+                    const double zr2 = zr_direct * zr_direct;
+                    const double zi2 = zi_direct * zi_direct;
+                    zi_direct = fma(2.0 * zr_direct, zi_direct, ci);
+                    zr_direct = zr2 - zi2 + cr;
+                    ++iter;
+                }
+                break;
+            }
+        }
+
+        bool skipped = false;
+        const int begin = entry_offsets[iter];
+        const int end = entry_offsets[iter + 1];
+        for (int index = begin; index < end; ++index) {
+            const BlaEntry entry = entries[index];
+            if (iter + entry.span > max_iterations) {
+                continue;
+            }
+            if (dzr * dzr + dzi * dzi >= entry.radius * entry.radius) {
+                continue;
+            }
+            const double new_r =
+                (entry.a_real * dzr - entry.a_imag * dzi) +
+                (entry.b_real * dc_real - entry.b_imag * dc_imag);
+            const double new_i =
+                (entry.a_real * dzi + entry.a_imag * dzr) +
+                (entry.b_real * dc_imag + entry.b_imag * dc_real);
+            const int next_iter = iter + entry.span;
+            const double escaped_r = z_real[next_iter] + new_r;
+            const double escaped_i = z_imag[next_iter] + new_i;
+            if (fma(escaped_r, escaped_r, escaped_i * escaped_i) >= 4.0) {
+                // The block contains the escape; take a normal step instead.
+                break;
+            }
+            dzr = new_r;
+            dzi = new_i;
+            iter = next_iter;
+            skipped = true;
+            break;
+        }
+        if (skipped) {
+            continue;
+        }
+
+        const double two_zr = 2.0 * z_real[iter];
+        const double two_zi = 2.0 * z_imag[iter];
+        double next_dzr = fma(two_zr, dzr, dc_real);
+        next_dzr = fma(-two_zi, dzi, next_dzr);
+        next_dzr = fma(dzr, dzr, next_dzr);
+        next_dzr = fma(-dzi, dzi, next_dzr);
+        double next_dzi = fma(two_zr, dzi, dc_imag);
+        next_dzi = fma(two_zi, dzr, next_dzi);
+        next_dzi = fma(2.0 * dzr, dzi, next_dzi);
+        dzr = next_dzr;
+        dzi = next_dzi;
+        ++iter;
+    }
+
+    const uint index = y * pc.width + x;
+    if ((pc.write_mask & 1u) != 0u) {
+        iterations[index] = iter;
+    }
+    if ((pc.write_mask & 2u) != 0u) {
+        const uint color = color_map[iter];
+        const uint offset = index * 3u;
+        colors[offset + 0u] = uint8_t(color & 0xFFu);
+        colors[offset + 1u] = uint8_t((color >> 8u) & 0xFFu);
+        colors[offset + 2u] = uint8_t((color >> 16u) & 0xFFu);
+    }
+}

@@ -1,5 +1,6 @@
 #pragma once
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <vector>
 #include "ReferenceOrbit.h"
@@ -21,6 +22,11 @@ struct BlaEntry {
 
 struct BlaTable {
     std::vector<std::vector<BlaEntry>> by_start;
+    // Flattened GPU-friendly view: entries for start n are
+    // [offsets[n], offsets[n + 1]). Entries are stored in the same
+    // longest-first order as by_start[n].
+    std::vector<BlaEntry> entries;
+    std::vector<std::int32_t> offsets;
     int max_length = 0;
 };
 

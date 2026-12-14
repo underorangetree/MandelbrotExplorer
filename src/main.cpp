@@ -370,6 +370,7 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
     double progress_update_elapsed = 0;
     int frame = 0;
     bool backend_failure_reported = false;
+    bool perturbation_backend_failure_reported = false;
     auto render_start_time = std::chrono::steady_clock::now();
     try {
         for (; frame < total_frames; ++frame) {
@@ -401,6 +402,12 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
                 std::cerr << "Warning: " << mandelbrot.backend_error()
                           << "; continuing on the CPU.\n";
                 backend_failure_reported = true;
+            }
+            if (!perturbation_backend_failure_reported &&
+                mandelbrot.perturbation_backend_failed()) {
+                std::cerr << "Warning: " << mandelbrot.backend_error()
+                          << "; continuing with CPU BLA.\n";
+                perturbation_backend_failure_reported = true;
             }
             TimePoint end = std::chrono::steady_clock::now();
             double elapsed = static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(end - start).count()) / 1'000'000.0;

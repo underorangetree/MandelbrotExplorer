@@ -25,7 +25,10 @@
   AVX2 BLA 比标量 BLA 快约 6.4–8.1 倍，测试视角下逐像素迭代数一致。
 - BLA 内核扩展到 AVX-512（八路，`bla-avx512` opt-in）与 NEON（两路，AArch64 默认）；
   AVX2 仍是 x86 默认。AVX-512 通过 Intel SDE、NEON 通过 qemu-aarch64 完成开发期
-  逐像素一致性验证；Vulkan/CUDA BLA 尚未实现。
+  逐像素一致性验证。
+- Vulkan 后端新增 BLA 扰动管线：扁平化 BLA 表 CSR 上传、参考轨道上传、
+  `mandelbrot_bla.comp`、`RenderBackend::render_perturbation()`，失败回退 CPU BLA；
+  lavapipe 下与 CPU 标量 BLA 逐像素一致（含行带）。CUDA BLA 尚未实现。
 - BLA 路径新增 glitch 检测（`|Z+z|^2 < 1e-8 |Z|^2`）并回退直接 double；真正的多参考
   rebasing 仍待实现。
 - `--end-zoom` 上限提高到 `1e300`；极深缩放时 `animation_zoom` 使用 log 空间回退，避免

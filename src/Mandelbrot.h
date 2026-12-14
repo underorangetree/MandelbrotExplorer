@@ -71,6 +71,7 @@ private:
     Schedule schedule_ = Schedule::Tiled;
     RenderBackend* backend_ = nullptr;
     bool backend_failed_ = false;
+    bool perturbation_backend_failed_ = false;
     std::string backend_error_;
     std::shared_ptr<const mandelbrot::ReferenceOrbit> reference_orbit_;
     std::shared_ptr<const mandelbrot::BlaTable> bla_table_;
@@ -97,9 +98,11 @@ public:
     void set_backend(RenderBackend* backend) {
         backend_ = backend;
         backend_failed_ = false;
+        perturbation_backend_failed_ = false;
         backend_error_.clear();
     }
     [[nodiscard]] auto backend_failed() const -> bool { return backend_failed_; }
+    [[nodiscard]] auto perturbation_backend_failed() const -> bool { return perturbation_backend_failed_; }
     [[nodiscard]] auto backend_error() const -> const char* { return backend_error_.c_str(); }
     // Selects the inner-loop arithmetic for subsequent renders. The default is
     // Float64; Float32 is faster but is not suitable for deep zooms.

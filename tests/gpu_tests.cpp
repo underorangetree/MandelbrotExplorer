@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 #include "Mandelbrot.h"
+#include "BlaTable.h"
+#include "ReferenceOrbit.h"
 #ifdef MANDELBROT_EXPLORER_WITH_GPU
 #include "VulkanBackend.h"
 #endif
@@ -80,6 +82,66 @@ auto compare(const Frame& reference, const Frame& actual, int width, int height)
     return true;
 }
 
+auto make_period_two_orbit(int max_iterations)
+    -> std::shared_ptr<mandelbrot::ReferenceOrbit> {
+    auto orbit = std::make_shared<mandelbrot::ReferenceOrbit>();
+    orbit->center_high_real = 0.0;
+    orbit->center_high_imag = 1.0;
+    orbit->bits = 128;
+    orbit->escaped = false;
+    orbit->real.resize(static_cast<std::size_t>(max_iterations) + 1);
+    orbit->imag.resize(static_cast<std::size_t>(max_iterations) + 1);
+    for (int n = 0; n <= max_iterations; ++n) {
+        if (n == 0) {
+            orbit->real[n] = 0.0;
+            orbit->imag[n] = 0.0;
+        } else if (n == 1) {
+            orbit->real[n] = 0.0;
+            orbit->imag[n] = 1.0;
+        } else if ((n % 2) == 0) {
+            orbit->real[n] = -1.0;
+            orbit->imag[n] = 1.0;
+        } else {
+            orbit->real[n] = 0.0;
+            orbit->imag[n] = -1.0;
+        }
+    }
+    return orbit;
+}
+
+auto test_perturbation_backend(RenderBackend& backend) -> bool {
+    if (!backend.supports_perturbation()) {
+        std::printf("skipping BLA: backend does not support perturbation\n");
+        return true;
+    }
+    constexpr int width = 64;
+    constexpr int height = 64;
+    constexpr int max_iterations = 256;
+    const auto orbit = make_period_two_orbit(max_iterations);
+    for (const double zoom : {1e14, 1e16}) {
+        const auto table = mandelbrot::build_bla_table(*orbit, 3.0 / zoom, 1e-4);
+        CHECK(table != nullptr);
+        CHECK(table->max_length > 1);
+        Mandelbrot cpu(width, height, max_iterations, 2);
+        Mandelbrot gpu(width, height, max_iterations, 2);
+        for (Mandelbrot* mandelbrot : {&cpu, &gpu}) {
+            mandelbrot->set_reference_orbit(orbit);
+            mandelbrot->set_bla_table(table);
+            mandelbrot->set_perturbation_enabled(true);
+            mandelbrot->setView(zoom, 0.0, 1.0);
+        }
+        CHECK(cpu.set_perturbation_kernel("bla-scalar"));
+        CHECK(gpu.set_perturbation_kernel("bla"));
+        gpu.set_backend(&backend);
+        std::printf("BLA zoom %g:\n", zoom);
+        const Frame reference = render(cpu, false, true);
+        const Frame actual = render(gpu, false, true);
+        CHECK(!gpu.perturbation_backend_failed());
+        CHECK(compare(reference, actual, cpu.storage_width(), height));
+    }
+    return true;
+}
+
 auto test_backend(RenderBackend& backend) -> bool {
     std::printf("%s device: %s (fp64 %s)\n", backend.name(), backend.device_name(),
                 backend.supports_fp64() ? "supported" : "unsupported");
@@ -144,6 +206,9 @@ auto test_backend(RenderBackend& backend) -> bool {
             }
         }
         CHECK(same_valid_region);
+    }
+    if (!test_perturbation_backend(backend)) {
+        return false;
     }
     return true;
 }

@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include "BlaTable.h"
 
 // Everything a non-CPU render backend needs for one frame. The core framework
 // keeps ownership of the view (coordinates and color map); the backend only
@@ -22,6 +23,33 @@ struct FrameJob {
     const std::atomic<bool>* cancelled = nullptr;
 };
 
+// One perturbed/BLA row band. The reference orbit and flattened BLA table are
+// animation-wide and may be uploaded only once by a backend. `width` is the
+// requested image width; `height` is the band height; the absolute first row is
+// `first_row`, and `frame_height` is needed for row centering.
+struct PerturbationFrameJob {
+    int width = 0;
+    int height = 0;
+    int frame_height = 0;
+    int first_row = 0;
+    int max_iterations = 0;
+    const double* reference_real = nullptr;
+    const double* reference_imag = nullptr;
+    int reference_points = 0;
+    const mandelbrot::BlaEntry* entries = nullptr;
+    int entry_count = 0;
+    const std::int32_t* entry_offsets = nullptr; // length reference_points + 1
+    double center_low_real = 0.0;
+    double center_low_imag = 0.0;
+    double delta = 0.0;
+    const std::array<std::uint8_t, 3>* color_map = nullptr;
+    std::uint8_t* color = nullptr;
+    std::size_t color_stride = 0;
+    std::int32_t* iterations = nullptr;
+    std::size_t iterations_stride = 0;
+    const std::atomic<bool>* cancelled = nullptr;
+};
+
 // Optional renderer for one frame. A backend may return false to ask the
 // framework to fall back to the CPU kernels (for example when a GPU device is
 // lost or a resource allocation failed); the CPU path then overwrites the
@@ -30,6 +58,11 @@ class RenderBackend {
 public:
     virtual ~RenderBackend() = default;
     virtual auto render(const FrameJob& job) -> bool = 0;
+    // Optional perturbed/BLA path. Backends that return false from
+    // supports_perturbation() (or fail render_perturbation) leave the frame to
+    // the CPU BLA kernels.
+    [[nodiscard]] virtual auto supports_perturbation() const -> bool { return false; }
+    virtual auto render_perturbation(const PerturbationFrameJob& /*job*/) -> bool { return false; }
     [[nodiscard]] virtual auto name() const -> const char* = 0;
     [[nodiscard]] virtual auto device_name() const -> const char* { return name(); }
     // Physical device index selected by the backend; -1 for the CPU/unknown.

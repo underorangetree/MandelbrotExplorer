@@ -7,6 +7,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include "MandelbrotLimits.h"
 
 namespace {
@@ -320,6 +321,65 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
         backend_error_ = backend_->last_error();
         if (backend_error_.empty()) {
             backend_error_ = "GPU backend failed; falling back to the CPU";
+        }
+    }
+    if (use_perturbation && backend_ != nullptr && !perturbation_backend_failed_ &&
+        backend_->supports_perturbation() && bla_table_ != nullptr &&
+        std::string_view(perturbation_kernel_name_).starts_with("bla") &&
+        !reference_orbit_->escaped &&
+        reference_orbit_->size() > static_cast<std::size_t>(max_iterations) &&
+        !bla_table_->entries.empty() &&
+        bla_table_->offsets.size() == reference_orbit_->size() + 1) {
+        const int rows_per_band = std::clamp(backend_->tile_rows(requested_width, height), 1, height);
+        bool backend_ok = true;
+        for (int y = 0; y < height && !is_cancelled(); y += rows_per_band) {
+            const int band_height = std::min(rows_per_band, height - y);
+            const PerturbationFrameJob job{
+                .width = requested_width,
+                .height = band_height,
+                .frame_height = height,
+                .first_row = y,
+                .max_iterations = max_iterations,
+                .reference_real = reference_orbit_->real.data(),
+                .reference_imag = reference_orbit_->imag.data(),
+                .reference_points = static_cast<int>(reference_orbit_->size()),
+                .entries = bla_table_->entries.data(),
+                .entry_count = static_cast<int>(bla_table_->entries.size()),
+                .entry_offsets = bla_table_->offsets.data(),
+                .center_low_real = reference_orbit_->center_low_real,
+                .center_low_imag = reference_orbit_->center_low_imag,
+                .delta = delta,
+                .color_map = color_map.data(),
+                .color = targets.bgr != nullptr
+                    ? targets.bgr + static_cast<size_t>(y) * targets.bgr_stride
+                    : nullptr,
+                .color_stride = targets.bgr_stride,
+                .iterations = targets.iterations != nullptr
+                    ? reinterpret_cast<std::int32_t*>(
+                          reinterpret_cast<std::uint8_t*>(targets.iterations) +
+                          static_cast<size_t>(y) * targets.iterations_stride)
+                    : nullptr,
+                .iterations_stride = targets.iterations_stride,
+                .cancelled = &cancel_requested_
+            };
+            if (!backend_->render_perturbation(job)) {
+                backend_ok = false;
+                break;
+            }
+        }
+        if (backend_ok) {
+            color_output_ = image.data();
+            color_step_ = static_cast<size_t>(width) * 3;
+            iteration_output_ = nullptr;
+            iteration_step_ = 0;
+            return;
+        }
+        perturbation_backend_failed_ = true;
+        if (backend_error_.empty()) {
+            backend_error_ = backend_->last_error();
+            if (backend_error_.empty()) {
+                backend_error_ = "GPU BLA backend failed; falling back to the CPU";
+            }
         }
     }
     if (schedule_ == Schedule::PerRow) {

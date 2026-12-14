@@ -23,6 +23,8 @@ public:
     auto operator=(VulkanBackend&&) -> VulkanBackend& = delete;
 
     auto render(const FrameJob& job) -> bool override;
+    [[nodiscard]] auto supports_perturbation() const -> bool override;
+    auto render_perturbation(const PerturbationFrameJob& job) -> bool override;
     [[nodiscard]] auto name() const -> const char* override;
 
     [[nodiscard]] auto device_name() const -> const char* override;

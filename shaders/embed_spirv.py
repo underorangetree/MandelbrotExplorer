@@ -22,6 +22,7 @@ DEFAULT_OUTPUT = ROOT.parent / "src" / "VulkanShaderData.h"
 VARIANTS = (
     ("mandelbrot_f32", "mandelbrot_f32.comp"),
     ("mandelbrot_f64", "mandelbrot_f64.comp"),
+    ("mandelbrot_bla", "mandelbrot_bla.comp"),
 )
 NAMESPACE = "mandelbrot::vulkan"
 
