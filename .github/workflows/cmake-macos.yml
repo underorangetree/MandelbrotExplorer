@@ -35,3 +35,43 @@ jobs:
 
     - name: Test
       run: ctest --test-dir build/macos-brew --output-on-failure
+
+    # The macOS package is built on the macOS runner; it requires Homebrew
+    # OpenCV at runtime (the other bundles carry their OpenCV runtime).
+    - name: Package
+      run: |
+        stage="dist/stage/MandelbrotExplorer-0.7.0-macos-arm64"
+        cmake --install build/macos-brew --prefix "$stage"
+        cp README.md LICENSE CHANGELOG.md "$stage/"
+        cp bindings/python/mandelbrot_explorer/THIRD_PARTY_NOTICES.txt "$stage/"
+        mkdir -p "$stage/docs"
+        cp docs/precision.md docs/c-api.md "$stage/docs/"
+        cat > "$stage/RUNNING.txt" <<'EOF'
+        MandelbrotExplorer 0.7.0 — macOS arm64
+        =======================================
+
+        Requires Homebrew OpenCV at runtime:
+            brew install opencv
+
+        Run:
+            ./bin/MandelbrotExplorer --help
+            ./bin/MandelbrotExplorer -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
+
+        This build is CPU-only. Vulkan on macOS requires a source build with MoltenVK.
+        The C ABI/video libraries, headers, and CMake package files are under lib/,
+        include/, and lib/cmake/. Third-party notices: THIRD_PARTY_NOTICES.txt.
+        EOF
+        "$stage/bin/MandelbrotExplorer" --version
+        "$stage/bin/MandelbrotExplorer" -s 64x64 --maxiter 8 --fps 2 --duration 1 -o /tmp/macos_package_test.mp4
+        mkdir -p dist
+        tar -czf "dist/MandelbrotExplorer-0.7.0-macos-arm64.tar.gz" -C dist/stage MandelbrotExplorer-0.7.0-macos-arm64
+        (cd dist/stage && zip -qry "../MandelbrotExplorer-0.7.0-macos-arm64.zip" MandelbrotExplorer-0.7.0-macos-arm64)
+        shasum -a 256 dist/MandelbrotExplorer-0.7.0-macos-arm64.tar.gz dist/MandelbrotExplorer-0.7.0-macos-arm64.zip > dist/SHA256SUMS-macos.txt
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: package-macos-arm64
+        path: |
+          dist/MandelbrotExplorer-0.7.0-macos-arm64.tar.gz
+          dist/MandelbrotExplorer-0.7.0-macos-arm64.zip
+          dist/SHA256SUMS-macos.txt
