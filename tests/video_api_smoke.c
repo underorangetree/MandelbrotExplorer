@@ -17,6 +17,7 @@ int main(void) {
     params.duration_seconds = 1.0;
     params.kernel = "scalar";
     params.pixel_order = MB_BGR;
+    params.backend = MB_BACKEND_CPU;
     params.codec = "mp4v";
     params.quality = -1;
 
@@ -68,6 +69,11 @@ int main(void) {
         }
         bad = params;
         bad.precision = (mb_precision)9;
+        if (mb_write_video(&bad, "video_api_smoke.mp4") != MB_INVALID_ARGUMENT) {
+            return 1;
+        }
+        bad = params;
+        bad.backend = (mb_backend)9;
         if (mb_write_video(&bad, "video_api_smoke.mp4") != MB_INVALID_ARGUMENT) {
             return 1;
         }
@@ -178,6 +184,22 @@ int main(void) {
             return 1;
         }
         remove("video_api_smoke_view_only.mp4");
+    }
+
+    /* A struct with the precision field but before the backend field must
+     * keep CPU and ignore the reserved padding. */
+    {
+        mb_video_params no_backend = params;
+        no_backend.struct_size = offsetof(mb_video_params, backend);
+        no_backend.reserved1 = 0xFFFFFFFFu;
+        no_backend.width = 160;
+        no_backend.height = 120;
+        no_backend.max_iterations = 8;
+        no_backend.precision = MB_FLOAT32;
+        if (mb_write_video(&no_backend, "video_api_smoke_no_backend.mp4") != MB_OK) {
+            return 1;
+        }
+        remove("video_api_smoke_no_backend.mp4");
     }
 
     /* Float32 arithmetic renders the animation too. */

@@ -69,8 +69,24 @@ target_link_libraries(app PRIVATE MandelbrotExplorer::mandelbrot_explorer_video)
 
 ### GPU
 
-当前 C ABI 仍只使用 CPU。可选的 Vulkan/CUDA 后端目前接入 CLI（`--backend cpu|gpu|vulkan|cuda|auto`）
-和 benchmark（`MB_BACKEND=cuda|vulkan|gpu|auto`），尚未导出为 `mb_*` 接口；后续会以加性方式加入。
+默认 `MB_BACKEND_CPU`；`mb_set_backend(ctx, backend)` 选择 `MB_BACKEND_CPU`、`MB_BACKEND_GPU`
+（优先 CUDA 再 Vulkan）、`MB_BACKEND_VULKAN`、`MB_BACKEND_CUDA` 或 `MB_BACKEND_AUTO`
+（不可用/FP64 过慢时回退 CPU）。显式 GPU 不可用返回 `MB_GPU_UNAVAILABLE`，未知枚举返回
+`MB_INVALID_ARGUMENT`。
+
+```c
+mb_set_backend(ctx, MB_BACKEND_AUTO);
+if (mb_get_backend(ctx) == MB_BACKEND_CUDA) {
+    printf("CUDA: %s, FP64 ratio %.3f\n", mb_device_name(ctx), mb_fp64_ratio(ctx));
+}
+/* 或显式选择 */
+mb_set_backend(ctx, MB_BACKEND_VULKAN);
+```
+
+查询接口：`mb_get_backend`（实际生效的 CPU/Vulkan/CUDA）、`mb_backend_name`、
+`mb_device_name`、`mb_supports_fp64`、`mb_fp64_ratio`（首次调用可能运行短 GPU 基准）。
+一次性 API 使用 `mb_render_params.backend`，视频 API 使用 `mb_video_params.backend`；两者都是
+追加的可选字段，仅当 `struct_size` 覆盖时读取，默认 `MB_BACKEND_CPU`。
 
 ### 迭代数组
 
@@ -88,6 +104,7 @@ target_link_libraries(app PRIVATE MandelbrotExplorer::mandelbrot_explorer_video)
 | `MB_INTERNAL_ERROR` | 内存或文件等内部错误 |
 | `MB_CANCELLED` | 渲染被取消，帧为部分渲染 |
 | `MB_VIDEO_ERROR` | 编码器打不开（仅视频 API） |
+| `MB_GPU_UNAVAILABLE` | 显式请求的 GPU 后端不可用或不支持所需精度 |
 
 `mb_last_error()` 返回**当前线程**最近一次失败的消息；`mb_create()` 失败返回 `NULL`
 （用 `mb_last_error()` 取原因），其余函数对 `NULL` context 分别返回
@@ -180,6 +197,7 @@ int main(void) {
     params.kernel = "scalar";   /* NULL 或 "auto" = 运行时选择 */
     params.pixel_order = MB_BGR;
     params.precision = MB_FLOAT32; /* 可选：更快，仅浅层缩放适用；默认 MB_FLOAT64 */
+    params.backend = MB_BACKEND_AUTO; /* 可选：cpu|gpu|vulkan|cuda|auto；默认 MB_BACKEND_CPU */
 
     /* 行宽的填充规则与 mb_storage_width() 相同：对齐到 32 的倍数 */
     const size_t storage_width = ((size_t)params.width + 31u) & ~(size_t)31u;
@@ -195,7 +213,7 @@ int main(void) {
 }
 ```
 
-`width` / `height` / `max_iterations` / `threads` / `pixel_order` / `precision` 非法都会返回
+`width` / `height` / `max_iterations` / `threads` / `pixel_order` / `precision` / `backend` 非法都会返回
 `MB_INVALID_ARGUMENT`；`iterations` 输出与颜色输出至少要设置一个。
 
 ## 导出动画视频
@@ -218,6 +236,7 @@ int main(void) {
     vp.codec = "h264";           /* NULL 或空串 = "mp4v" */
     vp.quality = -1;             /* < 0 = 编码器默认 */
     vp.precision = MB_FLOAT64;   /* 可选：MB_FLOAT32 更快，仅浅层缩放适用 */
+    vp.backend = MB_BACKEND_AUTO;/* 可选：cpu|gpu|vulkan|cuda|auto */
     /* 可选的自定义视角（0.7.0 追加；全 0 即默认动画） */
     vp.center_x = -0.743643887037158704752191506114774;
     vp.center_y = 0.131825904205311970493132056385139;
@@ -246,6 +265,7 @@ int main(void) {
   用默认 0.8，`end_zoom <= 0` 用默认推进倍率（`start_zoom × 1.05^280`）；
 - `precision` 同样是后加的可选字段（`MB_FLOAT32` 更快，但深缩放会失真）；`struct_size` 未覆盖时
   保持 `MB_FLOAT64`；
+- `backend` 也是后加的可选字段（`MB_BACKEND_AUTO` 在 GPU 不可用或 FP64 过慢时回退 CPU）；
 - `fps` 与 `duration_seconds` 必须有限且为正，且 `fps * duration >= 1` 帧；
 - `MB_VIDEO_ERROR` 只表示"没有可用编码器"，与参数错误（`MB_INVALID_ARGUMENT`）区分开。
 
@@ -294,7 +314,8 @@ int main(void) {
   - `struct_size` 至少要覆盖 0.6.0 的原始字段，否则返回 `MB_INVALID_ARGUMENT`，尽早暴露头文件
     与库不匹配；
   - `mb_render_params.reserved0` 是保留字段（置 0 即可，库不会读取），用于把 `precision` 放到
-    旧结构体尾部填充之后，避免旧调用者的未初始化填充被误读；
+    旧结构体尾部填充之后，避免旧调用者的未初始化填充被误读；`reserved1` 同理保护追加的
+    `backend` 字段（`mb_video_params` 也有 `reserved1`）；
 - 未知枚举值会被拒绝（返回 `MB_INVALID_ARGUMENT`），不会触发未定义行为；
 - 弃用流程：先在头文件注释与 `CHANGELOG.md` 标注，至少保留一个次版本号后再移除；
 - 版本与 `SOVERSION`：0.x 期间次版本号递增可能破坏 ABI（`SOVERSION` 保持 `0`），请固定使用具体

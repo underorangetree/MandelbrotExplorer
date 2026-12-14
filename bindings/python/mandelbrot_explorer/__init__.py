@@ -27,6 +27,7 @@ from __future__ import annotations
 import ctypes
 import os
 import sys
+import warnings
 from ctypes import POINTER, c_char_p, c_double, c_int, c_int32, c_size_t, c_ubyte, c_void_p
 from pathlib import Path
 
@@ -56,6 +57,7 @@ MB_INVALID_ARGUMENT = 1
 MB_INTERNAL_ERROR = 2
 MB_CANCELLED = 3
 MB_VIDEO_ERROR = 4
+MB_GPU_UNAVAILABLE = 5
 
 _STATUS_NAMES = {
     MB_OK: "MB_OK",
@@ -63,11 +65,13 @@ _STATUS_NAMES = {
     MB_INTERNAL_ERROR: "MB_INTERNAL_ERROR",
     MB_CANCELLED: "MB_CANCELLED",
     MB_VIDEO_ERROR: "MB_VIDEO_ERROR",
+    MB_GPU_UNAVAILABLE: "MB_GPU_UNAVAILABLE",
 }
 
 _PIXEL_ORDERS = {"bgr": 0, "rgb": 1}
 _IMAGE_FORMATS = {"bmp": 0, "pnm": 1, "ppm": 1}
 _PRECISIONS = {"float64": 0, "double": 0, "float32": 1, "single": 1}
+_BACKENDS = {"cpu": 0, "gpu": 1, "vulkan": 2, "cuda": 3, "auto": 4}
 
 # Mirrors the animation defaults in src/ViewSequence.h; the binding fills the
 # optional view fields of mb_video_params explicitly so unset parameters keep
@@ -108,6 +112,8 @@ class _RenderParams(ctypes.Structure):
         ("pixel_order", c_int),
         ("reserved0", c_int),
         ("precision", c_int),
+        ("reserved1", c_int),
+        ("backend", c_int),
     ]
 
 
@@ -181,6 +187,17 @@ def _configure(library: ctypes.CDLL) -> None:
     library.mb_set_precision.argtypes = [c_void_p, c_int]
     library.mb_get_precision.argtypes = [c_void_p]
     library.mb_get_precision.restype = c_int
+    library.mb_set_backend.argtypes = [c_void_p, c_int]
+    library.mb_get_backend.argtypes = [c_void_p]
+    library.mb_get_backend.restype = c_int
+    library.mb_backend_name.argtypes = [c_void_p]
+    library.mb_backend_name.restype = c_char_p
+    library.mb_device_name.argtypes = [c_void_p]
+    library.mb_device_name.restype = c_char_p
+    library.mb_supports_fp64.argtypes = [c_void_p]
+    library.mb_supports_fp64.restype = c_int
+    library.mb_fp64_ratio.argtypes = [c_void_p]
+    library.mb_fp64_ratio.restype = c_double
     library.mb_set_pixel_order.argtypes = [c_void_p, c_int]
     library.mb_render.argtypes = [c_void_p]
     library.mb_render_into.argtypes = [c_void_p, POINTER(c_ubyte), c_size_t]
@@ -234,6 +251,8 @@ class _VideoParams(ctypes.Structure):
         ("start_zoom", c_double),
         ("end_zoom", c_double),
         ("precision", c_int),
+        ("reserved1", c_int),
+        ("backend", c_int),
     ]
 
 
@@ -317,6 +336,13 @@ def _precision_value(name: str) -> int:
         raise ValueError(f"precision must be one of {sorted(_PRECISIONS)}, got {name!r}") from None
 
 
+def _backend_value(name: str) -> int:
+    try:
+        return _BACKENDS[name.lower()]
+    except KeyError:
+        raise ValueError(f"backend must be one of {sorted(_BACKENDS)}, got {name!r}") from None
+
+
 def version() -> str:
     """Version of the loaded shared library, e.g. ``"0.6.0"``."""
     return _lib().mb_version().decode()
@@ -337,7 +363,7 @@ class Mandelbrot:
     def __init__(self, width: int, height: int, max_iterations: int = 2000,
                  threads: int = 0, kernel: str | None = None,
                  pixel_order: str = "bgr", library: str | None = None,
-                 precision: str = "float64") -> None:
+                 precision: str = "float64", backend: str = "cpu") -> None:
         if library is not None:
             load_library(library)
         self._lib = _lib()
@@ -347,6 +373,7 @@ class Mandelbrot:
         try:
             self.set_pixel_order(pixel_order)
             self.set_precision(precision)
+            self.set_backend(backend)
             if kernel is not None:
                 self.set_kernel(kernel)
         except Exception:
@@ -399,6 +426,28 @@ class Mandelbrot:
         """Current arithmetic precision, ``"float64"`` or ``"float32"``."""
         return "float32" if self._lib.mb_get_precision(self._handle) == 1 else "float64"
 
+    @property
+    def backend(self) -> str:
+        """Active render backend, ``"cpu"``, ``"vulkan"`` or ``"cuda"``."""
+        name = self._lib.mb_backend_name(self._handle)
+        return name.decode() if name else "cpu"
+
+    @property
+    def device_name(self) -> str | None:
+        """Name of the active GPU device, or None for the CPU backend."""
+        name = self._lib.mb_device_name(self._handle)
+        return name.decode() if name else None
+
+    @property
+    def supports_fp64(self) -> bool:
+        """Whether the active backend supports float64."""
+        return self._lib.mb_supports_fp64(self._handle) == 1
+
+    @property
+    def fp64_ratio(self) -> float:
+        """Measured FP64/FP32 throughput ratio (1.0 for CPU)."""
+        return float(self._lib.mb_fp64_ratio(self._handle))
+
     # -- configuration -----------------------------------------------------
     def set_view(self, zoom: float, center_x: float, center_y: float) -> None:
         _check(self._lib.mb_set_view(self._handle, zoom, center_x, center_y))
@@ -409,6 +458,21 @@ class Mandelbrot:
     def set_precision(self, precision: str) -> None:
         """Selects ``"float64"`` (default) or the faster, shallow-zoom-only ``"float32"``."""
         _check(self._lib.mb_set_precision(self._handle, _precision_value(precision)))
+
+    def set_backend(self, backend: str) -> None:
+        """Selects ``"cpu"``, ``"gpu"``, ``"vulkan"``, ``"cuda"`` or ``"auto"``."""
+        name = backend.lower()
+        _check(self._lib.mb_set_backend(self._handle, _backend_value(name)))
+        if name in {"gpu", "vulkan", "cuda"} and self.precision == "float64":
+            ratio = self.fp64_ratio
+            if 0.0 < ratio < 0.125:
+                divisor = max(1, round(1.0 / ratio))
+                warnings.warn(
+                    f"GPU FP64 throughput is about 1/{divisor} of FP32; "
+                    "use backend='cpu' for float64 or precision='float32' for preview",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
 
     def set_pixel_order(self, order: str) -> None:
         _check(self._lib.mb_set_pixel_order(self._handle, _pixel_order_value(order)))
@@ -473,7 +537,7 @@ class Mandelbrot:
 
 def _make_params(width: int, height: int, max_iterations: int, threads: int, zoom: float,
                  center_x: float, center_y: float, kernel: str | None, pixel_order: str,
-                 precision: str) -> _RenderParams:
+                 precision: str, backend: str) -> _RenderParams:
     params = _RenderParams()
     params.struct_size = ctypes.sizeof(_RenderParams)
     params.width = width
@@ -487,13 +551,15 @@ def _make_params(width: int, height: int, max_iterations: int, threads: int, zoo
     params.pixel_order = _pixel_order_value(pixel_order)
     params.reserved0 = 0
     params.precision = _precision_value(precision)
+    params.reserved1 = 0
+    params.backend = _backend_value(backend)
     return params
 
 
 def render_frame(width: int, height: int, *, max_iterations: int = 2000, threads: int = 0,
                  zoom: float = 1.0, center: tuple[float, float] = (-0.5, 0.0),
                  kernel: str | None = None, pixel_order: str = "bgr",
-                 precision: str = "float64",
+                 precision: str = "float64", backend: str = "cpu",
                  colors: bool = True, iterations: bool = False, library: str | None = None):
     """One-shot render; see :meth:`Mandelbrot.render` for the return value."""
     _require_numpy()
@@ -505,7 +571,7 @@ def render_frame(width: int, height: int, *, max_iterations: int = 2000, threads
     color_buffer = _np.empty((height, storage_width, 3), dtype=_np.uint8) if colors else None
     iteration_buffer = _np.empty((height, storage_width), dtype=_np.int32) if iterations else None
     params = _make_params(width, height, max_iterations, threads, zoom, center[0], center[1],
-                          kernel, pixel_order, precision)
+                          kernel, pixel_order, precision, backend)
     color_pointer = color_buffer.ctypes.data_as(POINTER(c_ubyte)) if color_buffer is not None else None
     iteration_pointer = iteration_buffer.ctypes.data_as(POINTER(c_int32)) if iteration_buffer is not None else None
     _check(_lib().mb_render_frame(
@@ -524,12 +590,13 @@ def render_frame(width: int, height: int, *, max_iterations: int = 2000, threads
 def render_image(path: str, width: int, height: int, *, max_iterations: int = 2000, threads: int = 0,
                  zoom: float = 1.0, center: tuple[float, float] = (-0.5, 0.0),
                  kernel: str | None = None, pixel_order: str = "bgr", format: str = "bmp",
-                 precision: str = "float64", library: str | None = None) -> None:
+                 precision: str = "float64", backend: str = "cpu",
+                 library: str | None = None) -> None:
     """One-shot render written directly to ``path`` (bmp or pnm)."""
     if library is not None:
         load_library(library)
     params = _make_params(width, height, max_iterations, threads, zoom, center[0], center[1],
-                          kernel, pixel_order, precision)
+                          kernel, pixel_order, precision, backend)
     _check(_lib().mb_render_image(ctypes.byref(params), str(path).encode(), _image_format_value(format)))
 
 
@@ -539,7 +606,7 @@ def write_video(path: str, width: int = 1920, height: int = 1080, *, max_iterati
                 codec: str | None = None, quality: int = -1,
                 center: tuple[float, float] | None = None,
                 start_zoom: float | None = None, end_zoom: float | None = None,
-                precision: str = "float64",
+                precision: str = "float64", backend: str = "cpu",
                 library: str | None = None) -> None:
     """Renders the zoom animation and writes it to ``path``.
 
@@ -569,4 +636,6 @@ def write_video(path: str, width: int = 1920, height: int = 1080, *, max_iterati
     params.start_zoom = float(start_zoom) if start_zoom is not None else _ANIMATION_START_ZOOM
     params.end_zoom = float(end_zoom) if end_zoom is not None else 0.0
     params.precision = _precision_value(precision)
+    params.reserved1 = 0
+    params.backend = _backend_value(backend)
     _check_video(_lib_video().mb_write_video(ctypes.byref(params), str(path).encode()))

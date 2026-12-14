@@ -15,6 +15,12 @@
   颜色/迭代输出；设备优先独显，可用 `MB_GPU_DEVICE` 选择，GPU 失败时自动回退 CPU。`auto`
   会实测 FP64/FP32 比例，低于 1/8 时 float64 走 CPU；显式 GPU float64 会打印警告但仍运行。
   新增 `gpu_backend` 与 CLI 测试（无设备时跳过），benchmark 支持 `MB_BACKEND`。
+- GPU 后端接入公开 API：C ABI 新增 `mb_set_backend` / `mb_get_backend` / `mb_backend_name` /
+  `mb_device_name` / `mb_supports_fp64` / `mb_fp64_ratio` 与 `MB_GPU_UNAVAILABLE`；
+  `mb_render_params.backend`、`mb_video_params.backend` 为追加的可选字段（新增 `reserved1`
+  保护旧尾部填充）。Python 绑定新增 `Mandelbrot(..., backend=...)`、`set_backend()`、
+  `backend`/`device_name`/`supports_fp64`/`fp64_ratio`，以及 `render_frame`/`render_image`/
+  `write_video(..., backend=...)`。
 - CPU float32 计算选项：CLI `--precision float32`（默认 `float64`）。所有架构内核
   （scalar / AVX2 / AVX-512 / NEON）都新增 float32 入口，SIMD 每次迭代处理两倍像素；
   C ABI 新增 `mb_set_precision` / `mb_get_precision` 与 `mb_render_params.precision`

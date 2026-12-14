@@ -2,11 +2,13 @@
 #include <cmath>
 #include <cstddef>
 #include <exception>
+#include <memory>
 #include <new>
 #include <stdexcept>
 #include <string>
 #include <opencv2/core.hpp>
 #include <opencv2/videoio.hpp>
+#include "BackendSelection.h"
 #include "Mandelbrot.h"
 #include "MandelbrotOpenCV.h"
 #include "VideoCodec.h"
@@ -30,6 +32,9 @@ auto guard(Function&& function) -> mb_status {
     } catch (const std::invalid_argument& error) {
         last_error = error.what();
         return MB_INVALID_ARGUMENT;
+    } catch (const GpuUnavailableError& error) {
+        last_error = error.what();
+        return MB_GPU_UNAVAILABLE;
     } catch (const VideoWriterError& error) {
         last_error = error.what();
         return MB_VIDEO_ERROR;
@@ -52,6 +57,8 @@ constexpr std::size_t min_video_params_size = offsetof(mb_video_params, center_x
 constexpr std::size_t view_params_size = offsetof(mb_video_params, end_zoom) + sizeof(double);
 constexpr std::size_t precision_params_size =
     offsetof(mb_video_params, precision) + sizeof(mb_precision);
+constexpr std::size_t backend_params_size =
+    offsetof(mb_video_params, backend) + sizeof(mb_backend);
 
 auto require_params(const mb_video_params* params) -> bool {
     if (params == nullptr) {
@@ -63,6 +70,45 @@ auto require_params(const mb_video_params* params) -> bool {
         return false;
     }
     return true;
+}
+
+void apply_video_backend(Mandelbrot& impl, mb_backend requested,
+                         std::unique_ptr<RenderBackend>& holder) {
+    if (requested == MB_BACKEND_CPU) {
+        return;
+    }
+    BackendChoice choice;
+    switch (requested) {
+        case MB_BACKEND_GPU: choice = BackendChoice::Gpu; break;
+        case MB_BACKEND_VULKAN: choice = BackendChoice::Vulkan; break;
+        case MB_BACKEND_CUDA: choice = BackendChoice::Cuda; break;
+        case MB_BACKEND_AUTO: choice = BackendChoice::Auto; break;
+        default: throw std::invalid_argument("unknown backend");
+    }
+    std::string error;
+    std::unique_ptr<RenderBackend> created = create_backend(choice, error);
+    if (!created) {
+        if (requested == MB_BACKEND_AUTO) {
+            return;
+        }
+        throw GpuUnavailableError(error);
+    }
+    if (impl.precision() == Mandelbrot::Precision::Float64) {
+        if (!created->supports_fp64()) {
+            if (requested == MB_BACKEND_AUTO) {
+                return;
+            }
+            throw GpuUnavailableError("the selected GPU does not support float64");
+        }
+        if (requested == MB_BACKEND_AUTO) {
+            const double ratio = created->measure_fp64_ratio();
+            if (ratio <= 0.0 || ratio < 1.0 / 8.0) {
+                return;
+            }
+        }
+    }
+    holder = std::move(created);
+    impl.set_backend(holder.get());
 }
 
 } // namespace
@@ -122,7 +168,9 @@ mb_status mb_write_video(const mb_video_params* params, const char* path) {
         last_error = "unknown precision";
         return MB_INVALID_ARGUMENT;
     }
+    const bool has_backend = params->struct_size >= backend_params_size;
     return guard([&] {
+        std::unique_ptr<RenderBackend> backend;
         Mandelbrot impl(params->width, params->height, params->max_iterations, params->threads);
         if (params->kernel != nullptr && !impl.set_kernel(params->kernel)) {
             throw std::invalid_argument(std::string("unknown or unsupported kernel: ") + params->kernel);
@@ -131,6 +179,9 @@ mb_status mb_write_video(const mb_video_params* params, const char* path) {
             impl.set_precision(params->precision == MB_FLOAT32
                                    ? Mandelbrot::Precision::Float32
                                    : Mandelbrot::Precision::Float64);
+        }
+        if (has_backend) {
+            apply_video_backend(impl, params->backend, backend);
         }
         switch (params->pixel_order) {
             case MB_BGR:

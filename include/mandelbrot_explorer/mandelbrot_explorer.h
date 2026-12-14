@@ -32,7 +32,8 @@ typedef enum mb_status {
     MB_INVALID_ARGUMENT = 1,
     MB_INTERNAL_ERROR = 2,
     MB_CANCELLED = 3,
-    MB_VIDEO_ERROR = 4 /* the video writer could not be opened (video API) */
+    MB_VIDEO_ERROR = 4, /* the video writer could not be opened (video API) */
+    MB_GPU_UNAVAILABLE = 5 /* an explicitly requested GPU backend is not available */
 } mb_status;
 
 /* Channel order of the rendered color frames. BGR matches OpenCV/FFmpeg,
@@ -68,6 +69,21 @@ typedef enum mb_precision {
     MB_FLOAT64 = 0,
     MB_FLOAT32 = 1
 } mb_precision;
+
+/* Render backend. MB_BACKEND_GPU tries CUDA first and then Vulkan;
+ * MB_BACKEND_AUTO does the same but falls back to CPU when no GPU is usable or
+ * when the GPU's FP64 throughput is too low. MB_BACKEND_CPU is the default. */
+#ifdef __cplusplus
+typedef enum mb_backend : int {
+#else
+typedef enum mb_backend {
+#endif
+    MB_BACKEND_CPU = 0,
+    MB_BACKEND_GPU = 1,
+    MB_BACKEND_VULKAN = 2,
+    MB_BACKEND_CUDA = 3,
+    MB_BACKEND_AUTO = 4
+} mb_backend;
 
 /* Library version, e.g. "0.5.0". Never NULL. */
 MB_API const char* mb_version(void);
@@ -112,6 +128,31 @@ MB_API mb_status mb_set_precision(mb_context* ctx, mb_precision precision);
 
 /* Current precision (MB_FLOAT64 or MB_FLOAT32); -1 for a NULL context. */
 MB_API int mb_get_precision(const mb_context* ctx);
+
+/* Selects the render backend for subsequent renders. MB_BACKEND_GPU tries
+ * CUDA then Vulkan; MB_BACKEND_AUTO also falls back to CPU when no GPU is
+ * available or when float64 would be too slow on the GPU. An explicitly
+ * requested backend that is unavailable returns MB_GPU_UNAVAILABLE and leaves
+ * the previous backend active. MB_INVALID_ARGUMENT is returned for unknown
+ * enum values. */
+MB_API mb_status mb_set_backend(mb_context* ctx, mb_backend backend);
+
+/* Active backend (MB_BACKEND_CPU / MB_BACKEND_VULKAN / MB_BACKEND_CUDA);
+ * -1 for a NULL context. */
+MB_API int mb_get_backend(const mb_context* ctx);
+
+/* Active backend name ("cpu", "vulkan", "cuda"); NULL for a NULL context. */
+MB_API const char* mb_backend_name(const mb_context* ctx);
+
+/* GPU device name of the active backend; NULL for CPU or a NULL context. */
+MB_API const char* mb_device_name(const mb_context* ctx);
+
+/* Whether the active backend supports float64 (CPU returns 1); -1 for NULL. */
+MB_API int mb_supports_fp64(const mb_context* ctx);
+
+/* Practical FP64/FP32 throughput ratio of the active GPU (1.0 for CPU).
+ * This may run a short GPU microbenchmark on first use; 0.0 for NULL. */
+MB_API double mb_fp64_ratio(const mb_context* ctx);
 
 /* Rebuilds the color map in the requested channel order; affects subsequent
  * renders only. */
@@ -167,6 +208,11 @@ typedef struct mb_render_params {
     /* Appended in 0.7.0: read only when struct_size covers this field, so
      * zero-initialized older structs keep MB_FLOAT64. */
     mb_precision precision;
+    /* Reserved (set to 0): keeps the appended backend field outside the
+     * previous struct's tail padding. */
+    uint32_t reserved1;
+    /* Appended in 0.7.0: MB_BACKEND_CPU by default. */
+    mb_backend backend;
 } mb_render_params;
 
 /* Renders one frame with the given parameters into the outputs. */

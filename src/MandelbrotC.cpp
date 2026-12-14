@@ -6,10 +6,13 @@
 #include <cstddef>
 #include <exception>
 #include <fstream>
+#include <memory>
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
+#include "BackendSelection.h"
 #include "Mandelbrot.h"
 
 #ifndef MANDELBROT_EXPLORER_VERSION
@@ -18,6 +21,9 @@
 
 struct mb_context {
     Mandelbrot impl;
+    std::unique_ptr<RenderBackend> backend;
+    mb_backend requested_backend = MB_BACKEND_CPU;
+    mb_backend active_backend = MB_BACKEND_CPU;
     mb_context(int width, int height, int max_iterations, int threads)
         : impl(width, height, max_iterations, threads) {
     }
@@ -35,6 +41,9 @@ auto guard(Function&& function) -> mb_status {
     } catch (const std::invalid_argument& error) {
         last_error = error.what();
         return MB_INVALID_ARGUMENT;
+    } catch (const GpuUnavailableError& error) {
+        last_error = error.what();
+        return MB_GPU_UNAVAILABLE;
     } catch (const std::bad_alloc&) {
         last_error = "memory allocation failed";
         return MB_INTERNAL_ERROR;
@@ -131,7 +140,124 @@ auto write_bmp(const std::uint8_t* pixels, int width, int height, std::size_t st
     return static_cast<bool>(file);
 }
 
-void apply_params(Mandelbrot& impl, const mb_render_params* params) {
+auto backend_choice_from_mb(mb_backend backend, BackendChoice& choice) -> bool {
+    switch (backend) {
+        case MB_BACKEND_CPU: choice = BackendChoice::Cpu; return true;
+        case MB_BACKEND_GPU: choice = BackendChoice::Gpu; return true;
+        case MB_BACKEND_VULKAN: choice = BackendChoice::Vulkan; return true;
+        case MB_BACKEND_CUDA: choice = BackendChoice::Cuda; return true;
+        case MB_BACKEND_AUTO: choice = BackendChoice::Auto; return true;
+        default: return false;
+    }
+}
+
+auto mb_backend_from_name(std::string_view name) -> mb_backend {
+    if (name == "cuda") {
+        return MB_BACKEND_CUDA;
+    }
+    if (name == "vulkan") {
+        return MB_BACKEND_VULKAN;
+    }
+    return MB_BACKEND_CPU;
+}
+
+void clear_context_backend(mb_context& ctx) {
+    ctx.impl.set_backend(nullptr);
+    ctx.backend.reset();
+    ctx.active_backend = MB_BACKEND_CPU;
+}
+
+// Applies the backend policy to a context. AUTO falls back to CPU when no GPU
+// is usable or when GPU float64 would be much slower than FP32.
+auto set_context_backend(mb_context& ctx, mb_backend requested) -> mb_status {
+    if (requested == MB_BACKEND_CPU) {
+        clear_context_backend(ctx);
+        ctx.requested_backend = MB_BACKEND_CPU;
+        return MB_OK;
+    }
+    BackendChoice choice;
+    if (!backend_choice_from_mb(requested, choice)) {
+        last_error = "unknown backend";
+        return MB_INVALID_ARGUMENT;
+    }
+    std::string error;
+    std::unique_ptr<RenderBackend> created = create_backend(choice, error);
+    if (!created) {
+        if (requested == MB_BACKEND_AUTO) {
+            clear_context_backend(ctx);
+            ctx.requested_backend = MB_BACKEND_AUTO;
+            return MB_OK;
+        }
+        last_error = error;
+        return MB_GPU_UNAVAILABLE;
+    }
+    if (ctx.impl.precision() == Mandelbrot::Precision::Float64) {
+        if (!created->supports_fp64()) {
+            if (requested == MB_BACKEND_AUTO) {
+                clear_context_backend(ctx);
+                ctx.requested_backend = MB_BACKEND_AUTO;
+                return MB_OK;
+            }
+            last_error = "the selected GPU does not support float64";
+            return MB_GPU_UNAVAILABLE;
+        }
+        if (requested == MB_BACKEND_AUTO) {
+            const double ratio = created->measure_fp64_ratio();
+            if (ratio <= 0.0 || ratio < 1.0 / 8.0) {
+                clear_context_backend(ctx);
+                ctx.requested_backend = MB_BACKEND_AUTO;
+                return MB_OK;
+            }
+        }
+    }
+    ctx.impl.set_backend(created.get());
+    ctx.active_backend = mb_backend_from_name(created->name());
+    ctx.backend = std::move(created);
+    ctx.requested_backend = requested;
+    return MB_OK;
+}
+
+// One-shot equivalent: AUTO silently falls back to CPU; explicit GPU failures
+// are reported as GpuUnavailableError (mapped to MB_GPU_UNAVAILABLE).
+void set_render_backend(Mandelbrot& impl, mb_backend requested,
+                        std::unique_ptr<RenderBackend>& backend) {
+    backend.reset();
+    impl.set_backend(nullptr);
+    if (requested == MB_BACKEND_CPU) {
+        return;
+    }
+    BackendChoice choice;
+    if (!backend_choice_from_mb(requested, choice)) {
+        throw std::invalid_argument("unknown backend");
+    }
+    std::string error;
+    std::unique_ptr<RenderBackend> created = create_backend(choice, error);
+    if (!created) {
+        if (requested == MB_BACKEND_AUTO) {
+            return;
+        }
+        throw GpuUnavailableError(error);
+    }
+    if (impl.precision() == Mandelbrot::Precision::Float64) {
+        if (!created->supports_fp64()) {
+            if (requested == MB_BACKEND_AUTO) {
+                return;
+            }
+            throw GpuUnavailableError("the selected GPU does not support float64");
+        }
+        if (requested == MB_BACKEND_AUTO) {
+            const double ratio = created->measure_fp64_ratio();
+            if (ratio <= 0.0 || ratio < 1.0 / 8.0) {
+                return;
+            }
+        }
+    }
+    backend = std::move(created);
+    impl.set_backend(backend.get());
+}
+
+void apply_params(Mandelbrot& impl, const mb_render_params* params,
+                  std::unique_ptr<RenderBackend>& backend) {
     if (!std::isfinite(params->zoom) || params->zoom <= 0.0 ||
         !std::isfinite(params->center_x) || !std::isfinite(params->center_y)) {
         throw std::invalid_argument("zoom must be finite and positive, center must be finite");
@@ -162,6 +288,9 @@ void apply_params(Mandelbrot& impl, const mb_render_params* params) {
             default:
                 throw std::invalid_argument("unknown precision");
         }
+    }
+    if (params->struct_size >= offsetof(mb_render_params, backend) + sizeof(params->backend)) {
+        set_render_backend(impl, params->backend, backend);
     }
     impl.setView(params->zoom, params->center_x, params->center_y);
 }
@@ -261,6 +390,21 @@ mb_status mb_set_precision(mb_context* ctx, mb_precision precision) {
     }
     switch (precision) {
         case MB_FLOAT64:
+            if (ctx->backend != nullptr) {
+                if (!ctx->backend->supports_fp64()) {
+                    if (ctx->requested_backend == MB_BACKEND_AUTO) {
+                        clear_context_backend(*ctx);
+                    } else {
+                        last_error = "the active GPU does not support float64";
+                        return MB_GPU_UNAVAILABLE;
+                    }
+                } else if (ctx->requested_backend == MB_BACKEND_AUTO) {
+                    const double ratio = ctx->backend->measure_fp64_ratio();
+                    if (ratio <= 0.0 || ratio < 1.0 / 8.0) {
+                        clear_context_backend(*ctx);
+                    }
+                }
+            }
             ctx->impl.set_precision(Mandelbrot::Precision::Float64);
             return MB_OK;
         case MB_FLOAT32:
@@ -277,6 +421,50 @@ int mb_get_precision(const mb_context* ctx) {
         return -1;
     }
     return ctx->impl.precision() == Mandelbrot::Precision::Float32 ? MB_FLOAT32 : MB_FLOAT64;
+}
+
+mb_status mb_set_backend(mb_context* ctx, mb_backend backend) {
+    if (!require_context(ctx)) {
+        return MB_INVALID_ARGUMENT;
+    }
+    return set_context_backend(*ctx, backend);
+}
+
+int mb_get_backend(const mb_context* ctx) {
+    if (ctx == nullptr) {
+        return -1;
+    }
+    return ctx->active_backend;
+}
+
+const char* mb_backend_name(const mb_context* ctx) {
+    if (ctx == nullptr) {
+        return nullptr;
+    }
+    switch (ctx->active_backend) {
+        case MB_BACKEND_VULKAN: return "vulkan";
+        case MB_BACKEND_CUDA: return "cuda";
+        case MB_BACKEND_CPU:
+        default: return "cpu";
+    }
+}
+
+const char* mb_device_name(const mb_context* ctx) {
+    return ctx != nullptr && ctx->backend != nullptr ? ctx->backend->device_name() : nullptr;
+}
+
+int mb_supports_fp64(const mb_context* ctx) {
+    if (ctx == nullptr) {
+        return -1;
+    }
+    return (ctx->backend == nullptr || ctx->backend->supports_fp64()) ? 1 : 0;
+}
+
+double mb_fp64_ratio(const mb_context* ctx) {
+    if (ctx == nullptr) {
+        return 0.0;
+    }
+    return ctx->backend != nullptr ? ctx->backend->measure_fp64_ratio() : 1.0;
 }
 
 mb_status mb_set_pixel_order(mb_context* ctx, mb_pixel_order order) {
@@ -379,8 +567,9 @@ mb_status mb_render_frame(const mb_render_params* params, unsigned char* bgr, si
         return MB_INVALID_ARGUMENT;
     }
     return guard([&] {
+        std::unique_ptr<RenderBackend> backend;
         Mandelbrot impl(params->width, params->height, params->max_iterations, params->threads);
-        apply_params(impl, params);
+        apply_params(impl, params, backend);
         impl.generate_frame({.bgr=bgr,
                              .bgr_stride=bgr_stride,
                              .iterations=iterations,
@@ -399,7 +588,7 @@ mb_status mb_render_image(const mb_render_params* params, const char* path, mb_i
     mb_context* ctx = nullptr;
     const mb_status status = guard([&] {
         ctx = new mb_context(params->width, params->height, params->max_iterations, params->threads);
-        apply_params(ctx->impl, params);
+        apply_params(ctx->impl, params, ctx->backend);
     });
     if (status != MB_OK) {
         delete ctx; // null-safe

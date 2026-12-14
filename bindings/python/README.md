@@ -40,7 +40,7 @@ pip install bindings/python
 ```python
 import mandelbrot_explorer as me
 
-with me.Mandelbrot(1280, 720, max_iterations=1000) as m:   # threads 0 = auto
+with me.Mandelbrot(1280, 720, max_iterations=1000, backend="auto") as m:   # threads 0 = auto
     m.set_view(4.0, -0.743643887037158704752191506114774,
                0.131825904205311970493132056385139)
     colors, iterations = m.render(colors=True, iterations=True)    # (h, w, 3) uint8 / (h, w) int32
@@ -48,18 +48,26 @@ with me.Mandelbrot(1280, 720, max_iterations=1000) as m:   # threads 0 = auto
     rgb = m.render()
     m.write_image("frame.bmp")                                      # bmp / pnm，无外部依赖
     m.set_precision("float32")                                      # 可选：更快，仅适合浅层缩放
+    print(m.backend, m.device_name, m.supports_fp64, m.fp64_ratio)
 ```
 
 `Mandelbrot(..., precision="float32")`、`render_frame(..., precision="float32")`、
 `render_image(..., precision="float32")` 与 `write_video(..., precision="float32")` 可切换到
 float32 内层计算（默认 `"float64"`；float32 的坐标精度约 7 位有效十进制数字，深缩放会失真）。
 
+GPU 后端默认不启用：`Mandelbrot(..., backend="gpu"|"vulkan"|"cuda"|"auto")` 或
+`set_backend()`；`gpu` 优先 CUDA 再 Vulkan，`auto` 在不可用或 GPU float64 过慢时回退 CPU，
+默认 `"cpu"`。`render_frame` / `render_image` / `write_video` 也接受 `backend=` 参数。
+`m.backend`、`m.device_name`、`m.supports_fp64`、`m.fp64_ratio` 可查询实际后端。需要构建时启用
+`MANDELBROT_EXPLORER_WITH_GPU` / `MANDELBROT_EXPLORER_WITH_CUDA`。
+
 一次调用（不需要 context）：
 
 ```python
-colors = me.render_frame(1920, 1080, max_iterations=2000, zoom=2.0, center=(-0.5, 0.0))
+colors = me.render_frame(1920, 1080, max_iterations=2000, zoom=2.0, center=(-0.5, 0.0),
+                         backend="cuda")
 me.render_image("frame.ppm", 1920, 1080, max_iterations=2000, format="pnm",
-                precision="float32")
+                precision="float32", backend="auto")
 ```
 
 自定义缓冲（零拷贝，可复用）：
@@ -76,7 +84,8 @@ m.render_into(colors, iterations)                              # 使用 colors[:
 
 ```python
 me.write_video("zoom.mp4", 1920, 1080, max_iterations=2000, threads=0,
-                        fps=60, duration=10, codec="h264", quality=-1)
+                        fps=60, duration=10, codec="h264", quality=-1,
+                        backend="auto")
 # 自定义视角：center 为中心点，start_zoom/end_zoom 为两端缩放（相等即静态视角）
 me.write_video("custom.mp4", 1280, 720, fps=30, duration=5,
                         center=(-0.7436, 0.1318), start_zoom=1.0, end_zoom=1000.0)

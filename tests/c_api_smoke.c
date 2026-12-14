@@ -49,6 +49,12 @@ int main(void) {
     CHECK(mb_set_kernel(NULL, "scalar") == MB_INVALID_ARGUMENT);
     CHECK(mb_set_precision(NULL, MB_FLOAT32) == MB_INVALID_ARGUMENT);
     CHECK(mb_get_precision(NULL) == -1);
+    CHECK(mb_set_backend(NULL, MB_BACKEND_CPU) == MB_INVALID_ARGUMENT);
+    CHECK(mb_get_backend(NULL) == -1);
+    CHECK(mb_backend_name(NULL) == NULL);
+    CHECK(mb_device_name(NULL) == NULL);
+    CHECK(mb_supports_fp64(NULL) == -1);
+    CHECK(mb_fp64_ratio(NULL) == 0.0);
     CHECK(mb_set_pixel_order(NULL, MB_BGR) == MB_INVALID_ARGUMENT);
     CHECK(mb_write_image(NULL, "never.bmp", MB_IMAGE_BMP) == MB_INVALID_ARGUMENT);
     CHECK(mb_render_frame(NULL, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
@@ -76,6 +82,37 @@ int main(void) {
     CHECK(mb_set_precision(ctx, (mb_precision)9) == MB_INVALID_ARGUMENT);
     CHECK(mb_render(ctx) == MB_OK); /* float32 rendering works */
     CHECK(mb_set_precision(ctx, MB_FLOAT64) == MB_OK);
+    CHECK(mb_get_backend(ctx) == MB_BACKEND_CPU);
+    CHECK(strcmp(mb_backend_name(ctx), "cpu") == 0);
+    CHECK(mb_device_name(ctx) == NULL);
+    CHECK(mb_supports_fp64(ctx) == 1);
+    CHECK(mb_fp64_ratio(ctx) == 1.0);
+    CHECK(mb_set_backend(ctx, MB_BACKEND_CPU) == MB_OK);
+    CHECK(mb_set_backend(ctx, (mb_backend)9) == MB_INVALID_ARGUMENT);
+    CHECK(mb_set_backend(ctx, MB_BACKEND_AUTO) == MB_OK);
+    CHECK(mb_get_backend(ctx) == MB_BACKEND_CPU || mb_get_backend(ctx) == MB_BACKEND_VULKAN ||
+          mb_get_backend(ctx) == MB_BACKEND_CUDA);
+    CHECK(mb_set_backend(ctx, MB_BACKEND_CPU) == MB_OK);
+
+    /* Explicit GPU backends either work or report MB_GPU_UNAVAILABLE. */
+    {
+        const mb_status cuda_status = mb_set_backend(ctx, MB_BACKEND_CUDA);
+        CHECK(cuda_status == MB_OK || cuda_status == MB_GPU_UNAVAILABLE);
+        if (cuda_status == MB_OK) {
+            CHECK(mb_get_backend(ctx) == MB_BACKEND_CUDA);
+            CHECK(mb_device_name(ctx) != NULL);
+            CHECK(mb_render(ctx) == MB_OK);
+        }
+        const mb_status vulkan_status = mb_set_backend(ctx, MB_BACKEND_VULKAN);
+        CHECK(vulkan_status == MB_OK || vulkan_status == MB_GPU_UNAVAILABLE);
+        if (vulkan_status == MB_OK) {
+            CHECK(mb_get_backend(ctx) == MB_BACKEND_VULKAN);
+            CHECK(mb_device_name(ctx) != NULL);
+            CHECK(mb_render(ctx) == MB_OK);
+        }
+        CHECK(mb_set_backend(ctx, MB_BACKEND_CPU) == MB_OK);
+        CHECK(mb_render(ctx) == MB_OK);
+    }
     CHECK(mb_set_pixel_order(ctx, (mb_pixel_order)9) == MB_INVALID_ARGUMENT);
 
     /* threads = 0 selects the hardware concurrency. */
@@ -212,19 +249,20 @@ int main(void) {
         params.center_y = 0.0;
         params.kernel = "scalar";
         params.pixel_order = MB_BGR;
+        params.backend = MB_BACKEND_CPU;
         unsigned char* one_shot = (unsigned char*)malloc((size_t)32 * stride);
         CHECK(one_shot != NULL);
         CHECK(mb_render_frame(&params, one_shot, stride, NULL, 0) == MB_OK);
         CHECK(memcmp(frame, one_shot, (size_t)32 * stride) == 0);
         free(one_shot);
 
-        /* An older struct without the appended precision field keeps float64.
-         * `reserved0` covers the old tail padding: garbage there must be
-         * ignored rather than interpreted as a precision value. */
+        /* An older struct without the appended backend field keeps CPU.
+         * `reserved1` covers the previous tail padding: garbage there must be
+         * ignored rather than interpreted as a backend value. */
         {
             mb_render_params old = params;
-            old.struct_size = offsetof(mb_render_params, precision);
-            old.reserved0 = 0xFFFFFFFFu;
+            old.struct_size = offsetof(mb_render_params, backend);
+            old.reserved1 = 0xFFFFFFFFu;
             unsigned char* old_size_frame = (unsigned char*)malloc((size_t)32 * stride);
             CHECK(old_size_frame != NULL);
             CHECK(mb_render_frame(&old, old_size_frame, stride, NULL, 0) == MB_OK);
@@ -288,6 +326,9 @@ int main(void) {
             CHECK(mb_render_frame(&bad, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
             bad = params;
             bad.precision = (mb_precision)9;
+            CHECK(mb_render_frame(&bad, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
+            bad = params;
+            bad.backend = (mb_backend)9;
             CHECK(mb_render_frame(&bad, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
             bad = params;
             bad.width = 0;

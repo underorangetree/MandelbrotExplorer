@@ -93,6 +93,8 @@ if(MANDELBROT_EXPLORER_WITH_GPU)
         src/VulkanBackend.h
         src/VulkanShaderData.h)
     target_link_libraries(mandelbrot_explorer_gpu PUBLIC mandelbrot_explorer_core Vulkan::Vulkan)
+    # Also linked into the C ABI shared library, so it must be position independent.
+    set_target_properties(mandelbrot_explorer_gpu PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
     # Optional convenience target: regenerate the checked-in SPIR-V header.
     # Normal builds use src/VulkanShaderData.h and need no shader compiler.
@@ -156,6 +158,8 @@ if(MANDELBROT_EXPLORER_WITH_CUDA)
         target_compile_options(mandelbrot_explorer_cuda PRIVATE /utf-8)
     endif()
     target_link_libraries(mandelbrot_explorer_cuda PUBLIC mandelbrot_explorer_core)
+    # Also linked into the C ABI shared library, so it must be position independent.
+    set_target_properties(mandelbrot_explorer_cuda PROPERTIES POSITION_INDEPENDENT_CODE ON)
 endif()
 
 # Shared library with a C ABI, callable from other languages through FFI.
@@ -163,6 +167,14 @@ add_library(mandelbrot_explorer SHARED
     src/MandelbrotC.cpp
     include/mandelbrot_explorer/mandelbrot_explorer.h)
 target_link_libraries(mandelbrot_explorer PRIVATE mandelbrot_explorer_core)
+if(MANDELBROT_EXPLORER_WITH_GPU)
+    target_link_libraries(mandelbrot_explorer PRIVATE mandelbrot_explorer_gpu)
+    target_compile_definitions(mandelbrot_explorer PRIVATE MANDELBROT_EXPLORER_WITH_GPU=1)
+endif()
+if(MANDELBROT_EXPLORER_WITH_CUDA)
+    target_link_libraries(mandelbrot_explorer PRIVATE mandelbrot_explorer_cuda)
+    target_compile_definitions(mandelbrot_explorer PRIVATE MANDELBROT_EXPLORER_WITH_CUDA=1)
+endif()
 target_include_directories(mandelbrot_explorer PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
@@ -190,6 +202,14 @@ if(MANDELBROT_EXPLORER_WITH_VIDEO)
         src/MandelbrotVideoC.cpp
         include/mandelbrot_explorer/video.h)
     target_link_libraries(mandelbrot_explorer_video PRIVATE mandelbrot_explorer_core ${OpenCV_LIBS})
+    if(MANDELBROT_EXPLORER_WITH_GPU)
+        target_link_libraries(mandelbrot_explorer_video PRIVATE mandelbrot_explorer_gpu)
+        target_compile_definitions(mandelbrot_explorer_video PRIVATE MANDELBROT_EXPLORER_WITH_GPU=1)
+    endif()
+    if(MANDELBROT_EXPLORER_WITH_CUDA)
+        target_link_libraries(mandelbrot_explorer_video PRIVATE mandelbrot_explorer_cuda)
+        target_compile_definitions(mandelbrot_explorer_video PRIVATE MANDELBROT_EXPLORER_WITH_CUDA=1)
+    endif()
     target_include_directories(mandelbrot_explorer_video PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)

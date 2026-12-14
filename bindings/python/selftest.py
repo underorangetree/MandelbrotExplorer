@@ -49,6 +49,10 @@ def main() -> int:
         check(ctx.kernel_name == "scalar", "forced kernel name")
         check(ctx.storage_width >= 64, "padded storage width")
         check(ctx.precision == "float64", "default precision")
+        check(ctx.backend == "cpu", "default backend")
+        check(ctx.device_name is None, "CPU has no device name")
+        check(ctx.supports_fp64, "CPU supports float64")
+        check(ctx.fp64_ratio == 1.0, "CPU fp64 ratio")
 
         try:
             ctx.set_precision("bogus")
@@ -56,6 +60,32 @@ def main() -> int:
             pass
         else:
             raise AssertionError("an unknown precision must raise ValueError")
+
+        try:
+            ctx.set_backend("bogus")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("an unknown backend must raise ValueError")
+
+        ctx.set_backend("auto")
+        check(ctx.backend in {"cpu", "vulkan", "cuda"}, "auto backend resolves")
+        ctx.set_backend("cpu")
+        check(ctx.backend == "cpu", "backend can be switched back")
+
+        ctx.set_precision("float32")
+        for name in ("cuda", "vulkan"):
+            try:
+                ctx.set_backend(name)
+            except me.MandelbrotError as error:
+                check(error.status == me.MB_GPU_UNAVAILABLE,
+                      f"unexpected backend error for {name}: {error}")
+            else:
+                check(ctx.backend == name, f"{name} backend active")
+                check(ctx.device_name is not None, f"{name} device name")
+                ctx.render()
+                ctx.set_backend("cpu")
+        ctx.set_precision("float64")
 
         padded_colors = np.zeros((32, ctx.storage_width, 3), dtype=np.uint8)
         padded_iterations = np.zeros((32, ctx.storage_width), dtype=np.int32)
@@ -100,7 +130,7 @@ def main() -> int:
             check(ppm.read_bytes()[:2] == b"P6", "pnm magic")
 
         one_shot = me.render_frame(64, 32, max_iterations=64, threads=2, zoom=1.0,
-                                           center=(-0.5, 0.0), kernel="scalar")
+                                           center=(-0.5, 0.0), kernel="scalar", backend="cpu")
         check(np.array_equal(one_shot, colors), "one-shot API matches the context API")
 
         ctx.set_precision("float32")

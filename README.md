@@ -6,7 +6,7 @@
 ![GitHub repo size](https://img.shields.io/github/repo-size/underorangetree/MandelbrotExplorer)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-~~首先，这个仓库是个史山，请不要在这个上花费太多的时间~~
+~~这个仓库是个vibe coding出来的史山，请不要在这个上花费太多的时间~~
 
 ## 特性
 - 🚀 运行时分派的 SIMD 加速 – 启动时按运行 CPU 自动选择标量 / AVX2 / AVX-512（x86）/ NEON（ARM）内核，每次迭代同时处理多个像素点。
@@ -185,9 +185,11 @@ MandelbrotExplorer --backend vulkan --precision float32 -o vulkan.mp4
 - `MB_CUDA_DEVICE=<index>` 选择 CUDA 设备；`MB_GPU_DEVICE=<index>` 选择 Vulkan 物理设备
   （序号见 `vulkaninfo --summary`）。
 - `MB_CUDA_PROFILE=1` / `MB_VULKAN_PROFILE=1` 打印每帧的上传、提交与回读耗时。
-- 当前 GPU 后端只接入 CLI 与 benchmark，C ABI/Python 仍使用 CPU；CPU+GPU 混合调度尚未实现。
-- Vulkan 需要 Vulkan 1.2 与 `storageBuffer8BitAccess`；CUDA 需要 NVIDIA 驱动。不满足时
-  显式 GPU 后端返回退出码 6。
+- C ABI（`mb_set_backend` / `mb_render_params.backend` / `mb_video_params.backend`）与 Python
+  绑定同样支持这些后端；C ABI 还提供 `mb_get_backend`、`mb_device_name`、`mb_supports_fp64`
+  和 `mb_fp64_ratio`。
+- CPU+GPU 混合调度尚未实现；Vulkan 需要 Vulkan 1.2 与 `storageBuffer8BitAccess`，CUDA 需要
+  NVIDIA 驱动。不满足时显式 GPU 后端返回退出码/`MB_GPU_UNAVAILABLE`。
 
 ## 作为库使用（C ABI）
 构建后会生成共享库 `mandelbrot_explorer`（`libmandelbrot_explorer.so` / `mandelbrot_explorer.dll`）和 C 头文件
@@ -204,6 +206,7 @@ mb_context* ctx = mb_create(1920, 1080, 2000, 0);      /* threads 0 = auto */
 mb_set_view(ctx, 4.0, -0.743643887037158704752191506114774, 0.131825904205311970493132056385139);
 mb_set_pixel_order(ctx, MB_RGB);                       /* 默认 MB_BGR（OpenCV/FFmpeg 顺序） */
 mb_set_precision(ctx, MB_FLOAT32);                    /* 可选：float32 更快，仅适合浅层缩放 */
+mb_set_backend(ctx, MB_BACKEND_AUTO);                 /* cpu|gpu|vulkan|cuda|auto */
 
 size_t color_stride = (size_t)mb_storage_width(ctx) * 3;
 size_t iter_stride  = (size_t)mb_width(ctx) * sizeof(int32_t);
@@ -221,6 +224,9 @@ mb_destroy(ctx);
 一个 context 持有自己的工作线程池，**不要跨线程并发调用同一个 context**（`mb_cancel` 例外）。
 精度可用 `mb_set_precision()` 切换（`mb_render_params.precision` 与 `mb_video_params.precision` 为
 对应的可选字段；`mb_video_params` 需 `struct_size` 覆盖到该字段），默认 `MB_FLOAT64`。
+后端可用 `mb_set_backend()` 切换（`mb_render_params.backend` 与 `mb_video_params.backend` 为
+对应的追加字段），`mb_get_backend`/`mb_backend_name`/`mb_device_name`/`mb_supports_fp64`/
+`mb_fp64_ratio` 用于查询；默认 `MB_BACKEND_CPU`。
 
 视频导出在独立的 OpenCV 版共享库 `mandelbrot_explorer_video` 中（核心 `mandelbrot_explorer` 保持无依赖）：
 
@@ -239,7 +245,7 @@ Python 封装见 [`bindings/python`](bindings/python/README.md)（ctypes + numpy
 
 ```python
 import mandelbrot_explorer as me
-with me.Mandelbrot(1280, 720, max_iterations=1000) as m:
+with me.Mandelbrot(1280, 720, max_iterations=1000, backend="auto") as m:
     m.set_view(2.0, -0.5, 0.0)
     colors, iterations = m.render(iterations=True)   # (h, w, 3) uint8 / (h, w) int32
 
