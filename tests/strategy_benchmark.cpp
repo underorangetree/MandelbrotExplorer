@@ -12,6 +12,7 @@
 #include <vector>
 #include "HighPrecision.h"
 #include "BlaTable.h"
+#include "SeriesApproximation.h"
 #include "Mandelbrot.h"
 #include "ReferenceOrbit.h"
 #include "ViewSequence.h"
@@ -103,6 +104,29 @@ auto configure_perturbation(Mandelbrot& mandelbrot,
         if (!mandelbrot.set_perturbation_kernel(kernel)) {
             std::fprintf(stderr, "Unknown perturbation kernel: %s\n", kernel);
             std::exit(1);
+        }
+    }
+    if (std::getenv("MB_SERIES_APPROX") != nullptr) {
+        double epsilon = 1e-8;
+        if (const char* value = std::getenv("MB_SERIES_APPROX_EPS")) {
+            const double parsed = std::atof(value);
+            if (parsed > 0.0) {
+                epsilon = parsed;
+            }
+        }
+        int terms = 6;
+        if (const char* value = std::getenv("MB_SERIES_APPROX_TERMS")) {
+            terms = std::clamp(std::atoi(value), 1, mandelbrot::max_series_terms);
+        }
+        auto approximation =
+            mandelbrot::build_series_approximation(*orbit, 3.0 / zoom, terms, epsilon);
+        if (approximation != nullptr) {
+            std::printf("series approximation: skip %d, terms %d, error %.3g\n",
+                        approximation->skip_iterations, approximation->term_count,
+                        approximation->error_bound);
+            mandelbrot.set_series_approximation(std::move(approximation));
+        } else {
+            std::printf("series approximation: unavailable\n");
         }
     }
     mandelbrot.set_reference_orbit(orbit);

@@ -116,6 +116,22 @@ void render_row_perturbation_bla(const PerturbationRowContext& context) {
         double dzr = 0.0;
         double dzi = 0.0;
         int iter = 0;
+        if (context.sa != nullptr && context.sa->term_count > 0) {
+            const int skip = context.sa->skip_iterations;
+            if (skip >= 1 && skip < orbit_points && skip < context.max_iterations) {
+                const std::complex<double> w =
+                    mandelbrot::evaluate_series_approximation(*context.sa, c_real, c_imag);
+                if (std::isfinite(w.real()) && std::isfinite(w.imag())) {
+                    const double zr = context.reference_real[skip] + w.real();
+                    const double zi = context.reference_imag[skip] + w.imag();
+                    if ((zr * zr) + (zi * zi) < 4.0) {
+                        dzr = w.real();
+                        dzi = w.imag();
+                        iter = skip;
+                    }
+                }
+            }
+        }
 
         while (iter < context.max_iterations) {
             if (iter + 1 >= orbit_points) {

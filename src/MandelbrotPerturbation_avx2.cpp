@@ -104,6 +104,12 @@ void render_row_perturbation_avx2(const PerturbationRowContext& context) {
 // perturbation step. Glitched groups are re-rendered by the scalar BLA kernel,
 // so the result never depends on how pixels are packed into lanes.
 void render_row_perturbation_bla_avx2(const PerturbationRowContext& context) {
+    if (context.sa != nullptr) {
+        // Series approximation is implemented in the scalar prototype first;
+        // keep the result exact by using it for the whole row.
+        render_row_perturbation_bla(context);
+        return;
+    }
     if (context.bla == nullptr || context.reference_points <= context.max_iterations ||
         context.reference_points <= 1 || context.x_end - context.x_begin < 4) {
         render_row_perturbation_bla(context);

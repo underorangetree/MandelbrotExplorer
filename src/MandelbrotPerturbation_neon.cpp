@@ -15,6 +15,10 @@ inline auto any_lane(uint64x2_t mask) -> bool {
 // block-commit rule as the AVX2/AVX-512 kernels: only use a block when both
 // active lanes are inside its radius and the block result does not escape.
 void render_row_perturbation_bla_neon(const PerturbationRowContext& context) {
+    if (context.sa != nullptr) {
+        render_row_perturbation_bla(context);
+        return;
+    }
     if (context.bla == nullptr || context.reference_points <= context.max_iterations ||
         context.reference_points <= 1 || context.x_end - context.x_begin < 2) {
         render_row_perturbation_bla(context);

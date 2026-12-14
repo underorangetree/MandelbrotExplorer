@@ -61,6 +61,9 @@ wheel 与现有 CI 不受影响。
       `maxiter=1000` 时约 0.41 ms，比 direct f64 快约 20×；AVX2 BLA 比标量 BLA 快约
       6.4–8.1 倍，测试视角迭代数一致
 - [x] glitch 检测（`|Z+z|^2 < 1e-8 |Z|^2`）并回退直接 double（BLA 路径）；真正多参考 rebasing 未完成
+- [x] 多项式级数近似（SA）原型：`SeriesApproximation` 构建器 + 标量 BLA 接入；默认中心
+      `1e16`、`maxiter=2000` 时比 AVX2 BLA 快约 2×，边界视角受最小 skip 门槛限制
+- [ ] SA 的 SIMD/GPU/自动策略，以及真正的多参考 rebasing、独立多项式后续完善
 - [x] Vulkan GPU BLA：参考轨道/BLA 表上传、`mandelbrot_bla.comp`、`render_perturbation()`；
       lavapipe 下与 CPU 标量 BLA 逐像素一致（含行带）
 - [x] CUDA GPU BLA：`mandelbrot_bla_f64`、PTX 嵌入、驱动 API 缓冲；RTX 5060 下与 CPU

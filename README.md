@@ -162,6 +162,9 @@ cmake --build --preset macos-brew-release
 自动启用 BLA 跳块（x86 用 AVX2，ARM 用 NEON；AVX-512 用
 `MB_PERTURBATION_KERNEL=bla-avx512` 显式启用）。可用
 `MB_PERTURBATION_KERNEL=bla|bla-scalar|bla-avx2|bla-avx512|bla-neon|avx2|scalar` 覆盖。
+多项式级数近似（SA）原型可用 `MB_SERIES_APPROX=1` 启用，`MB_SERIES_APPROX_EPS`
+（默认 `1e-8`）和 `MB_SERIES_APPROX_TERMS`（默认 6）调参；当前仅接入标量 BLA，
+AVX2/AVX-512/NEON 在 SA 存在时回退标量，GPU BLA 暂不使用 SA。
 C ABI/Python 的高精度字符串中心 API 尚未提供。设计、限制和测试见
 [docs/high-precision.md](docs/high-precision.md)。
 启用 HP 后还会构建 `strategy_benchmark`，用于比较 float64、float32、扰动与 BLA 路径的

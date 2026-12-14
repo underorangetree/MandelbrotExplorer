@@ -31,6 +31,8 @@ add_library(mandelbrot_explorer_core STATIC
     src/ExitStatus.h
     src/BlaTable.cpp
     src/BlaTable.h
+    src/SeriesApproximation.cpp
+    src/SeriesApproximation.h
     src/MandelbrotLimits.h
     src/Mandelbrot.cpp
     src/Mandelbrot.h

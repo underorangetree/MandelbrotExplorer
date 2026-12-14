@@ -233,6 +233,29 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
                 }
                 std::cerr << "BLA is not available for this view; using scalar perturbation.\n";
             }
+            if (std::getenv("MB_SERIES_APPROX") != nullptr) {
+                double epsilon = 1e-8;
+                if (const char* value = std::getenv("MB_SERIES_APPROX_EPS")) {
+                    const double parsed = std::atof(value);
+                    if (parsed > 0.0) {
+                        epsilon = parsed;
+                    }
+                }
+                int terms = 6;
+                if (const char* value = std::getenv("MB_SERIES_APPROX_TERMS")) {
+                    terms = std::clamp(std::atoi(value), 1, mandelbrot::max_series_terms);
+                }
+                auto approximation = mandelbrot::build_series_approximation(
+                    *orbit, 3.0 / deepest_zoom, terms, epsilon);
+                if (approximation != nullptr) {
+                    std::cout << "Series approximation: skip " << approximation->skip_iterations
+                              << ", terms " << approximation->term_count
+                              << ", error " << approximation->error_bound << ".\n";
+                    mandelbrot.set_series_approximation(std::move(approximation));
+                } else {
+                    std::cout << "Series approximation: no valid skip for this view.\n";
+                }
+            }
             mandelbrot.set_reference_orbit(std::move(orbit));
             has_hp_orbit = true;
             std::cout << "High-precision reference orbit: " << points << " points at " << bits

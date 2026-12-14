@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include "BlaTable.h"
+#include "SeriesApproximation.h"
 
 // Everything a kernel needs to render one row of the image. The framework
 // prepares this (coordinates, output pointers, color map) and the per-architecture
@@ -59,6 +60,7 @@ struct PerturbationRowContext {
     int x_begin = 0;
     int x_end = 0;
     const mandelbrot::BlaTable* bla = nullptr;
+    const mandelbrot::SeriesApproximation* sa = nullptr;
 };
 
 using PerturbationRowKernel = void (*)(const PerturbationRowContext&);

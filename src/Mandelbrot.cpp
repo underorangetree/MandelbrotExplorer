@@ -198,6 +198,7 @@ void Mandelbrot::render_perturbation_tile(int row_index, int x_begin, int x_end)
         .x_begin = x_begin,
         .x_end = x_end,
         .bla = bla_table_.get(),
+        .sa = series_approximation_.get(),
     };
     if (perturbation_kernel_ != nullptr) {
         perturbation_kernel_(context);
@@ -324,7 +325,7 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
         }
     }
     if (use_perturbation && gpu_perturbation_enabled_ && backend_ != nullptr &&
-        !perturbation_backend_failed_ &&
+        !perturbation_backend_failed_ && series_approximation_ == nullptr &&
         backend_->supports_perturbation() && bla_table_ != nullptr &&
         std::string_view(perturbation_kernel_name_).starts_with("bla") &&
         !reference_orbit_->escaped &&

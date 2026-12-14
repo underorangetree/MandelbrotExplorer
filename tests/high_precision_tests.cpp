@@ -11,6 +11,7 @@
 #include "BlaTable.h"
 #include "HighPrecision.h"
 #include "Mandelbrot.h"
+#include "SeriesApproximation.h"
 #include "MandelbrotKernel.h"
 #include "ReferenceOrbit.h"
 
@@ -350,6 +351,53 @@ void test_perturbation_bla_neon_matches_scalar() {
         "bla-neon", "-0.10109636384562", "0.95628651080914", 1e16, 128);
 }
 
+void test_series_approximation_matches_scalar() {
+    constexpr int width = 64;
+    constexpr int height = 64;
+    constexpr int max_iterations = 256;
+    constexpr double zoom = 1e16;
+    constexpr double center_x = 0.0;
+    constexpr double center_y = 1.0;
+
+    auto orbit = std::make_shared<mandelbrot::ReferenceOrbit>(
+        mandelbrot::compute_reference_orbit({"0", "1"}, max_iterations, 118));
+    CHECK(!orbit->escaped);
+    CHECK(orbit->size() > static_cast<std::size_t>(max_iterations));
+    auto table = mandelbrot::build_bla_table(*orbit, 3.0 / zoom, 1e-4);
+    CHECK(table != nullptr);
+    CHECK(table->max_length > 1);
+    auto approximation = mandelbrot::build_series_approximation(*orbit, 3.0 / zoom, 6, 1e-8);
+    CHECK(approximation != nullptr);
+    CHECK(approximation->skip_iterations >= 32);
+    CHECK(approximation->skip_iterations < max_iterations);
+
+    Mandelbrot reference(width, height, max_iterations, 1);
+    reference.set_reference_orbit(orbit);
+    reference.set_perturbation_enabled(true);
+    CHECK(reference.set_perturbation_kernel("scalar"));
+    reference.setView(zoom, center_x, center_y);
+    const auto expected = render_iterations(reference, height);
+
+    Mandelbrot approximated(width, height, max_iterations, 1);
+    approximated.set_reference_orbit(orbit);
+    approximated.set_bla_table(table);
+    approximated.set_series_approximation(approximation);
+    approximated.set_perturbation_enabled(true);
+    CHECK(approximated.set_perturbation_kernel("bla-scalar"));
+    approximated.setView(zoom, center_x, center_y);
+    const auto actual = render_iterations(approximated, height);
+
+    CHECK(expected.size() == actual.size());
+    int differences = 0;
+    for (std::size_t index = 0; index < expected.size(); ++index) {
+        differences += expected[index] != actual[index] ? 1 : 0;
+    }
+    if (differences != 0) {
+        std::fprintf(stderr, "series approximation/scalar differences: %d\n", differences);
+    }
+    CHECK(differences == 0);
+}
+
 void test_float64_ulp_diagnostic() {
     Mandelbrot mandelbrot(64, 64, 16, 1);
     mandelbrot.setView(1e6, -0.7436438870371587, 0.13182590420531197);
@@ -371,6 +419,7 @@ auto main() -> int {
     test_perturbation_bla_avx2_matches_scalar();
     test_perturbation_bla_avx512_matches_scalar();
     test_perturbation_bla_neon_matches_scalar();
+    test_series_approximation_matches_scalar();
     test_float64_ulp_diagnostic();
     std::puts("high precision tests passed");
     return 0;

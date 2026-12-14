@@ -95,14 +95,17 @@ MPFR/GMP，Windows 复制 vcpkg DLL，macOS 使用 Homebrew 的 `mpfr`/`gmp`。�
   （x86 默认）、AVX-512 八路（`bla-avx512` opt-in）、NEON 两路（AArch64 默认）；
   长参考轨道且 `maxiter >= 256` 时自动启用，跳过线性近似有效的迭代块；
 - BLA 路径的 glitch 检测（`|Z+z|^2 < 1e-8 |Z|^2`）与直接 double 回退；
+- 多项式级数近似（SA）原型：`SeriesApproximation` 构建器 + 标量 BLA 路径接入；
+  调试时用 `MB_SERIES_APPROX=1` 启用，`MB_SERIES_APPROX_EPS`/`_TERMS` 调参；
 - 高精度测试：中心字符串解析、参考轨道数值与逃逸行为、扰动/AVX2/BLA 与直接 f64 渲染对比，
-  以及 AVX2/AVX-512/NEON BLA 与标量 BLA 的逐像素迭代数一致性。
+  以及 AVX2/AVX-512/NEON BLA、SA+BLA 与标量 BLA 的逐像素迭代数一致性。
 
 尚未实现：
 
 - **真正的多参考 rebasing**：当前 glitch 只回退到直接 double，尚未按 glitch 重新计算
   高精度参考轨道；极深视角仍可能出现块状伪影；
-- **独立的多项式级数近似**：当前用 BLA 线性块跳过迭代，尚未实现二变量/多项式 SA；
+- **SA 的 SIMD/GPU 与自动策略**：当前只有标量原型；AVX2/AVX-512/NEON 在 SA 存在时
+  回退标量 BLA，GPU BLA 暂不使用 SA；
 - **C ABI / Python 的高精度字符串中心 API**：目前只有 CLI 和 C++ 核心接口；库调用者仍使用
   `double` 中心；
 - **逐像素变精度**：不打算实现，精度按序列固定，必要时按帧切换；
@@ -140,6 +143,52 @@ GPU BLA 不能复用 direct shader/kernel，需要独立数据通路。核心与
 `c=i` 边界视角没有收益。未来可在真实 GPU 上扫描更规整的内部视角、8K 或不同架构后，
 再考虑自动策略。
 
+## 多项式级数近似（SA 原型）
+
+SA 把扰动轨道展开成 `δc` 的多项式：
+
+\[
+w_n = a_{1,n}\delta c + a_{2,n}\delta c^2 + \cdots + a_{K,n}\delta c^K + O(\delta c^{K+1})
+\]
+
+系数递推：
+
+\[
+a_{1,n+1}=2Z_n a_{1,n}+1,\qquad
+a_{k,n+1}=2Z_n a_{k,n}+\sum_{i=1}^{k-1}a_{i,n}a_{k-i,n}
+\]
+
+当前实现：
+
+- `src/SeriesApproximation.{h,cpp}`：按参考轨道计算 K 项系数，选择满足
+  \(\sum_{k>K}|a_{k,n}|c_{max}^k<\epsilon\) 的最大 `n`；
+- 默认要求 `skip >= max(32, maxiter/16)`，避免边界视角只有几十步时反而变慢；
+- 每像素用 Horner 法求 `w(skip)`，检查 `|Z_skip + w|^2 < 4`；不满足则从 0 重新
+  跑普通 perturb/BLA（防止 SA 跳过提前逃逸）；
+- 原型只在标量 BLA 内核中接入；AVX2/AVX-512/NEON 检测到 SA 时回退标量 BLA；
+  `--gpu-bla` 在 SA 存在时自动走 CPU。
+
+调试开关：
+
+```bash
+MB_SERIES_APPROX=1 MB_SERIES_APPROX_EPS=1e-8 MB_SERIES_APPROX_TERMS=6 \
+  ./build/linux-gcc/strategy_benchmark perf 640 360 2000 3 1e16 <center> ...
+```
+
+首轮结果（640×360，`maxiter=2000`，单线程，默认中心 `1e16`）：
+
+| 策略 | 时间 |
+|---|---:|
+| scalar BLA | 21.66 ms |
+| AVX2 BLA | 5.92 ms |
+| SA + scalar BLA | **2.99 ms** |
+
+该视角 SA skip 为 1999，误差约 `2e-29`；比 AVX2 BLA 快约 2×。边界 `c=i` 在
+`maxiter=2000` 下 SA skip 只有约 41，被最小 skip 门槛拒绝；`maxiter=256` 时
+skip≈41，64×64 SA+BLA 相对标量扰动仍为 100% exact。
+
+限制：尚未 SIMD 化/GPU 化；视频只构建最深视角的 SA，跨很宽缩放区间时浅层扰动帧
+需要抽查准确性；`epsilon`/最小 skip 仍需更多视角扫描。
 ## 固定精度还是变精度
 
 对渲染序列建议**固定精度**：
@@ -349,9 +398,9 @@ scalar direct 4.18 ms，AVX2 扰动 3.84 ms。也就是说，SIMD 扰动已经�
   仍有 11 ULP，但已有 1.8% serious 像素；因此只按 4 ULP 切换偏晚。若要求低误差导出，
   阈值可能需要提高到 8–16 ULP，或改成基于误差估计的自适应策略。当前可用
   `--perturbation-threshold` 调整默认阈值，便于继续做扫描。
-- 下一步优先级：GPU BLA 自动策略、更多真实 GPU 视角基准（内部/8K）、真正的多参考
-  rebasing、多项式级数近似，以及在不同中心/分辨率上扫描阈值；再决定是否引入
-  double-double/float-float。
+- 下一步优先级：SA 的 SIMD/GPU 化与自动 skip/epsilon 策略、GPU BLA 自动策略、
+  更多真实 GPU 视角基准（内部/8K）、真正的多参考 rebasing，以及在不同中心/分辨率上
+  扫描阈值；再决定是否引入 double-double/float-float。
 
 ## 复现与测试
 

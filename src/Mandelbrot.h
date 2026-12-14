@@ -11,6 +11,7 @@
 #include "ThreadPool.h"
 #include "MandelbrotKernel.h"
 #include "BlaTable.h"
+#include "SeriesApproximation.h"
 #include "ReferenceOrbit.h"
 #include "RenderBackend.h"
 class Mandelbrot {
@@ -76,6 +77,7 @@ private:
     std::string backend_error_;
     std::shared_ptr<const mandelbrot::ReferenceOrbit> reference_orbit_;
     std::shared_ptr<const mandelbrot::BlaTable> bla_table_;
+    std::shared_ptr<const mandelbrot::SeriesApproximation> series_approximation_;
     bool perturbation_enabled_ = false;
 public:
     // _threads = 0 selects std::thread::hardware_concurrency() render threads.
@@ -130,6 +132,14 @@ public:
         bla_table_ = std::move(table);
     }
     [[nodiscard]] auto bla_table() const -> const mandelbrot::BlaTable* { return bla_table_.get(); }
+    // Optional polynomial series approximation used by the CPU BLA kernels.
+    void set_series_approximation(
+        std::shared_ptr<const mandelbrot::SeriesApproximation> approximation) {
+        series_approximation_ = std::move(approximation);
+    }
+    [[nodiscard]] auto series_approximation() const -> const mandelbrot::SeriesApproximation* {
+        return series_approximation_.get();
+    }
     // Enables the perturbed delta iteration for subsequent renders. It is only
     // used when a non-empty reference orbit is installed; the GPU backend is
     // bypassed for perturbed frames (deep frames fall back to the CPU).
