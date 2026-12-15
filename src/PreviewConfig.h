@@ -20,6 +20,8 @@ struct PreviewExportSettings {
     std::string frame_output = "mandelbrot_preview.png";
     std::string codec = "mp4v";
     int quality = -1; // -1 = encoder default, 0..100 = explicit encoder quality
+    int width = 1920;
+    int height = 1080;
 };
 
 // Persistent preview session state: last render/animation settings, current

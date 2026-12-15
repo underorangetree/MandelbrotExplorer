@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 #include "PreviewConfig.h"
 #include "PreviewController.h"
@@ -231,8 +232,6 @@ void test_latest_wins_and_cancel() {
 
 void test_preview_controller() {
     PreviewController controller;
-    CHECK(controller.viewport_width() == 1920);
-    CHECK(controller.viewport_height() == 1080);
     controller.set_viewport(64, 36);
     RenderSettings settings = make_cpu_settings(64, 36, 16);
     controller.apply_settings(settings);
@@ -465,6 +464,9 @@ void test_deep_pan_reuse() {
 void test_preview_config_roundtrip() {
     const std::string path = "preview_config_test.ini";
     std::remove(path.c_str());
+    const PreviewConfig defaults;
+    CHECK(defaults.export_settings.width == 1920);
+    CHECK(defaults.export_settings.height == 1080);
     PreviewConfig expected;
     expected.settings.width = 640;
     expected.settings.height = 360;
@@ -493,6 +495,8 @@ void test_preview_config_roundtrip() {
     expected.export_settings.frame_output = "frame out.png";
     expected.export_settings.codec = "h265";
     expected.export_settings.quality = 77;
+    expected.export_settings.width = 1280;
+    expected.export_settings.height = 720;
     expected.bookmarks = {
         {"Home view", 4.0, -0.6, 0.2, "-0.6", "0.2"},
         {"Deep view", 1e16, mandelbrot::animation_center_x,
@@ -533,6 +537,8 @@ void test_preview_config_roundtrip() {
     CHECK(loaded.export_settings.frame_output == expected.export_settings.frame_output);
     CHECK(loaded.export_settings.codec == expected.export_settings.codec);
     CHECK(loaded.export_settings.quality == expected.export_settings.quality);
+    CHECK(loaded.export_settings.width == expected.export_settings.width);
+    CHECK(loaded.export_settings.height == expected.export_settings.height);
     CHECK(loaded.bookmarks.size() == expected.bookmarks.size());
     for (std::size_t index = 0; index < expected.bookmarks.size(); ++index) {
         CHECK(loaded.bookmarks[index].name == expected.bookmarks[index].name);
@@ -755,6 +761,48 @@ void test_preview_image_export() {
     CHECK(!error.empty());
 }
 
+void test_image_exporter() {
+    const RenderSettings settings = make_cpu_settings(16, 12, 16);
+    ImageExporter exporter;
+    std::string error;
+    const std::string path = "preview_image_exporter_test.png";
+    std::remove(path.c_str());
+    CHECK(exporter.start(settings, 1.0, -0.5, 0.0, "-0.5", "0", path, error));
+    const auto deadline = std::chrono::steady_clock::now() + 20s;
+    while (exporter.running() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(10ms);
+    }
+    const ImageExportProgress progress = exporter.progress();
+    exporter.stop();
+    CHECK(progress.state == ImageExportState::Completed);
+    const std::vector<std::uint8_t> png = read_bytes(path);
+    CHECK(png.size() > 24);
+    CHECK(read_u32_be(png.data() + 16) == static_cast<std::uint32_t>(16));
+    CHECK(read_u32_be(png.data() + 20) == static_cast<std::uint32_t>(12));
+    std::remove(path.c_str());
+
+    RenderSettings invalid = settings;
+    invalid.width = 0;
+    CHECK(!exporter.start(invalid, 1.0, -0.5, 0.0, "-0.5", "0", path, error));
+    CHECK(!error.empty());
+    CHECK(!exporter.running());
+
+    const std::string cancel_path = "preview_image_exporter_cancel.png";
+    std::remove(cancel_path.c_str());
+    RenderSettings large = make_cpu_settings(480, 270, 64);
+    CHECK(exporter.start(large, 1.0, -0.5, 0.0, "-0.5", "0", cancel_path, error));
+    exporter.cancel();
+    const auto cancel_deadline = std::chrono::steady_clock::now() + 20s;
+    while (exporter.running() && std::chrono::steady_clock::now() < cancel_deadline) {
+        std::this_thread::sleep_for(10ms);
+    }
+    const ImageExportProgress cancelled = exporter.progress();
+    exporter.stop();
+    CHECK(cancelled.state == ImageExportState::Cancelled);
+    CHECK(!std::ifstream(cancel_path).good());
+    std::remove(cancel_path.c_str());
+}
+
 void test_preview_selftest() {
     std::string error;
     if (!run_preview_selftest(error)) {
@@ -775,6 +823,7 @@ auto main() -> int {
     test_deep_pan_reuse();
     test_preview_config_roundtrip();
     test_preview_image_export();
+    test_image_exporter();
     test_preview_selftest();
     std::puts("preview tests passed");
     return 0;

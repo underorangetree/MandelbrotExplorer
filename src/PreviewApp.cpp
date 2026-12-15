@@ -23,6 +23,7 @@
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
+#include "MandelbrotLimits.h"
 #include "PreviewConfig.h"
 #include "PreviewController.h"
 #include "PreviewImageExport.h"
@@ -124,6 +125,13 @@ auto localize_ui_message(std::string text, bool chinese) -> std::string {
                      "不支持的图片扩展名（请使用 .png 或 .bmp）：");
     replace_all_text(text, "could not open image file for write: ", "无法打开图片文件进行写入：");
     replace_all_text(text, "could not write image file: ", "无法写入图片文件：");
+    replace_all_text(text, "Rendering frame image...", "正在渲染图片…");
+    replace_all_text(text, "Image export cancelled", "图片导出已取消");
+    replace_all_text(text, "Image render did not produce a final frame", "图片渲染未生成最终帧");
+    replace_all_text(text, "Saved image to ", "已保存图片：");
+    replace_all_text(text, "an image export is already running", "已有图片导出任务在运行");
+    replace_all_text(text, "invalid view for image export", "图片导出的视角无效");
+    replace_all_text(text, "unknown image export error", "未知图片导出错误");
     return text;
 }
 
@@ -254,20 +262,19 @@ struct PreviewExportUi {
 #ifdef MANDELBROT_EXPLORER_PREVIEW_VIDEO
     VideoExporter exporter;
 #endif
+    ImageExporter image_exporter;
     std::array<char, 512> output_path{};
     std::array<char, 512> frame_output_path{};
     int codec_index = 0;
     int quality = -1; // -1 = encoder default, 0..100 = explicit quality
+    int export_width = 1920;
+    int export_height = 1080;
     std::string start_error;
+    std::string frame_start_error;
     std::vector<PreviewBookmark> bookmarks;
     int preset_index = 0;
     int bookmark_index = 0;
     std::array<char, 128> bookmark_name{};
-    std::string frame_status;
-    bool frame_status_error = false;
-    bool pending_frame_export = false;
-    std::uint64_t pending_frame_revision = 0;
-    std::string pending_frame_path;
     std::string config_message;
     bool config_message_error = false;
     std::string language = "auto";
@@ -301,6 +308,8 @@ void apply_preview_config(PreviewController& controller, const PreviewConfig& co
     copy_text(export_ui.frame_output_path, config.export_settings.frame_output);
     export_ui.codec_index = codec_index_from_name(config.export_settings.codec);
     export_ui.quality = config.export_settings.quality;
+    export_ui.export_width = config.export_settings.width;
+    export_ui.export_height = config.export_settings.height;
     export_ui.bookmarks = config.bookmarks;
     export_ui.bookmark_index = 0;
     export_ui.language = config.language;
@@ -322,6 +331,8 @@ void collect_preview_config(const PreviewController& controller,
     config.export_settings.codec =
         preview_codecs[std::clamp(export_ui.codec_index, 0, preview_codec_count - 1)];
     config.export_settings.quality = export_ui.quality;
+    config.export_settings.width = export_ui.export_width;
+    config.export_settings.height = export_ui.export_height;
     config.bookmarks = export_ui.bookmarks;
 }
 
@@ -492,18 +503,6 @@ void draw_panel(PreviewController& controller, bool& show_sidebar, PreviewExport
                                               static_cast<int>(std::size(kernels)));
         if (kernel_index >= 0) {
             controller.set_kernel(kernels[kernel_index]);
-        }
-        int resolution_width = controller.viewport_width();
-        int resolution_height = controller.viewport_height();
-        if (ImGui::InputInt(tr(chinese, "Width", "宽度"), &resolution_width, 16, 16)) {
-            if (resolution_width > 0 && resolution_width != controller.viewport_width()) {
-                controller.set_viewport(resolution_width, controller.viewport_height());
-            }
-        }
-        if (ImGui::InputInt(tr(chinese, "Height", "高度"), &resolution_height, 16, 16)) {
-            if (resolution_height > 0 && resolution_height != controller.viewport_height()) {
-                controller.set_viewport(controller.viewport_width(), resolution_height);
-            }
         }
         int max_iterations = controller.settings().max_iterations;
         if (ImGui::SliderInt(tr(chinese, "Max iterations", "最大迭代次数"), &max_iterations,
@@ -720,15 +719,39 @@ void draw_panel(PreviewController& controller, bool& show_sidebar, PreviewExport
         }
     }
 
+    ImGui::SeparatorText(tr(chinese, "Export resolution", "导出分辨率"));
+    {
+        int width = export_ui.export_width;
+        if (ImGui::InputInt(tr(chinese, "Width", "宽度"), &width, 16, 16) && width > 0) {
+            export_ui.export_width =
+                std::clamp(width, mandelbrot::min_dimension, mandelbrot::max_dimension);
+        }
+        int height = export_ui.export_height;
+        if (ImGui::InputInt(tr(chinese, "Height", "高度"), &height, 16, 16) && height > 0) {
+            export_ui.export_height =
+                std::clamp(height, mandelbrot::min_dimension, mandelbrot::max_dimension);
+        }
+        ImGui::TextDisabled(
+            tr(chinese,
+               "Used by frame and video export (video uses even dimensions); the preview fits the window.",
+               "用于单帧与视频导出（视频宽高取偶数）；预览画面贴合窗口大小。"));
+    }
+
+    bool video_running = false;
+#ifdef MANDELBROT_EXPLORER_PREVIEW_VIDEO
+    {
+        const VideoExportProgress video_progress = export_ui.exporter.progress();
+        video_running = export_ui.exporter.running() ||
+                        video_progress.state == VideoExportState::Running;
+    }
+#endif
+    const bool image_running = export_ui.image_exporter.running() ||
+                               export_ui.image_exporter.progress().state ==
+                                   ImageExportState::Running;
+
     ImGui::SeparatorText(tr(chinese, "Frame export", "单帧导出"));
     {
-        bool exporting_video = false;
-#ifdef MANDELBROT_EXPLORER_PREVIEW_VIDEO
-        const VideoExportProgress video_progress = export_ui.exporter.progress();
-        exporting_video = export_ui.exporter.running() ||
-                          video_progress.state == VideoExportState::Running;
-#endif
-        const bool busy = export_ui.pending_frame_export || exporting_video;
+        const bool busy = image_running || video_running;
         ImGui::BeginDisabled(busy);
         ImGui::InputText(tr(chinese, "Image output", "图片输出"),
                          export_ui.frame_output_path.data(),
@@ -737,30 +760,38 @@ void draw_panel(PreviewController& controller, bool& show_sidebar, PreviewExport
             tr(chinese, "Format: PNG (default) or BMP selected by file extension",
                "格式：按扩展名选择 PNG（默认）或 BMP"));
         if (ImGui::Button(tr(chinese, "Export current frame", "导出当前帧"))) {
-            const std::string path(export_ui.frame_output_path.data());
-            if (path.empty()) {
-                export_ui.frame_status =
-                    tr(chinese, "Image output path must not be empty", "图片输出路径不能为空");
-                export_ui.frame_status_error = true;
-            } else {
-                export_ui.frame_status =
-                    tr(chinese, "Rendering final frame for image export...",
-                       "正在渲染最终帧以导出图片…");
-                export_ui.frame_status_error = false;
-                export_ui.pending_frame_export = true;
-                export_ui.pending_frame_path = path;
-                controller.request_final();
-                export_ui.pending_frame_revision = controller.current_revision();
+            export_ui.frame_start_error.clear();
+            RenderSettings image_settings = controller.settings();
+            image_settings.width = export_ui.export_width;
+            image_settings.height = export_ui.export_height;
+            std::string error;
+            if (!export_ui.image_exporter.start(
+                    image_settings, controller.zoom(), controller.center_x(),
+                    controller.center_y(), controller.center_x_text(),
+                    controller.center_y_text(), export_ui.frame_output_path.data(), error)) {
+                export_ui.frame_start_error = error;
             }
         }
         ImGui::EndDisabled();
-        if (export_ui.pending_frame_export) {
-            ImGui::TextDisabled(tr(chinese, "Waiting for the final frame...", "等待最终帧…"));
-        } else if (!export_ui.frame_status.empty()) {
-            ImGui::TextColored(
-                export_ui.frame_status_error ? ImVec4(1.0f, 0.45f, 0.45f, 1.0f)
-                                             : ImVec4(0.45f, 1.0f, 0.55f, 1.0f),
-                "%s", export_ui.frame_status.c_str());
+        const ImageExportProgress frame_progress = export_ui.image_exporter.progress();
+        if (image_running) {
+            ImGui::TextDisabled(tr(chinese, "Rendering image...", "正在渲染图片…"));
+            if (ImGui::Button(tr(chinese, "Cancel image export", "取消图片导出"))) {
+                export_ui.image_exporter.cancel();
+            }
+        } else if (!export_ui.frame_start_error.empty()) {
+            const std::string message =
+                localize_ui_message(export_ui.frame_start_error, chinese);
+            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "%s", message.c_str());
+        } else if (frame_progress.state == ImageExportState::Completed) {
+            const std::string message = localize_ui_message(frame_progress.message, chinese);
+            ImGui::TextColored(ImVec4(0.45f, 1.0f, 0.55f, 1.0f), "%s", message.c_str());
+        } else if (frame_progress.state == ImageExportState::Failed) {
+            const std::string message = localize_ui_message(frame_progress.message, chinese);
+            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "%s", message.c_str());
+        } else if (frame_progress.state == ImageExportState::Cancelled) {
+            const std::string message = localize_ui_message(frame_progress.message, chinese);
+            ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.35f, 1.0f), "%s", message.c_str());
         } else {
             ImGui::TextDisabled(
                 tr(chinese,
@@ -775,7 +806,7 @@ void draw_panel(PreviewController& controller, bool& show_sidebar, PreviewExport
         const VideoExportProgress progress = export_ui.exporter.progress();
         const bool exporting = export_ui.exporter.running() ||
                                progress.state == VideoExportState::Running;
-        ImGui::BeginDisabled(exporting);
+        ImGui::BeginDisabled(exporting || image_running);
         ImGui::InputText(tr(chinese, "Output", "输出文件"), export_ui.output_path.data(),
                          export_ui.output_path.size());
         ImGui::Combo(tr(chinese, "Codec", "编码器"), &export_ui.codec_index, preview_codecs,
@@ -791,18 +822,21 @@ void draw_panel(PreviewController& controller, bool& show_sidebar, PreviewExport
                 export_ui.quality = quality;
             }
         }
-        const int export_width = controller.viewport_width() & ~1;
-        const int export_height = controller.viewport_height() & ~1;
+        const int video_width = export_ui.export_width & ~1;
+        const int video_height = export_ui.export_height & ~1;
         ImGui::Text(tr(chinese, "Export resolution: %dx%d (even dimensions)",
                        "导出分辨率：%dx%d（宽高取偶数）"),
-                    export_width, export_height);
+                    video_width, video_height);
         if (ImGui::Button(tr(chinese, "Generate video", "生成视频"))) {
             export_ui.start_error.clear();
+            RenderSettings video_settings = controller.settings();
+            video_settings.width = export_ui.export_width;
+            video_settings.height = export_ui.export_height;
             std::string error;
             const std::string codec =
                 preview_codecs[std::clamp(export_ui.codec_index, 0, preview_codec_count - 1)];
             if (!export_ui.exporter.start(
-                    controller.settings(), controller.animation_fps(),
+                    video_settings, controller.animation_fps(),
                     controller.animation_duration(), export_ui.output_path.data(), codec,
                     export_ui.quality, error)) {
                 export_ui.start_error = error;
@@ -919,18 +953,35 @@ void toggle_fullscreen(GLFWwindow* window, bool& fullscreen, int& windowed_x,
         if (monitor == nullptr) {
             return;
         }
-        const GLFWvidmode* const mode = glfwGetVideoMode(monitor);
-        if (mode == nullptr) {
-            return;
+        int area_x = 0;
+        int area_y = 0;
+        int area_width = 0;
+        int area_height = 0;
+        glfwGetMonitorWorkarea(monitor, &area_x, &area_y, &area_width, &area_height);
+        if (area_width <= 0 || area_height <= 0) {
+            const GLFWvidmode* const mode = glfwGetVideoMode(monitor);
+            if (mode == nullptr) {
+                return;
+            }
+            area_x = 0;
+            area_y = 0;
+            area_width = mode->width;
+            area_height = mode->height;
         }
         glfwGetWindowPos(window, &windowed_x, &windowed_y);
         glfwGetWindowSize(window, &windowed_width, &windowed_height);
-        glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height,
-                             mode->refreshRate);
+        // Borderless windowed fullscreen: fill the monitor work area without
+        // changing its video mode, so other programs and the taskbar stay
+        // untouched.
+        glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_FALSE);
+        glfwSetWindowPos(window, area_x, area_y);
+        glfwSetWindowSize(window, area_width, area_height);
         fullscreen = true;
     } else {
-        glfwSetWindowMonitor(window, nullptr, windowed_x, windowed_y, windowed_width,
-                             windowed_height, 0);
+        glfwSetWindowAttrib(window, GLFW_DECORATED, GLFW_TRUE);
+        glfwRestoreWindow(window);
+        glfwSetWindowPos(window, windowed_x, windowed_y);
+        glfwSetWindowSize(window, windowed_width, windowed_height);
         fullscreen = false;
     }
 }
@@ -1170,7 +1221,6 @@ auto run_gui() -> int {
     bool show_sidebar = true;
     CanvasDragState drag;
     const std::string config_path = default_preview_config_path();
-    bool config_loaded = false;
     {
         std::error_code exists_error;
         if (std::filesystem::exists(config_path, exists_error)) {
@@ -1178,15 +1228,11 @@ auto run_gui() -> int {
             std::string config_error;
             if (load_preview_config(config_path, config, config_error)) {
                 apply_preview_config(controller, config, export_ui, show_sidebar);
-                config_loaded = true;
             } else {
                 std::fprintf(stderr, "Could not load preview config %s: %s\n",
                              config_path.c_str(), config_error.c_str());
             }
         }
-    }
-    if (!config_loaded) {
-        controller.request_final();
     }
     bool fullscreen = false;
     int windowed_x = 0;
@@ -1221,43 +1267,13 @@ auto run_gui() -> int {
             show_sidebar ? std::clamp(display.x * 0.31f, 320.0f, 420.0f) : 0.0f;
         const float canvas_width = std::max(1.0f, display.x - sidebar_width);
         const float canvas_height = std::max(1.0f, display.y);
+        controller.set_viewport(static_cast<int>(canvas_width),
+                                static_cast<int>(canvas_height));
         controller.tick(delta);
-        const bool chinese_before_panel = effective_chinese(export_ui.language);
-        if (export_ui.pending_frame_export &&
-            controller.current_revision() != export_ui.pending_frame_revision) {
-            export_ui.pending_frame_export = false;
-            export_ui.frame_status =
-                tr(chinese_before_panel, "Frame export cancelled (view changed)",
-                   "视角已改变，单帧导出已取消");
-            export_ui.frame_status_error = false;
-        }
         {
             PreviewFrame frame;
             if (controller.poll_frame(frame)) {
                 upload_texture(texture, frame);
-                if (export_ui.pending_frame_export && frame.final &&
-                    frame.revision == export_ui.pending_frame_revision &&
-                    !frame.rgb.empty()) {
-                    std::string image_error;
-                    const std::size_t stride =
-                        static_cast<std::size_t>(frame.width) * 3u;
-                    if (write_preview_frame_image(
-                            export_ui.pending_frame_path, frame.rgb.data(), frame.width,
-                            frame.height, stride, image_error)) {
-                        export_ui.frame_status =
-                            std::string(tr(chinese_before_panel, "Saved frame to ",
-                                           "已保存图片：")) +
-                            export_ui.pending_frame_path;
-                        export_ui.frame_status_error = false;
-                    } else {
-                        export_ui.frame_status =
-                            std::string(tr(chinese_before_panel, "Frame export failed: ",
-                                           "图片导出失败：")) +
-                            localize_ui_message(image_error, chinese_before_panel);
-                        export_ui.frame_status_error = true;
-                    }
-                    export_ui.pending_frame_export = false;
-                }
             }
         }
         if (ImGui::IsKeyPressed(ImGuiKey_F11, false)) {
@@ -1302,8 +1318,9 @@ auto run_gui() -> int {
 
         std::string window_title =
             tr(chinese, "Mandelbrot Explorer Preview", "Mandelbrot Explorer 预览");
-        if (export_ui.pending_frame_export) {
-            window_title += tr(chinese, " - Exporting frame...", " - 正在导出当前帧…");
+        if (export_ui.image_exporter.running() ||
+            export_ui.image_exporter.progress().state == ImageExportState::Running) {
+            window_title += tr(chinese, " - Exporting image...", " - 正在导出图片…");
         }
 #ifdef MANDELBROT_EXPLORER_PREVIEW_VIDEO
         {
@@ -1337,6 +1354,7 @@ auto run_gui() -> int {
 #ifdef MANDELBROT_EXPLORER_PREVIEW_VIDEO
     export_ui.exporter.stop();
 #endif
+    export_ui.image_exporter.stop();
     controller.stop();
     {
         PreviewConfig saved_config;

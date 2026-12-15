@@ -2,12 +2,20 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <exception>
 #include <fstream>
 #include <limits>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
+#include "MandelbrotLimits.h"
+#include "ProgressiveRenderer.h"
 
 namespace mandelbrot_preview {
 namespace {
@@ -269,6 +277,165 @@ auto write_preview_frame_image(const std::string& path, const std::uint8_t* rgb,
     }
     error = "unsupported image extension (use .png or .bmp): " + path;
     return false;
+}
+
+ImageExporter::ImageExporter() = default;
+
+ImageExporter::~ImageExporter() {
+    stop();
+}
+
+auto ImageExporter::running() const -> bool {
+    return running_.load(std::memory_order_relaxed);
+}
+
+auto ImageExporter::progress() const -> ImageExportProgress {
+    std::lock_guard<std::mutex> lock(progress_mutex_);
+    return progress_;
+}
+
+void ImageExporter::set_progress(ImageExportProgress progress) {
+    std::lock_guard<std::mutex> lock(progress_mutex_);
+    progress_ = std::move(progress);
+}
+
+auto ImageExporter::start(const RenderSettings& settings, double zoom, double center_x,
+                          double center_y, const std::string& center_x_text,
+                          const std::string& center_y_text,
+                          const std::string& output_path, std::string& error) -> bool {
+    bool expected = false;
+    if (!running_.compare_exchange_strong(expected, true)) {
+        error = "an image export is already running";
+        return false;
+    }
+    if (worker_.joinable()) {
+        worker_.join();
+    }
+    if (output_path.empty()) {
+        error = "output path must not be empty";
+        running_.store(false);
+        return false;
+    }
+    if (!std::isfinite(zoom) || !(zoom > 0.0) || !std::isfinite(center_x) ||
+        !std::isfinite(center_y)) {
+        error = "invalid view for image export";
+        running_.store(false);
+        return false;
+    }
+    if (settings.width < mandelbrot::min_dimension ||
+        settings.height < mandelbrot::min_dimension ||
+        settings.width > mandelbrot::max_dimension ||
+        settings.height > mandelbrot::max_dimension) {
+        error = "invalid export resolution";
+        running_.store(false);
+        return false;
+    }
+    if (settings.max_iterations < mandelbrot::min_iteration_count ||
+        settings.max_iterations > mandelbrot::max_iteration_count) {
+        error = "invalid max iterations";
+        running_.store(false);
+        return false;
+    }
+    if (settings.threads < 0 || settings.threads > mandelbrot::max_thread_count) {
+        error = "invalid thread count";
+        running_.store(false);
+        return false;
+    }
+    std::string x_text = center_x_text;
+    std::string y_text = center_y_text;
+    char buffer[64];
+    if (x_text.empty()) {
+        std::snprintf(buffer, sizeof(buffer), "%.17g", center_x);
+        x_text = buffer;
+    }
+    if (y_text.empty()) {
+        std::snprintf(buffer, sizeof(buffer), "%.17g", center_y);
+        y_text = buffer;
+    }
+    cancel_requested_.store(false, std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> lock(progress_mutex_);
+        progress_ = {};
+        progress_.state = ImageExportState::Running;
+        progress_.output_path = output_path;
+        progress_.message = "Rendering frame image...";
+    }
+    worker_ = std::thread([this, settings, zoom, center_x, center_y, x_text, y_text,
+                           output_path]() mutable {
+        run(settings, zoom, center_x, center_y, std::move(x_text), std::move(y_text),
+            output_path);
+    });
+    return true;
+}
+
+void ImageExporter::cancel() {
+    cancel_requested_.store(true, std::memory_order_relaxed);
+}
+
+void ImageExporter::stop() {
+    cancel();
+    if (worker_.joinable()) {
+        worker_.join();
+    }
+    running_.store(false, std::memory_order_relaxed);
+}
+
+void ImageExporter::run(RenderSettings settings, double zoom, double center_x,
+                        double center_y, std::string center_x_text,
+                        std::string center_y_text, std::string output_path) {
+    auto report = [this, output_path](ImageExportState state, const std::string& message) {
+        ImageExportProgress progress;
+        progress.state = state;
+        progress.message = message;
+        progress.output_path = output_path;
+        set_progress(std::move(progress));
+    };
+    try {
+        ProgressiveRenderer renderer;
+        PreviewView view;
+        view.zoom = zoom;
+        view.center_x = center_x;
+        view.center_y = center_y;
+        view.center_x_text = std::move(center_x_text);
+        view.center_y_text = std::move(center_y_text);
+        view.orbit_max_zoom = zoom;
+        view.interactive = false;
+        const std::uint64_t revision = renderer.set_request(settings, view, false, false);
+        PreviewFrame frame;
+        bool finished = false;
+        while (!cancel_requested_.load(std::memory_order_relaxed)) {
+            if (renderer.wait_for_final(revision, frame, std::chrono::milliseconds(50))) {
+                finished = true;
+                break;
+            }
+        }
+        renderer.stop();
+        if (!finished || cancel_requested_.load(std::memory_order_relaxed)) {
+            report(cancel_requested_.load(std::memory_order_relaxed)
+                       ? ImageExportState::Cancelled
+                       : ImageExportState::Failed,
+                   cancel_requested_.load(std::memory_order_relaxed)
+                       ? "Image export cancelled"
+                       : "Image render did not produce a final frame");
+        } else if (!frame.final || frame.rgb.empty()) {
+            report(ImageExportState::Failed, "Image render did not produce a final frame");
+        } else {
+            std::string image_error;
+            if (!write_preview_frame_image(output_path, frame.rgb.data(), frame.width,
+                                           frame.height,
+                                           static_cast<std::size_t>(frame.width) * 3u,
+                                           image_error)) {
+                report(ImageExportState::Failed, image_error);
+            } else {
+                report(ImageExportState::Completed, "Saved image to " + output_path);
+            }
+        }
+    } catch (const std::exception& error) {
+        report(ImageExportState::Failed, error.what());
+    } catch (...) {
+        report(ImageExportState::Failed, "unknown image export error");
+    }
+    running_.store(false, std::memory_order_relaxed);
 }
 
 } // namespace mandelbrot_preview

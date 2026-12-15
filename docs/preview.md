@@ -46,22 +46,24 @@ vcpkg 动态 `glfw3.dll` 并随应用包复制；应用包还会在临时目录�
   当前画面保持不变。
 - **侧边栏与全屏**：不再在画布左上角绘制 HUD 小字；`H`（或 Overlay/叠加显示 区域的
   **Show sidebar**）显示/隐藏整个左侧边栏。FPS、最近一帧/草稿耗时、阶段、后端与设备、状态与
-  精度警告显示在侧边栏底部。`F11` 切换全屏（记录并恢复窗口位置/大小）。
-- **分辨率**：渲染区域可修改宽度与高度（默认 `1920x1080`），预览帧按该分辨率渲染并按宽高比
-  居中缩放显示到画布（窗口比例不同时留黑边）；单帧与视频导出使用同一分辨率（视频编码要求
-  宽高取偶数，向下取偶）。分辨率、窗口尺寸/位置等退出时随配置保存。
+  精度警告显示在侧边栏底部。`F11` 切换无边框窗口全屏：把无边框窗口铺满当前显示器工作区并
+  记录/恢复窗口位置与大小，不改变显示模式（不独占显示器，不影响其他程序和任务栏）。
+- **导出分辨率与预览**：Export resolution 区域可修改宽度与高度（默认 `1920x1080`），单帧图片
+  与视频导出共用该分辨率（视频编码要求宽高取偶数，向下取偶）；预览画面本身按当前窗口画布
+  大小渲染并贴合窗口，不随导出分辨率变化。分辨率、窗口尺寸/位置等退出时随配置保存。
 - **即时调整**：左侧面板可切换后端（`auto|cpu|gpu|vulkan|cuda`）、精度
   （`double-single|float32|float64`，预览默认 `double-single`）、调色板、CPU 内核、
-  宽度/高度、max iterations、线程数、多参考 rebasing、强制 GPU BLA，以及重试已失败的 GPU 后端。
+  max iterations、线程数、多参考 rebasing、强制 GPU BLA，以及重试已失败的 GPU 后端。
 - **预设与书签**：Presets & bookmarks 区域可从内置著名坐标（Seahorse Valley、1e6/1e12
   深缩放、Misiurewicz 1e35、Elephant Valley、Triple Spiral、Scepter Valley 等）选择并
   **Apply preset**；输入名称后 **Save bookmark** 保存当前视角（含完整高精度中心文本），
   可 **Go to bookmark** / **Delete bookmark**。退出时自动保存上次渲染/动画/导出设置、当前
   视图、侧边栏开关与书签；下次启动自动加载。
 - **生成单帧图片**：Frame export 区域填写输出路径（默认 `mandelbrot_preview.png`），点击
-  **Export current frame** 等待当前视角最终帧渲染完成后按所选分辨率写出；按扩展名选择格式：
-  `.png` 默认（内置无依赖 PNG 编码器，使用 stored deflate，不需要 OpenCV）或 `.bmp`（24 位）。
-  导出期间按钮禁用，若视角改变则取消本次导出。
+  **Export current frame** 在后台按当前视角、渲染设置与导出分辨率（由 `ImageExporter` /
+  `ProgressiveRenderer` 重新渲染最终帧）写出；按扩展名选择格式：`.png` 默认（内置无依赖 PNG
+  编码器，使用 stored deflate，不需要 OpenCV）或 `.bmp`（24 位）。导出期间按钮禁用，可
+  **Cancel image export** 取消。
 - **生成视频**：Video export 区域填写输出路径、选择编码器（默认 `mandelbrot_preview.mp4` /
   `mp4v`）与质量（默认使用编码器默认质量，或取消勾选后设置 0–100）；点击
   **Generate video** 使用当前动画参数（中心、起止缩放、时长、FPS）、所选分辨率与渲染
@@ -74,7 +76,7 @@ vcpkg 动态 `glfw3.dll` 并随应用包复制；应用包还会在临时目录�
   （Windows 微软雅黑/黑体/宋体，macOS PingFang/Heiti，Linux Noto CJK/文泉驿/DejaVu 回退），
   中文界面建议安装任一 CJK 字体，未找到时回退 ImGui 默认字体。
 - **窗口与配置**：Windows 启用 Per-Monitor V2 DPI 感知，ImGui 按内容缩放调整字体/间距，
-  窗口带程序生成的图标，`F11` 切换全屏。配置保存在平台默认路径（Windows `%APPDATA%\MandelbrotExplorer\preview.ini`，
+  窗口带程序生成的图标，`F11` 切换无边框窗口全屏。配置保存在平台默认路径（Windows `%APPDATA%\MandelbrotExplorer\preview.ini`，
   Linux `$XDG_CONFIG_HOME/mandelbrot-explorer/preview.ini` 或 `~/.config/...`，macOS
   `~/Library/Application Support/MandelbrotExplorer/preview.ini`）；可用环境变量
   `MB_PREVIEW_CONFIG` 指定其它路径。配置包含分辨率、侧边栏开关与语言选择；旧配置的
@@ -98,9 +100,9 @@ UI 线程只负责 GLFW/ImGui 输入、OpenGL 纹理上传与显示；渲染工�
   后同一视角的最终请求直接发布缓存，`rendered_pixels == 0`。预览测试验证重叠区逐像素
   一致、深层 HP 平移条带与重新完整渲染逐像素一致。
 - **缩放占位与显示变换**：`PreviewDisplayTransform` 把当前视口像素仿射映射到上一帧纹理
-  像素；平移/缩放/改窗口尺寸时 UI 立即变换旧图（按配置分辨率保持宽高比居中显示，未覆盖区域
-  保持背景色），新帧到达后重置。深层缩放时不再用交互式直接草稿（块状）覆盖旧清晰帧，而是
-  保留缩放后的旧帧直到停止交互后 CPU HP 细化帧到达。
+  像素；平移/缩放/改窗口尺寸时 UI 立即变换旧图（未覆盖区域保持背景色），新帧到达后重置。
+  深层缩放时不再用交互式直接草稿（块状）覆盖旧清晰帧，而是保留缩放后的旧帧直到停止交互后
+  CPU HP 细化帧到达。
 - **深度/精度判定**（`compute_view_precision`）：按实际坐标数组计算相邻像素的 double/float
   ULP 间距。`float64` 低于 `perturbation_threshold_ulps`（默认 4）、`float32` 低于阈值
   或小于 2 ULP、`double-single` 低于 256 个 double ULP 时视为需要高精度深路径：
@@ -126,7 +128,7 @@ UI 线程只负责 GLFW/ImGui 输入、OpenGL 纹理上传与显示；渲染工�
 - `src/PreviewVideoExport.{h,cpp}`：OpenCV 视频导出 worker（`-DMANDELBROT_EXPLORER_WITH_VIDEO=ON`
   时构建），支持 HP/BLA/SA、GPU/CPU 后端、编码器质量、进度、取消与原子替换输出文件。
 - `src/PreviewApp.cpp`：GLFW/ImGui/OpenGL 前端、预设/书签/导出 UI、DPI/图标/标题栏进度、
-  侧边栏开关（H）、全屏（F11）、分辨率输入与 `--selftest`。
+  侧边栏开关（H）、无边框窗口全屏（F11）、导出分辨率输入与 `--selftest`。
 - `src/PreviewSelftest.{h,cpp}`：headless 冒烟测试，覆盖 CPU 渐进、交互、动画、调色板、
   GPU/回退、深层精度路径、预设、PNG 导出与配置往返。
 - `tests/preview_tests.cpp`（ctest `preview`）：覆盖渐进阶段、取消/最新帧优先、增量平移
@@ -153,9 +155,10 @@ RTX 5060 Laptop（Windows，CUDA + HP 构建，MPFR/GMP 已启用）窗口：
 
 ## 验收清单（GUI 完善项）
 
-- [ ] 启动后窗口图标、DPI 缩放正常；关闭再启动能恢复上次设置/视图/分辨率/侧边栏与书签。
-- [ ] 宽度/高度默认 1920×1080 且可修改；窗口与分辨率比例不同时画面按宽高比居中留黑边；
-      H 显示/隐藏侧边栏且画布无左上角小字；F11 切换全屏并可恢复窗口。
+- [ ] 启动后窗口图标、DPI 缩放正常；关闭再启动能恢复上次设置/视图/导出分辨率/侧边栏与书签。
+- [ ] 导出分辨率默认 1920×1080 且可修改，图片与视频按该分辨率生成；预览画面始终贴合窗口；
+      H 显示/隐藏侧边栏且画布无左上角小字；F11 切换无边框窗口式全屏（不改显示模式/不影响其他程序）
+      并可恢复窗口。
 - [ ] 内置预设可切换视角；保存/跳转/删除书签后重启仍保留。
 - [ ] **Export current frame** 在最终帧到达后写出 `.png`/`.bmp`，图片内容与当前预览一致。
 - [ ] 视频导出可选择默认/自定义质量，标题栏显示进度；取消或失败不留下输出/临时文件；

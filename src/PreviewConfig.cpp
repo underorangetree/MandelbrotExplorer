@@ -13,6 +13,7 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+#include "MandelbrotLimits.h"
 
 namespace mandelbrot_preview {
 namespace {
@@ -136,6 +137,13 @@ auto validate_config(const PreviewConfig& config, std::string& error) -> bool {
     }
     if (config.export_settings.quality < -1 || config.export_settings.quality > 100) {
         error = "invalid export quality in preview config";
+        return false;
+    }
+    if (config.export_settings.width < mandelbrot::min_dimension ||
+        config.export_settings.height < mandelbrot::min_dimension ||
+        config.export_settings.width > mandelbrot::max_dimension ||
+        config.export_settings.height > mandelbrot::max_dimension) {
+        error = "invalid export resolution in preview config";
         return false;
     }
     if (!is_one_of(config.export_settings.codec,
@@ -346,7 +354,9 @@ auto load_preview_config(const std::string& path, PreviewConfig& config,
     read_string("export_video_output", loaded.export_settings.video_output);
     read_string("export_frame_output", loaded.export_settings.frame_output);
     read_string("export_codec", loaded.export_settings.codec);
-    if (!read_int("export_quality", loaded.export_settings.quality)) {
+    if (!read_int("export_quality", loaded.export_settings.quality) ||
+        !read_int("export_width", loaded.export_settings.width) ||
+        !read_int("export_height", loaded.export_settings.height)) {
         return false;
     }
 
@@ -466,6 +476,8 @@ auto save_preview_config(const std::string& path, const PreviewConfig& config,
     write_string("export_frame_output", config.export_settings.frame_output);
     write_string("export_codec", config.export_settings.codec);
     write_int("export_quality", config.export_settings.quality);
+    write_int("export_width", config.export_settings.width);
+    write_int("export_height", config.export_settings.height);
     write_int("bookmark_count", static_cast<int>(config.bookmarks.size()));
     for (std::size_t index = 0; index < config.bookmarks.size(); ++index) {
         const PreviewBookmark& bookmark = config.bookmarks[index];
