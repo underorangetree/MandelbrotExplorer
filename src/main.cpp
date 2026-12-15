@@ -162,6 +162,13 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
     }
     if (config.precision == "float32") {
         mandelbrot.set_precision(Mandelbrot::Precision::Float32);
+    } else if (config.precision == "double-single") {
+        mandelbrot.set_precision(Mandelbrot::Precision::DoubleSingle);
+    }
+    if (config.palette == "grayscale") {
+        mandelbrot.set_palette(Mandelbrot::Palette::Grayscale);
+    } else if (config.palette == "classic") {
+        mandelbrot.set_palette(Mandelbrot::Palette::Classic);
     }
     std::string backend_description = "cpu";
     const bool gpu_auto = config.backend == "auto";
@@ -191,6 +198,8 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
         if (gpu_backend != nullptr) {
             mandelbrot.set_backend(gpu_backend.get());
             backend_description = std::string(gpu_backend->name()) + " (" + gpu_backend->device_name() + ")";
+        } else if (config.precision == "double-single") {
+            std::cerr << "Note: double-single is a GPU direct path; using float64 on the CPU.\n";
         }
     }
 

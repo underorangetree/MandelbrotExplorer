@@ -75,14 +75,31 @@ void Mandelbrot::rebuild_color_map() {
     const float iter_scale = 4.0F;
     const float min_kelvin = 100.0F;
     const float max_kelvin = 6000.0F;
+    auto clamp = [](float value) -> uint8_t {
+        return static_cast<uint8_t>(std::clamp(value, 0.0F, 255.0F));
+    };
     for (int iter = 0; iter < max_iterations; ++iter) {
-        const float kelvin = std::min(min_kelvin + (iter_scale * static_cast<float>(iter)), max_kelvin);
-        auto clamp = [](float value) -> uint8_t {
-            return static_cast<uint8_t>(std::clamp(value, 0.0F, 255.0F));
-        };
-        const float b = 51 * iter_scale * kelvin * (kelvin - 2000) / 800 / max_kelvin;
-        const float g = 51 * iter_scale * kelvin * (kelvin - 500) / 1100 / max_kelvin;
-        const float r = 255 * iter_scale * kelvin / max_kelvin;
+        float r = 0.0F;
+        float g = 0.0F;
+        float b = 0.0F;
+        if (palette_ == Palette::Grayscale) {
+            const float t = static_cast<float>(iter) / static_cast<float>(std::max(1, max_iterations - 1));
+            const float value = clamp(255.0F * std::sqrt(t));
+            r = value;
+            g = value;
+            b = value;
+        } else if (palette_ == Palette::Classic) {
+            const float t = static_cast<float>(iter) / static_cast<float>(std::max(1, max_iterations - 1));
+            const float wave = 0.5F - 0.5F * std::cos(t * 18.0F);
+            r = clamp(35.0F + 220.0F * wave);
+            g = clamp(25.0F + 190.0F * (0.5F + 0.5F * std::sin(t * 25.0F)));
+            b = clamp(70.0F + 185.0F * (1.0F - t));
+        } else {
+            const float kelvin = std::min(min_kelvin + (iter_scale * static_cast<float>(iter)), max_kelvin);
+            b = 51 * iter_scale * kelvin * (kelvin - 2000) / 800 / max_kelvin;
+            g = 51 * iter_scale * kelvin * (kelvin - 500) / 1100 / max_kelvin;
+            r = 255 * iter_scale * kelvin / max_kelvin;
+        }
         if (pixel_order_ == PixelOrder::Rgb) {
             color_map.push_back({clamp(r), clamp(g), clamp(b)});
         } else {
@@ -297,6 +314,7 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
     }
     if (!use_perturbation && backend_ != nullptr && !backend_failed_) {
         const bool single = precision_ == Precision::Float32;
+        const bool double_single = precision_ == Precision::DoubleSingle;
         const void* const i_base = single ? static_cast<const void*>(i_data_f.get())
                                           : static_cast<const void*>(i_data.get());
         const int rows_per_band = std::clamp(backend_->tile_rows(width, height), 1, height);
@@ -308,6 +326,7 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
                 .height = band_height,
                 .max_iterations = max_iterations,
                 .float32 = single,
+                .double_single = double_single,
                 .r_data = single ? static_cast<const void*>(r_data_f.get())
                                  : static_cast<const void*>(r_data.get()),
                 .i_data = single

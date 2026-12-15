@@ -158,6 +158,64 @@ auto test_multi_reference_backend(RenderBackend& backend) -> bool {
     return compare(reference, actual, cpu.storage_width(), height);
 }
 
+auto test_direct_double_single_backend(RenderBackend& backend) -> bool {
+    constexpr int width = 64;
+    constexpr int height = 64;
+    constexpr int max_iterations = 1024;
+    constexpr double center_x = -0.743643887037158704752191506114774;
+    constexpr double center_y = 0.131825904205311970493132056385139;
+    std::size_t fp32_differences = 0;
+    for (const double zoom : {1e6, 1e9}) {
+        Mandelbrot cpu(width, height, max_iterations, 2);
+        Mandelbrot gpu(width, height, max_iterations, 2);
+        cpu.setView(zoom, center_x, center_y);
+        gpu.set_precision(Mandelbrot::Precision::DoubleSingle);
+        gpu.setView(zoom, center_x, center_y);
+        gpu.set_backend(&backend);
+        std::printf("double-single zoom %g:\n", zoom);
+        const Frame reference = render(cpu, true, true);
+        const Frame actual = render(gpu, true, true);
+        CHECK(!gpu.backend_failed());
+        const std::size_t pixels = static_cast<std::size_t>(cpu.storage_width()) * height;
+        std::size_t iteration_differences = 0;
+        std::size_t color_differences = 0;
+        for (std::size_t index = 0; index < pixels; ++index) {
+            iteration_differences +=
+                reference.iterations[index] != actual.iterations[index] ? 1 : 0;
+            const std::size_t offset = index * 3;
+            color_differences += (reference.colors[offset] != actual.colors[offset] ||
+                                  reference.colors[offset + 1] != actual.colors[offset + 1] ||
+                                  reference.colors[offset + 2] != actual.colors[offset + 2])
+                                     ? 1
+                                     : 0;
+        }
+        std::printf("  iteration differences: %zu / %zu\n", iteration_differences, pixels);
+        std::printf("  color differences: %zu / %zu\n", color_differences, pixels);
+        const std::size_t tolerance = std::max<std::size_t>(16, pixels / 20);
+        CHECK(iteration_differences <= tolerance);
+        CHECK(color_differences <= tolerance);
+
+        // Float32 coordinates quantize the view at these depths while the
+        // double-single path still resolves it to nearly float64 accuracy.
+        Mandelbrot fp32(width, height, max_iterations, 2);
+        fp32.set_precision(Mandelbrot::Precision::Float32);
+        fp32.setView(zoom, center_x, center_y);
+        fp32.set_backend(&backend);
+        const Frame fp32_actual = render(fp32, false, true);
+        std::size_t differences = 0;
+        for (std::size_t index = 0; index < pixels; ++index) {
+            differences +=
+                reference.iterations[index] != fp32_actual.iterations[index] ? 1 : 0;
+        }
+        std::printf("  float32 differences at zoom %g: %zu / %zu\n", zoom, differences,
+                    pixels);
+        fp32_differences += differences;
+        CHECK(iteration_differences * 8 <= differences);
+    }
+    CHECK(fp32_differences > 0);
+    return true;
+}
+
 auto test_perturbation_backend(RenderBackend& backend) -> bool {
     if (!backend.supports_perturbation()) {
         std::printf("skipping BLA: backend does not support perturbation\n");
@@ -280,6 +338,9 @@ auto test_backend(RenderBackend& backend) -> bool {
             }
         }
         CHECK(same_valid_region);
+    }
+    if (!test_direct_double_single_backend(backend)) {
+        return false;
     }
     if (!test_perturbation_backend(backend)) {
         return false;

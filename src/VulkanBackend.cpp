@@ -137,8 +137,10 @@ struct VulkanBackend::Impl {
     VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
     VkShaderModule shader_f32 = VK_NULL_HANDLE;
     VkShaderModule shader_f64 = VK_NULL_HANDLE;
+    VkShaderModule shader_ds = VK_NULL_HANDLE;
     VkPipeline pipeline_f32 = VK_NULL_HANDLE;
     VkPipeline pipeline_f64 = VK_NULL_HANDLE;
+    VkPipeline pipeline_ds = VK_NULL_HANDLE;
 
     VkDescriptorSetLayout bla_set_layout = VK_NULL_HANDLE;
     VkDescriptorPool bla_descriptor_pool = VK_NULL_HANDLE;
@@ -191,6 +193,7 @@ struct VulkanBackend::Impl {
     int resource_width = 0;
     int resource_height = 0;
     int resource_max_iterations = 0;
+    bool resource_float32 = false;
 
     std::string device_name_text;
     std::string error;
@@ -577,10 +580,13 @@ struct VulkanBackend::Impl {
         if (!create_shader_module(mandelbrot::vulkan::mandelbrot_f32_spv,
                                   mandelbrot::vulkan::mandelbrot_f32_spv_size, shader_f32) ||
             !create_shader_module(mandelbrot::vulkan::mandelbrot_f64_spv,
-                                  mandelbrot::vulkan::mandelbrot_f64_spv_size, shader_f64)) {
+                                  mandelbrot::vulkan::mandelbrot_f64_spv_size, shader_f64) ||
+            !create_shader_module(mandelbrot::vulkan::mandelbrot_ds_spv,
+                                  mandelbrot::vulkan::mandelbrot_ds_spv_size, shader_ds)) {
             return false;
         }
-        if (!create_pipeline(shader_f32, pipeline_f32, pipeline_layout)) {
+        if (!create_pipeline(shader_f32, pipeline_f32, pipeline_layout) ||
+            !create_pipeline(shader_ds, pipeline_ds, pipeline_layout)) {
             return false;
         }
         if (fp64_supported && !create_pipeline(shader_f64, pipeline_f64, pipeline_layout)) {
@@ -773,7 +779,8 @@ struct VulkanBackend::Impl {
 
     auto ensure_resources(const FrameJob& job) -> bool {
         if (resources_ready && resource_width == job.width && resource_height >= job.height &&
-            resource_max_iterations == job.max_iterations) {
+            resource_max_iterations == job.max_iterations &&
+            resource_float32 == job.float32) {
             return true;
         }
         if (device == VK_NULL_HANDLE) {
@@ -787,6 +794,7 @@ struct VulkanBackend::Impl {
         resource_width = job.width;
         resource_height = job.height;
         resource_max_iterations = job.max_iterations;
+        resource_float32 = job.float32;
 
         const VkDeviceSize width = static_cast<VkDeviceSize>(job.width);
         const VkDeviceSize height = static_cast<VkDeviceSize>(job.height);
@@ -794,8 +802,9 @@ struct VulkanBackend::Impl {
         if (pixels > std::numeric_limits<VkDeviceSize>::max() / 4) {
             return set_error("frame is too large for Vulkan buffers");
         }
-        r_size = width * sizeof(double);
-        i_size = height * sizeof(double);
+        const VkDeviceSize coordinate_size = job.float32 ? sizeof(float) : sizeof(double);
+        r_size = width * coordinate_size;
+        i_size = height * coordinate_size;
         color_size = pixels * 3;
         iteration_size = pixels * 4;
         color_map_size = (static_cast<VkDeviceSize>(job.max_iterations) + 1) * 4;
@@ -860,8 +869,25 @@ struct VulkanBackend::Impl {
     auto upload(const FrameJob& job) -> void {
         auto* const base = static_cast<std::uint8_t*>(upload_mapped);
         const std::size_t coordinate_size = job.float32 ? sizeof(float) : sizeof(double);
-        std::memcpy(base, job.r_data, static_cast<std::size_t>(job.width) * coordinate_size);
-        std::memcpy(base + r_size, job.i_data, static_cast<std::size_t>(job.height) * coordinate_size);
+        if (job.double_single) {
+            const auto* const r_data = static_cast<const double*>(job.r_data);
+            const auto* const i_data = static_cast<const double*>(job.i_data);
+            auto* const r_target = reinterpret_cast<float*>(base);
+            auto* const i_target = reinterpret_cast<float*>(base + r_size);
+            for (int index = 0; index < job.width; ++index) {
+                const float hi = static_cast<float>(r_data[index]);
+                r_target[index * 2] = hi;
+                r_target[index * 2 + 1] = static_cast<float>(r_data[index] - static_cast<double>(hi));
+            }
+            for (int index = 0; index < job.height; ++index) {
+                const float hi = static_cast<float>(i_data[index]);
+                i_target[index * 2] = hi;
+                i_target[index * 2 + 1] = static_cast<float>(i_data[index] - static_cast<double>(hi));
+            }
+        } else {
+            std::memcpy(base, job.r_data, static_cast<std::size_t>(job.width) * coordinate_size);
+            std::memcpy(base + r_size, job.i_data, static_cast<std::size_t>(job.height) * coordinate_size);
+        }
         auto* const packed_map = reinterpret_cast<std::uint32_t*>(base + r_size + i_size);
         for (int index = 0; index <= job.max_iterations; ++index) {
             const std::array<std::uint8_t, 3>& color = job.color_map[index];
@@ -1268,7 +1294,7 @@ struct VulkanBackend::Impl {
         if (job.cancelled != nullptr && job.cancelled->load(std::memory_order_relaxed)) {
             return true;
         }
-        if (!job.float32 && !fp64_supported) {
+        if (!job.float32 && !job.double_single && !fp64_supported) {
             return set_error("the selected Vulkan device does not support shaderFloat64");
         }
         if (!ensure_resources(job)) {
@@ -1312,7 +1338,10 @@ struct VulkanBackend::Impl {
                              VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              0, 1, &upload_barrier, 0, nullptr, 0, nullptr);
 
-        vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE, job.float32 ? pipeline_f32 : pipeline_f64);
+        const VkPipeline selected_pipeline = job.float32
+            ? pipeline_f32
+            : (job.double_single ? pipeline_ds : pipeline_f64);
+        vkCmdBindPipeline(command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE, selected_pipeline);
         vkCmdBindDescriptorSets(command_buffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_layout, 0, 1,
                                 &descriptor_set, 0, nullptr);
         const PushConstants push{
@@ -1475,8 +1504,10 @@ struct VulkanBackend::Impl {
             destroy_resources();
             if (pipeline_f32 != VK_NULL_HANDLE) vkDestroyPipeline(device, pipeline_f32, nullptr);
             if (pipeline_f64 != VK_NULL_HANDLE) vkDestroyPipeline(device, pipeline_f64, nullptr);
+            if (pipeline_ds != VK_NULL_HANDLE) vkDestroyPipeline(device, pipeline_ds, nullptr);
             if (shader_f32 != VK_NULL_HANDLE) vkDestroyShaderModule(device, shader_f32, nullptr);
             if (shader_f64 != VK_NULL_HANDLE) vkDestroyShaderModule(device, shader_f64, nullptr);
+            if (shader_ds != VK_NULL_HANDLE) vkDestroyShaderModule(device, shader_ds, nullptr);
             if (bla_pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, bla_pipeline, nullptr);
             if (bla_shader != VK_NULL_HANDLE) vkDestroyShaderModule(device, bla_shader, nullptr);
             if (bla_pipeline_layout != VK_NULL_HANDLE) vkDestroyPipelineLayout(device, bla_pipeline_layout, nullptr);

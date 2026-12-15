@@ -55,7 +55,8 @@ const std::unordered_map<std::string, int> subcommand_index = {
     {"--backend", 15},
     {"--device", 16},
     {"--perturbation-threshold", 17},
-    {"--frame-times", 18}
+    {"--frame-times", 18},
+    {"--palette", 19}
 };
 
 auto parse_int(const std::string& value, const std::string& arg, int min_value, int max_value) -> std::optional<int> {
@@ -112,7 +113,8 @@ void print_usage(const char* program) {
               << "  --duration <value>     Set duration in seconds (default: " << defaults.duration_seconds << ")\n"
               << "  --threads <value>      Set render thread count, 0 = auto (default: " << default_threads << ")\n"
               << "  --kernel <name>        Force a kernel: auto|scalar|avx2|avx512|neon (default: " << defaults.kernel << ")\n"
-              << "  --precision <name>     Set the CPU arithmetic precision: float64|float32 (default: " << defaults.precision << ")\n"
+              << "  --precision <name>     Set arithmetic precision: float64|float32|double-single (default: " << defaults.precision << ")\n"
+              << "                         (double-single is a GPU float-float path; CPU falls back to float64)\n"
               << "  --backend <name>       Render on cpu|gpu|vulkan|cuda|auto (default: " << defaults.backend << ")\n"
               << "  --device <index>       GPU device index for gpu/vulkan/cuda/auto, -1 = default (default: " << defaults.device << ")\n"
               << "  --codec <name>         Set video codec: mp4v|h264|h265|vp9|av1|mjpg (default: " << defaults.codec << ")\n"
@@ -126,7 +128,8 @@ void print_usage(const char* program) {
               << "                         Switch to perturbation below this float64/float32 ULP spacing\n"
               << "                         when a high-precision orbit is available (default: " << defaults.perturbation_threshold_ulps << ")\n"
               << "  --force-direct         Disable high-precision/perturbation (timing/debug only)\n"
-              << "  --gpu-bla              Force GPU BLA (default auto: fast-FP64 GPUs at 4K/8K, else CPU BLA)\n";
+              << "  --gpu-bla              Force GPU BLA (default auto: fast-FP64 GPUs at 4K/8K, else CPU BLA)\n"
+              << "  --palette <name>       Color palette: blackbody|grayscale|classic (default: " << defaults.palette << ")\n";
 }
 
 } // namespace
@@ -275,12 +278,13 @@ auto parse_command_line(std::span<char* const> args, RenderConfig& config) -> st
                     break;
                 }
                 case 14:
-                    if (value != "float64" && value != "float32") {
+                    if (value != "float64" && value != "float32" && value != "double-single" &&
+                        value != "ds") {
                         std::cerr << "Unknown precision for " << arg << ": " << value
-                                  << " (expected float64 or float32)\n";
+                                  << " (expected float64, float32, or double-single)\n";
                         return ExitStatus::InvalidArgument;
                     }
-                    config.precision = value;
+                    config.precision = (value == "ds") ? "double-single" : value;
                     break;
                 case 15:
                     if (value != "cpu" && value != "gpu" && value != "vulkan" && value != "cuda" &&
@@ -314,6 +318,14 @@ auto parse_command_line(std::span<char* const> args, RenderConfig& config) -> st
                         return ExitStatus::InvalidArgument;
                     }
                     config.frame_times_file = value;
+                    break;
+                case 19:
+                    if (value != "blackbody" && value != "grayscale" && value != "classic") {
+                        std::cerr << "Unknown palette for " << arg << ": " << value
+                                  << " (expected blackbody, grayscale, or classic)\n";
+                        return ExitStatus::InvalidArgument;
+                    }
+                    config.palette = value;
                     break;
                 default:
                     std::cerr << "Unsolved argument: " << arg << "\nPlease report this bug.\n";

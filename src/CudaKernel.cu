@@ -105,6 +105,94 @@ extern "C" __global__ void mandelbrot_f64(
                              width, height, max_iterations, write_mask);
 }
 
+struct DsFloat {
+    float hi;
+    float lo;
+};
+
+__device__ __forceinline__ DsFloat ds_add(DsFloat a, DsFloat b) {
+    const float s = a.hi + b.hi;
+    const float v = s - a.hi;
+    const float e = (a.hi - (s - v)) + (b.hi - v) + a.lo + b.lo;
+    const float hi = s + e;
+    return {hi, e - (hi - s)};
+}
+
+__device__ __forceinline__ DsFloat ds_sub(DsFloat a, DsFloat b) {
+    return ds_add(a, {-b.hi, -b.lo});
+}
+
+__device__ __forceinline__ DsFloat ds_mul(DsFloat a, DsFloat b) {
+    const float p = a.hi * b.hi;
+    float e = __fmaf_rn(a.hi, b.hi, -p);
+    e += a.hi * b.lo + a.lo * b.hi;
+    const float hi = p + e;
+    return {hi, e - (hi - p)};
+}
+
+__device__ __forceinline__ float ds_value(DsFloat a) {
+    return a.hi + a.lo;
+}
+
+extern "C" __global__ void mandelbrot_ds(
+    const float2* r_data,
+    const float2* i_data,
+    const unsigned int* color_map,
+    unsigned char* colors,
+    int* iterations_out,
+    int width,
+    int height,
+    int max_iterations,
+    int write_mask) {
+    const int x = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+    const int y = static_cast<int>(blockIdx.y * blockDim.y + threadIdx.y);
+    if (x >= width || y >= height) {
+        return;
+    }
+    const DsFloat ci{i_data[y].x, i_data[y].y};
+    const DsFloat cr{r_data[x].x, r_data[x].y};
+    const DsFloat y2 = ds_mul(ci, ci);
+    const DsFloat y2_over_4 = ds_mul(y2, DsFloat{0.25F, 0.0F});
+    const DsFloat xq = ds_add(cr, DsFloat{-0.25F, 0.0F});
+    const DsFloat q = ds_add(ds_mul(xq, xq), y2);
+    const bool in_cardioid =
+        ds_value(ds_mul(q, ds_add(q, xq))) <= ds_value(y2_over_4);
+    const DsFloat xp1 = ds_add(cr, DsFloat{1.0F, 0.0F});
+    const bool in_bulb =
+        ds_value(ds_add(ds_mul(xp1, xp1), y2)) <= 0.0625F;
+    int iter = 0;
+    if (in_cardioid || in_bulb) {
+        iter = max_iterations;
+    } else {
+        DsFloat r{0.0F, 0.0F};
+        DsFloat i{0.0F, 0.0F};
+        DsFloat ri{0.0F, 0.0F};
+        DsFloat r2{0.0F, 0.0F};
+        DsFloat i2{0.0F, 0.0F};
+        while (ds_value(ds_add(r2, i2)) < 4.0F && iter < max_iterations) {
+            i = ds_add(ds_mul(DsFloat{2.0F, 0.0F}, ri), ci);
+            r = ds_add(ds_sub(r2, i2), cr);
+            i2 = ds_mul(i, i);
+            r2 = ds_mul(r, r);
+            ri = ds_mul(r, i);
+            ++iter;
+        }
+    }
+    const unsigned int index =
+        static_cast<unsigned int>(y) * static_cast<unsigned int>(width) +
+        static_cast<unsigned int>(x);
+    if ((write_mask & 1) != 0) {
+        iterations_out[index] = iter;
+    }
+    if ((write_mask & 2) != 0) {
+        const unsigned int color = color_map[iter];
+        const unsigned int offset = index * 3U;
+        colors[offset + 0] = static_cast<unsigned char>(color & 0xFFU);
+        colors[offset + 1] = static_cast<unsigned char>((color >> 8U) & 0xFFU);
+        colors[offset + 2] = static_cast<unsigned char>((color >> 16U) & 0xFFU);
+    }
+}
+
 struct BlaEntryGpu {
     int start;
     int length;

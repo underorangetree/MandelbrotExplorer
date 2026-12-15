@@ -577,6 +577,59 @@ void test_auto_series_approximation() {
     CHECK(rebuilt->radius == 3.0 / 1e15);
 }
 
+void test_early_escape_secondary_reference() {
+    // c = 0.26 escapes around iteration 30, while a nearby corner reference
+    // inside the cardioid covers the full 64-iteration budget. The primary
+    // reference therefore ends early and the scalar perturbation fallback must
+    // rebase on the secondary reference instead of trusting the short primary
+    // orbit (or falling back to double coordinates at deep views).
+    constexpr int width = 32;
+    constexpr int height = 32;
+    constexpr int max_iterations = 64;
+    constexpr double zoom = 100.0;
+    const mandelbrot::HighPrecisionCenter center{"0.26", "0"};
+    constexpr std::uint32_t bits = 128;
+    const double delta = 4.0 / static_cast<double>(width) / zoom;
+    const double half = 0.5 * static_cast<double>(width) * delta;
+    const auto set = mandelbrot::compute_reference_orbit_set(
+        center, max_iterations, bits,
+        {{-half, -half}, {half, -half}, {-half, half}, {half, half}});
+    CHECK(set.primary.escaped);
+    CHECK(set.primary.size() <= static_cast<std::size_t>(max_iterations));
+    bool has_covering_secondary = false;
+    for (const auto& secondary : set.secondary) {
+        has_covering_secondary =
+            has_covering_secondary ||
+            secondary.size() > static_cast<std::size_t>(max_iterations);
+    }
+    CHECK(has_covering_secondary);
+
+    auto orbit_set = std::make_shared<mandelbrot::ReferenceOrbitSet>(set);
+    Mandelbrot perturbed(width, height, max_iterations, 1);
+    perturbed.set_reference_orbits(orbit_set);
+    perturbed.set_perturbation_enabled(true);
+    CHECK(perturbed.set_perturbation_kernel("scalar"));
+    perturbed.setView(zoom, std::stod(center.x), std::stod(center.y));
+    const auto actual = render_iterations(perturbed, height);
+
+    int differences = 0;
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            const double offset_real = (col - (width / 2)) * delta;
+            const double offset_imag = (row - (height / 2)) * delta;
+            const int expected = mandelbrot::compute_pixel_iterations(
+                center, offset_real, offset_imag, max_iterations, bits);
+            const int value = actual[static_cast<std::size_t>(row) * width + col];
+            differences += expected != value ? 1 : 0;
+        }
+    }
+    if (differences != 0) {
+        std::fprintf(stderr, "early-escape secondary reference differences: %d\n",
+                     differences);
+    }
+    CHECK(differences == 0);
+}
+
 void test_float64_ulp_diagnostic() {
     Mandelbrot mandelbrot(64, 64, 16, 1);
     mandelbrot.setView(1e6, -0.7436438870371587, 0.13182590420531197);
@@ -602,6 +655,7 @@ auto main() -> int {
     test_perturbation_bla_neon_matches_scalar();
     test_series_approximation_matches_scalar();
     test_auto_series_approximation();
+    test_early_escape_secondary_reference();
     test_float64_ulp_diagnostic();
     std::puts("high precision tests passed");
     return 0;

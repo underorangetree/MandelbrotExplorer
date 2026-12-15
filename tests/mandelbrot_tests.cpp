@@ -142,7 +142,7 @@ void test_command_line_success() {
     CHECK(config.perturbation_threshold_ulps == 4.0); // default
     CHECK(!config.force_direct);
     CHECK(!config.gpu_bla);
-    std::vector<std::string> args = {"prog", "--size", "100x50", "--maxiter", "10", "--fps", "2", "--duration", "3", "-o", "out.mp4", "--kernel", "scalar", "--precision", "float32", "--backend", "gpu", "--threads", "3", "--codec", "h264", "--quality", "80", "--center", "-0.5,0.5", "--start-zoom", "2", "--end-zoom", "1024", "--perturbation-threshold", "8", "--force-direct", "--gpu-bla"};
+    std::vector<std::string> args = {"prog", "--size", "100x50", "--maxiter", "10", "--fps", "2", "--duration", "3", "-o", "out.mp4", "--kernel", "scalar", "--precision", "float32", "--backend", "gpu", "--threads", "3", "--codec", "h264", "--quality", "80", "--center", "-0.5,0.5", "--start-zoom", "2", "--end-zoom", "1024", "--perturbation-threshold", "8", "--force-direct", "--gpu-bla", "--palette", "classic"};
     auto result = parse(args, config);
     CHECK(!result.has_value());
     CHECK(config.kernel == "scalar");
@@ -166,6 +166,27 @@ void test_command_line_success() {
     CHECK(config.perturbation_threshold_ulps == 8.0);
     CHECK(config.force_direct);
     CHECK(config.gpu_bla);
+    CHECK(config.palette == "classic");
+
+    // double-single (and its short alias) is accepted and normalised; palettes
+    // are validated.
+    RenderConfig ds_config;
+    std::vector<std::string> ds_args = {"prog", "--precision", "ds", "--palette", "grayscale"};
+    CHECK(!parse(ds_args, ds_config).has_value());
+    CHECK(ds_config.precision == "double-single");
+    CHECK(ds_config.palette == "grayscale");
+
+    RenderConfig bad_palette;
+    std::vector<std::string> bad_palette_args = {"prog", "--palette", "rainbow"};
+    const auto bad_result = parse(bad_palette_args, bad_palette);
+    CHECK(bad_result.has_value());
+    CHECK(*bad_result == ExitStatus::InvalidArgument);
+
+    RenderConfig bad_precision;
+    std::vector<std::string> bad_precision_args = {"prog", "--precision", "float16"};
+    const auto bad_precision_result = parse(bad_precision_args, bad_precision);
+    CHECK(bad_precision_result.has_value());
+    CHECK(*bad_precision_result == ExitStatus::InvalidArgument);
 }
 
 void test_command_line_high_precision_center_text() {
@@ -276,6 +297,11 @@ void test_command_line_boundaries_accepted() {
         {"prog", "--kernel", "auto"},
         {"prog", "--precision", "float64"},
         {"prog", "--precision", "float32"},
+        {"prog", "--precision", "double-single"},
+        {"prog", "--precision", "ds"},
+        {"prog", "--palette", "blackbody"},
+        {"prog", "--palette", "grayscale"},
+        {"prog", "--palette", "classic"},
         {"prog", "--backend", "cpu"},
         {"prog", "--backend", "gpu"},
         {"prog", "--backend", "vulkan"},
@@ -953,6 +979,49 @@ void test_iterations_and_pixel_order() {
     CHECK(swapped);
 }
 
+void test_palettes_and_cpu_double_single() {
+    constexpr int width = 32;
+    constexpr int height = 32;
+    Mandelbrot mandelbrot(width, height, 64);
+    mandelbrot.setView(1.0, 0.0, 0.0);
+    mandelbrot.set_pixel_order(Mandelbrot::PixelOrder::Rgb);
+
+    std::vector<std::uint8_t> blackbody(static_cast<std::size_t>(width) * height * 3);
+    mandelbrot.generate_frame({.bgr=blackbody.data(), .bgr_stride=width * 3});
+    CHECK(mandelbrot.palette() == Mandelbrot::Palette::BlackBody);
+
+    mandelbrot.set_palette(Mandelbrot::Palette::Grayscale);
+    std::vector<std::uint8_t> grayscale(blackbody.size());
+    mandelbrot.generate_frame({.bgr=grayscale.data(), .bgr_stride=width * 3});
+    bool is_gray = true;
+    for (std::size_t index = 0; index < grayscale.size(); index += 3) {
+        is_gray = is_gray && grayscale[index] == grayscale[index + 1] &&
+                  grayscale[index] == grayscale[index + 2];
+    }
+    CHECK(is_gray);
+    CHECK(grayscale != blackbody);
+
+    mandelbrot.set_palette(Mandelbrot::Palette::Classic);
+    std::vector<std::uint8_t> classic(blackbody.size());
+    mandelbrot.generate_frame({.bgr=classic.data(), .bgr_stride=width * 3});
+    CHECK(classic != grayscale);
+    CHECK(classic != blackbody);
+
+    // CPU double-single falls back to the float64 kernels (higher precision);
+    // the GPU backend is the actual float-float path.
+    Mandelbrot f64(width, height, 64, 1);
+    Mandelbrot ds(width, height, 64, 1);
+    f64.setView(1e9, -0.7436438870371587, 0.13182590420531197);
+    ds.set_precision(Mandelbrot::Precision::DoubleSingle);
+    ds.setView(1e9, -0.7436438870371587, 0.13182590420531197);
+    std::vector<std::int32_t> f64_iterations(static_cast<std::size_t>(width) * height);
+    std::vector<std::int32_t> ds_iterations(static_cast<std::size_t>(width) * height);
+    const std::size_t stride = static_cast<std::size_t>(width) * sizeof(std::int32_t);
+    f64.generate_frame({.iterations=f64_iterations.data(), .iterations_stride=stride});
+    ds.generate_frame({.iterations=ds_iterations.data(), .iterations_stride=stride});
+    CHECK(ds_iterations == f64_iterations);
+}
+
 // Every accepted codec name maps to the expected fourcc; unknown names are
 // rejected by video_codec_known() before the writer is touched, and the fourcc
 // fallback stays mp4v.
@@ -1187,6 +1256,7 @@ auto main() -> int {
     test_multi_reference_glitch_rebase();
     test_generate_into();
     test_iterations_and_pixel_order();
+    test_palettes_and_cpu_double_single();
     test_video_codec_mapping();
     test_generate_frame_validation();
     test_cancellation();

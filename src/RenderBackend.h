@@ -14,6 +14,7 @@ struct FrameJob {
     int height = 0;
     int max_iterations = 0;
     bool float32 = false;   // coordinates below are float instead of double
+    bool double_single = false; // GPU double-single direct path (r_data/i_data are double)
     const void* r_data = nullptr;
     const void* i_data = nullptr;
     const std::array<std::uint8_t, 3>* color_map = nullptr;

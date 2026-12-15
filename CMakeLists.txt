@@ -43,6 +43,7 @@ add_library(mandelbrot_explorer_core STATIC
     src/MandelbrotKernel_scalar.cpp
     src/MandelbrotPerturbation.cpp
     src/RenderBackend.h
+    src/RenderSettings.h
     src/ReferenceOrbit.h
     src/ThreadPool.cpp
     src/ThreadPool.h
@@ -477,6 +478,18 @@ if(BUILD_TESTING)
 
         add_test(NAME cli_float32 COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --precision float32 -o ctest_float32.mp4)
         set_tests_properties(cli_float32 PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+            SKIP_RETURN_CODE 3
+            ENVIRONMENT "COLUMNS=10")
+
+        add_test(NAME cli_double_single COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --precision double-single -o ctest_double_single.mp4)
+        set_tests_properties(cli_double_single PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+            SKIP_RETURN_CODE 3
+            ENVIRONMENT "COLUMNS=10")
+
+        add_test(NAME cli_palette COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --palette grayscale --backend cpu -o ctest_palette.mp4)
+        set_tests_properties(cli_palette PROPERTIES
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
             SKIP_RETURN_CODE 3
             ENVIRONMENT "COLUMNS=10")

@@ -214,6 +214,7 @@ struct CudaBackend::Impl {
     CUmodule module = nullptr;
     CUfunction function_f32 = nullptr;
     CUfunction function_f64 = nullptr;
+    CUfunction function_ds = nullptr;
     CUfunction function_bla = nullptr;
 
     std::array<CUdeviceptr, buffer_count> buffers{};
@@ -232,12 +233,15 @@ struct CudaBackend::Impl {
     std::size_t iteration_size = 0;
     std::size_t color_map_size = 0;
     std::vector<std::uint32_t> packed_color_map;
+    std::vector<float> ds_real;
+    std::vector<float> ds_imag;
     std::vector<std::uint8_t> readback;
 
     bool resources_ready = false;
     int resource_width = 0;
     int resource_height = 0;
     int resource_max_iterations = 0;
+    bool resource_float32 = false;
 
     CUdeviceptr bla_orbit_real = 0;
     CUdeviceptr bla_orbit_imag = 0;
@@ -403,6 +407,8 @@ struct CudaBackend::Impl {
                    "cuModuleGetFunction(mandelbrot_f32)") ||
             !check(api.module_get_function(&function_f64, module, "mandelbrot_f64"),
                    "cuModuleGetFunction(mandelbrot_f64)") ||
+            !check(api.module_get_function(&function_ds, module, "mandelbrot_ds"),
+                   "cuModuleGetFunction(mandelbrot_ds)") ||
             !check(api.module_get_function(&function_bla, module, "mandelbrot_bla_f64"),
                    "cuModuleGetFunction(mandelbrot_bla_f64)")) {
             return false;
@@ -491,7 +497,8 @@ struct CudaBackend::Impl {
 
     auto ensure_resources(const FrameJob& job) -> bool {
         if (resources_ready && resource_width == job.width && resource_height >= job.height &&
-            resource_max_iterations == job.max_iterations) {
+            resource_max_iterations == job.max_iterations &&
+            resource_float32 == job.float32) {
             return true;
         }
         if (context == nullptr) {
@@ -504,6 +511,7 @@ struct CudaBackend::Impl {
         resource_width = job.width;
         resource_height = job.height;
         resource_max_iterations = job.max_iterations;
+        resource_float32 = job.float32;
 
         const std::size_t width = static_cast<std::size_t>(job.width);
         const std::size_t height = static_cast<std::size_t>(job.height);
@@ -511,8 +519,9 @@ struct CudaBackend::Impl {
         if (pixels > std::numeric_limits<std::size_t>::max() / 4) {
             return set_error("frame is too large for CUDA buffers");
         }
-        r_size = width * sizeof(double);
-        i_size = height * sizeof(double);
+        const std::size_t coordinate_size = job.float32 ? sizeof(float) : sizeof(double);
+        r_size = width * coordinate_size;
+        i_size = height * coordinate_size;
         color_size = pixels * 3;
         iteration_size = pixels * 4;
         color_map_size = (static_cast<std::size_t>(job.max_iterations) + 1) * 4;
@@ -541,12 +550,35 @@ struct CudaBackend::Impl {
 
     auto upload(const FrameJob& job) -> bool {
         const std::size_t coordinate_size = job.float32 ? sizeof(float) : sizeof(double);
-        if (!check(api.memcpy_h_to_d(r_buffer, job.r_data,
-                                     static_cast<std::size_t>(job.width) * coordinate_size),
-                   "cuMemcpyHtoD(r_data)") ||
-            !check(api.memcpy_h_to_d(i_buffer, job.i_data,
-                                     static_cast<std::size_t>(job.height) * coordinate_size),
-                   "cuMemcpyHtoD(i_data)")) {
+        if (job.double_single) {
+            const auto* const r_data = static_cast<const double*>(job.r_data);
+            const auto* const i_data = static_cast<const double*>(job.i_data);
+            ds_real.resize(static_cast<std::size_t>(job.width) * 2);
+            ds_imag.resize(static_cast<std::size_t>(job.height) * 2);
+            for (int index = 0; index < job.width; ++index) {
+                const float hi = static_cast<float>(r_data[index]);
+                ds_real[static_cast<std::size_t>(index) * 2] = hi;
+                ds_real[static_cast<std::size_t>(index) * 2 + 1] =
+                    static_cast<float>(r_data[index] - static_cast<double>(hi));
+            }
+            for (int index = 0; index < job.height; ++index) {
+                const float hi = static_cast<float>(i_data[index]);
+                ds_imag[static_cast<std::size_t>(index) * 2] = hi;
+                ds_imag[static_cast<std::size_t>(index) * 2 + 1] =
+                    static_cast<float>(i_data[index] - static_cast<double>(hi));
+            }
+            if (!check(api.memcpy_h_to_d(r_buffer, ds_real.data(), r_size),
+                       "cuMemcpyHtoD(r_data DS)") ||
+                !check(api.memcpy_h_to_d(i_buffer, ds_imag.data(), i_size),
+                       "cuMemcpyHtoD(i_data DS)")) {
+                return false;
+            }
+        } else if (!check(api.memcpy_h_to_d(r_buffer, job.r_data,
+                                            static_cast<std::size_t>(job.width) * coordinate_size),
+                          "cuMemcpyHtoD(r_data)") ||
+                   !check(api.memcpy_h_to_d(i_buffer, job.i_data,
+                                            static_cast<std::size_t>(job.height) * coordinate_size),
+                          "cuMemcpyHtoD(i_data)")) {
             return false;
         }
         packed_color_map.resize(static_cast<std::size_t>(job.max_iterations) + 1);
@@ -891,7 +923,9 @@ struct CudaBackend::Impl {
         int write_mask = (job.iterations != nullptr ? 1 : 0) | (job.color != nullptr ? 2 : 0);
         void* arguments[] = {&r, &i, &color_map, &colors, &iterations,
                              &width, &height, &max_iterations, &write_mask};
-        const CUfunction function = job.float32 ? function_f32 : function_f64;
+        const CUfunction function = job.float32
+            ? function_f32
+            : (job.double_single ? function_ds : function_f64);
         const unsigned int grid_x = (static_cast<unsigned int>(job.width) + workgroup_size - 1) / workgroup_size;
         const unsigned int grid_y = (static_cast<unsigned int>(job.height) + workgroup_size - 1) / workgroup_size;
         if (!check(api.launch_kernel(function, grid_x, grid_y, 1, workgroup_size, workgroup_size, 1,

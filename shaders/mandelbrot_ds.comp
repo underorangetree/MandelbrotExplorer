@@ -1,0 +1,110 @@
+#version 460
+#extension GL_EXT_shader_8bit_storage : require
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer RData { vec2 r_data[]; };
+layout(set = 0, binding = 1) readonly buffer IData { vec2 i_data[]; };
+layout(set = 0, binding = 2) writeonly buffer Colors { uint8_t colors[]; };
+layout(set = 0, binding = 3) writeonly buffer Iterations { int iterations[]; };
+layout(set = 0, binding = 4) readonly buffer ColorMap { uint color_map[]; };
+
+layout(push_constant) uniform Push {
+    uint width;
+    uint height;
+    uint max_iterations;
+    uint write_mask;
+} pc;
+
+struct DS {
+    float hi;
+    float lo;
+};
+
+// The error-free transformations need exact rounding and no contraction or
+// reassociation; without `precise` the shader compiler is allowed to rewrite
+// the correction terms away.
+DS ds_add(DS a, DS b) {
+    precise float s = a.hi + b.hi;
+    precise float v = s - a.hi;
+    precise float e = (a.hi - (s - v)) + (b.hi - v) + a.lo + b.lo;
+    precise float hi = s + e;
+    precise float lo = e - (hi - s);
+    return DS(hi, lo);
+}
+
+DS ds_sub(DS a, DS b) {
+    return ds_add(a, DS(-b.hi, -b.lo));
+}
+
+DS ds_mul(DS a, DS b) {
+    // Dekker/Veltkamp two-product: avoids relying on the shader compiler's
+    // fma() lowering, which some Vulkan implementations do not keep exact.
+    precise float p = a.hi * b.hi;
+    precise float ca = 4097.0 * a.hi;
+    precise float a_hi = ca - (ca - a.hi);
+    precise float a_lo = a.hi - a_hi;
+    precise float cb = 4097.0 * b.hi;
+    precise float b_hi = cb - (cb - b.hi);
+    precise float b_lo = b.hi - b_hi;
+    precise float e = (a_hi * b_hi) - p;
+    e = e + ((a_hi * b_lo) + (a_lo * b_hi));
+    e = e + (a_lo * b_lo);
+    e = e + ((a.hi * b.lo) + (a.lo * b.hi));
+    precise float hi = p + e;
+    precise float lo = e - (hi - p);
+    return DS(hi, lo);
+}
+
+float ds_value(DS a) {
+    return a.hi + a.lo;
+}
+
+void main() {
+    const uint x = gl_GlobalInvocationID.x;
+    const uint y = gl_GlobalInvocationID.y;
+    if (x >= pc.width || y >= pc.height) {
+        return;
+    }
+
+    const DS ci = DS(i_data[y].x, i_data[y].y);
+    const DS cr = DS(r_data[x].x, r_data[x].y);
+    const DS y2 = ds_mul(ci, ci);
+    const DS y2_over_4 = ds_mul(y2, DS(0.25, 0.0));
+    const DS xq = ds_add(cr, DS(-0.25, 0.0));
+    const DS q = ds_add(ds_mul(xq, xq), y2);
+    const bool in_cardioid = ds_value(ds_mul(q, ds_add(q, xq))) <= ds_value(y2_over_4);
+    const DS xp1 = ds_add(cr, DS(1.0, 0.0));
+    const bool in_bulb = ds_value(ds_add(ds_mul(xp1, xp1), y2)) <= 0.0625;
+
+    int iter = 0;
+    if (in_cardioid || in_bulb) {
+        iter = int(pc.max_iterations);
+    } else {
+        DS r = DS(0.0, 0.0);
+        DS i = DS(0.0, 0.0);
+        DS ri = DS(0.0, 0.0);
+        DS r2 = DS(0.0, 0.0);
+        DS i2 = DS(0.0, 0.0);
+        while (ds_value(ds_add(r2, i2)) < 4.0 && iter < int(pc.max_iterations)) {
+            i = ds_add(ds_mul(DS(2.0, 0.0), ri), ci);
+            r = ds_add(ds_sub(r2, i2), cr);
+            i2 = ds_mul(i, i);
+            r2 = ds_mul(r, r);
+            ri = ds_mul(r, i);
+            ++iter;
+        }
+    }
+
+    const uint index = y * pc.width + x;
+    if ((pc.write_mask & 1u) != 0u) {
+        iterations[index] = iter;
+    }
+    if ((pc.write_mask & 2u) != 0u) {
+        const uint color = color_map[iter];
+        const uint offset = index * 3u;
+        colors[offset + 0u] = uint8_t(color & 0xFFu);
+        colors[offset + 1u] = uint8_t((color >> 8u) & 0xFFu);
+        colors[offset + 2u] = uint8_t((color >> 16u) & 0xFFu);
+    }
+}

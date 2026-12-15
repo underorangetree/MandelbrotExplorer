@@ -105,6 +105,14 @@ void render_row_perturbation_scalar(const PerturbationRowContext& context) {
         const double delta_real =
             context.center_low_real + ((col - (context.width / 2)) * context.delta);
         const double delta_imag = row_offset;
+        if (orbit_points <= context.max_iterations) {
+            const int rebased =
+                resolve_glitch_with_secondary_orbits(context, delta_real, delta_imag);
+            if (rebased >= 0) {
+                write_pixel(context, col, rebased);
+                continue;
+            }
+        }
         double dzr = 0.0;
         double dzi = 0.0;
         int iter = 0;

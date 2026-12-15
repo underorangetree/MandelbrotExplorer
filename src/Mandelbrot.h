@@ -24,7 +24,8 @@ public:
     // the only sensible choice for deep zooms; Float32 doubles the SIMD lane
     // count (often 1.3-2x throughput) but the float coordinates lose detail
     // once the view gets deeper than a few thousand times.
-    enum class Precision : std::uint8_t { Float64, Float32 };
+    enum class Precision : std::uint8_t { Float64, Float32, DoubleSingle };
+    enum class Palette : std::uint8_t { BlackBody, Grayscale, Classic };
     // Channel order of the rendered color frames. Bgr matches OpenCV/FFmpeg,
     // Rgb matches numpy/PIL conventions.
     enum class PixelOrder : std::uint8_t { Bgr, Rgb };
@@ -64,6 +65,7 @@ private:
     std::size_t iteration_step_ = 0;
     std::atomic<bool> cancel_requested_{false};
     PixelOrder pixel_order_ = PixelOrder::Bgr;
+    Palette palette_ = Palette::BlackBody;
     Precision precision_ = Precision::Float64;
     RowKernel kernel_ = nullptr;
     RowKernelF kernel_f32_ = nullptr;
@@ -138,6 +140,15 @@ public:
     // Float64; Float32 is faster but is not suitable for deep zooms.
     void set_precision(Precision precision) { precision_ = precision; }
     [[nodiscard]] auto precision() const -> Precision { return precision_; }
+    // Rebuilds the color map with a built-in palette; affects subsequent renders.
+    void set_palette(Palette palette) {
+        if (palette_ == palette) {
+            return;
+        }
+        palette_ = palette;
+        rebuild_color_map();
+    }
+    [[nodiscard]] auto palette() const -> Palette { return palette_; }
     // Installs a high-precision reference orbit for perturbation rendering.
     // The orbit is immutable plain double data, so the core stays independent
     // of Boost/MPFR. Pass nullptr to clear it and disable perturbation.
