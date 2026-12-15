@@ -13,8 +13,8 @@ wheel 与现有 CI 不受影响。
   仍为 CPU-only），release 应用包带 Vulkan（macOS 经 MoltenVK）。
 - 下一步进入里程碑 B（0.8）：double-single、扰动理论/系列近似、渐进细化、CPU 预览与 GPU
   实时渲染。高精度中心、`mpfr_float` 完整中心参考轨道（高精度偏移突破 1e30）、AVX2/标量
-  扰动、BLA 跳块、glitch 检测、CPU 多参考 rebasing、独立多项式 SA（AVX2/AVX-512/NEON
-  与 Vulkan/CUDA GPU）及 GPU BLA/SA 自动策略已落地，下一步是 GPU 多参考/提前逃逸回退、
+  扰动、BLA 跳块、glitch 检测、CPU+GPU 多参考 rebasing、独立多项式 SA（AVX2/AVX-512/NEON
+  与 Vulkan/CUDA GPU）及 GPU BLA/SA 自动策略已落地，下一步是提前逃逸回退、
   double-single GPU 路径和预览/实时渲染。
 - CPU 提供 float32 内层计算选项（`--precision float32`），全部架构内核都有 float32 入口；
   CLI 默认 `--backend auto`（优先 CUDA/Vulkan，失败或 FP64 过慢时回退 CPU），C ABI/Python
@@ -62,14 +62,15 @@ wheel 与现有 CI 不受影响。
       AVX-512 八路 opt-in、NEON 两路）：长参考轨道/长迭代视角自动启用；默认中心 `1e16`、
       `maxiter=1000` 时约 0.41 ms，比 direct f64 快约 20×；AVX2 BLA 比标量 BLA 快约
       6.4–8.1 倍，测试视角迭代数一致
-- [x] glitch 检测（`|Z+z|^2 < 1e-8 |Z|^2`）与 CPU 多参考 rebasing：主参考 + 4 个视口
-      辅参考，标量 BLA 对 glitch 像素从 `iter=0` 重算，全部失败才回退直接 double
+- [x] glitch 检测（`|Z+z|^2 < 1e-8 |Z|^2`）与 CPU+GPU 多参考 rebasing：主参考 + 4 个视口
+      辅参考，标量 BLA 与 Vulkan/CUDA GPU（扁平化点/元数据缓冲）对 glitch 像素从 `iter=0`
+      重算，全部失败才回退直接 double
 - [x] 多项式级数近似（SA）：`SeriesApproximation` 构建器 + 标量/AVX2/AVX-512/NEON
       与 Vulkan/CUDA GPU BLA 接入；自动选择 4..8 项和最大有效 skip，按视角 `c_max`
       重建/缓存，CLI 默认启用（`MB_SERIES_APPROX=0` 关闭）；默认中心 `1e16`、
       `maxiter=2000` 时比 AVX2 BLA 快约 2×，周期 3 `maxiter=10000` 自动 4 项约 0.52 ms
 - [x] SA 的 SIMD/GPU/自动策略与 GPU BLA/SA 自动选择（`GpuPolicy.h` / `MB_GPU_BLA`）
-- [ ] GPU 侧多参考/提前逃逸回退、独立多项式后续完善
+- [ ] 提前逃逸回退、独立多项式后续完善
 - [x] Vulkan GPU BLA：参考轨道/BLA 表上传、`mandelbrot_bla.comp`、`render_perturbation()`；
       lavapipe 下与 CPU 标量 BLA 逐像素一致（含行带）
 - [x] CUDA GPU BLA：`mandelbrot_bla_f64`、PTX 嵌入、驱动 API 缓冲；RTX 5060 下与 CPU
@@ -79,7 +80,7 @@ wheel 与现有 CI 不受影响。
 - [x] 高精度偏移：参考轨道围绕完整高精度中心计算并存储 double，像素只加视口偏移；
       `high_precision_tests` 覆盖 `1e35` Misiurewicz 边界逐像素 MPFR 对比（`strategy_benchmark`
       在 `1e45` 边界同样一致），突破原 `1e30` 中心残余限制
-- [ ] 扰动完善：GPU 多参考/提前逃逸回退；FP64 较快 GPU 上的更多视角/8K 基准
+- [ ] 扰动完善：提前逃逸回退；FP64 较快 GPU 上的更多视角/8K 基准
 - [ ] 渐进细化渲染路径：低分辨率草稿 → 逐级细化，支持随时取消/更换视角（复用现有取消机制）
 - [ ] CPU 预览：窗口内观看缩放动画，可暂停/继续/跳转
 - [ ] GPU 实时渲染：交互帧率下的平移/缩放（受精度限制的深度上限；超出时提示或切 CPU 精细渲染）
@@ -118,7 +119,7 @@ wheel 与现有 CI 不受影响。
 - [x] 高精度中心输入、`mpfr_float` 参考轨道与 SIMD BLA 扰动路径可复现（`high_precision` 测试）
 - [x] BLA 表与 glitch 检测接入（默认长迭代视角），相对 MPFR 边界视角 serious=0
 - [x] 独立多项式 SA（SIMD/GPU/自动项数与 skip）、GPU BLA/SA 自动策略
-- [x] CPU 多参考 rebasing（主参考 + 4 辅参考；GPU 侧后续）
+- [x] CPU+GPU 多参考 rebasing（主参考 + 4 辅参考；Vulkan/CUDA 上传并在内核重算）
 - [ ] double-single GPU 一致性/精度测试
 - [ ] 渐进细化、CPU 预览与 GPU 实时渲染可取消/切换视角，并在真实 GPU 上完成人工验收
 - [ ] 全平台 CI 绿灯后打 `v0.8.0` tag，复用现有 wheel + GPU 应用包 + Release/PyPI 流程

@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 #include <vulkan/vulkan.h>
+#include "SecondaryReferenceGpu.h"
 #include "SeriesApproximationGpu.h"
 #include "VulkanShaderData.h"
 
@@ -44,7 +45,7 @@ auto vk_result_name(VkResult result) -> const char* {
 constexpr std::uint32_t workgroup_size = 16;
 constexpr int buffer_count = 5;
 enum BufferIndex : int { r_buffer_index, i_buffer_index, color_buffer_index, iteration_buffer_index, color_map_buffer_index };
-constexpr int bla_buffer_count = 8;
+constexpr int bla_buffer_count = 10;
 enum BlaBufferIndex : int {
     bla_orbit_real_index,
     bla_orbit_imag_index,
@@ -53,7 +54,9 @@ enum BlaBufferIndex : int {
     bla_color_map_index,
     bla_entries_index,
     bla_offsets_index,
-    bla_sa_index
+    bla_sa_index,
+    bla_secondary_points_index,
+    bla_secondary_infos_index
 };
 constexpr const char* portability_subset_extension = "VK_KHR_portability_subset";
 
@@ -89,11 +92,33 @@ struct BlaPushConstants {
     std::uint32_t first_row;
     std::uint32_t entry_count;
     std::uint32_t frame_height;
+    std::uint32_t secondary_count;
     double center_low_real;
     double center_low_imag;
     double delta;
     double glitch_g;
 };
+
+static_assert(sizeof(BlaPushConstants) == 72,
+              "BlaPushConstants layout must match mandelbrot_bla.comp");
+
+auto secondary_reference_totals(const PerturbationFrameJob& job, std::size_t& total_points) -> bool {
+    if (job.secondary_orbit_count < 0) {
+        return false;
+    }
+    if (job.secondary_orbit_count > 0 && job.secondary_orbits == nullptr) {
+        return false;
+    }
+    total_points = 0;
+    for (int index = 0; index < job.secondary_orbit_count; ++index) {
+        const mandelbrot::SecondaryReferenceOrbit& orbit = job.secondary_orbits[index];
+        if (orbit.real.size() != orbit.imag.size()) {
+            return false;
+        }
+        total_points += orbit.size();
+    }
+    return true;
+}
 
 } // namespace
 
@@ -136,6 +161,8 @@ struct VulkanBackend::Impl {
     VkDeviceSize bla_color_map_size = 0;
     VkDeviceSize bla_entries_size = 0;
     VkDeviceSize bla_offsets_size = 0;
+    VkDeviceSize bla_secondary_points_size = 0;
+    VkDeviceSize bla_secondary_infos_size = 0;
     std::vector<std::uint8_t> bla_readback;
     bool bla_resources_ready = false;
     int bla_width = 0;
@@ -143,6 +170,8 @@ struct VulkanBackend::Impl {
     int bla_max_iterations = 0;
     int bla_reference_points = 0;
     int bla_entry_count = 0;
+    int bla_secondary_count = 0;
+    std::size_t bla_secondary_total_points = 0;
 
     std::array<VkBuffer, buffer_count> buffers{};
     std::array<VkDeviceMemory, buffer_count> memories{};
@@ -694,6 +723,10 @@ struct VulkanBackend::Impl {
         bla_color_map_size = 0;
         bla_entries_size = 0;
         bla_offsets_size = 0;
+        bla_secondary_points_size = 0;
+        bla_secondary_infos_size = 0;
+        bla_secondary_count = 0;
+        bla_secondary_total_points = 0;
         bla_resources_ready = false;
     }
 
@@ -850,10 +883,16 @@ struct VulkanBackend::Impl {
             job.entry_offsets == nullptr || job.color_map == nullptr) {
             return set_error("invalid BLA frame job");
         }
+        std::size_t secondary_total_points = 0;
+        if (!secondary_reference_totals(job, secondary_total_points)) {
+            return set_error("invalid BLA secondary reference data");
+        }
         if (bla_resources_ready && bla_width == job.width && bla_height == job.frame_height &&
             bla_max_iterations == job.max_iterations &&
             bla_reference_points == job.reference_points &&
-            bla_entry_count == job.entry_count) {
+            bla_entry_count == job.entry_count &&
+            bla_secondary_count == job.secondary_orbit_count &&
+            bla_secondary_total_points == secondary_total_points) {
             return true;
         }
         vkDeviceWaitIdle(device);
@@ -863,6 +902,8 @@ struct VulkanBackend::Impl {
         bla_max_iterations = job.max_iterations;
         bla_reference_points = job.reference_points;
         bla_entry_count = job.entry_count;
+        bla_secondary_count = job.secondary_orbit_count;
+        bla_secondary_total_points = secondary_total_points;
 
         const VkDeviceSize width = static_cast<VkDeviceSize>(job.width);
         const VkDeviceSize height = static_cast<VkDeviceSize>(job.frame_height);
@@ -878,12 +919,19 @@ struct VulkanBackend::Impl {
         bla_entries_size = static_cast<VkDeviceSize>(job.entry_count) * sizeof(mandelbrot::BlaEntry);
         bla_offsets_size = (static_cast<VkDeviceSize>(job.reference_points) + 1) * sizeof(std::int32_t);
         const VkDeviceSize bla_sa_size = sizeof(mandelbrot::SeriesApproximationGpu);
+        bla_secondary_points_size =
+            static_cast<VkDeviceSize>(std::max<std::size_t>(secondary_total_points, 1)) *
+            sizeof(mandelbrot::SecondaryReferencePointGpu);
+        bla_secondary_infos_size =
+            static_cast<VkDeviceSize>(std::max(job.secondary_orbit_count, 1)) *
+            sizeof(mandelbrot::SecondaryReferenceInfoGpu);
 
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(physical_device, &properties);
         const VkDeviceSize input_sizes[bla_buffer_count] = {
             bla_orbit_real_size, bla_orbit_imag_size, bla_color_size, bla_iteration_size,
-            bla_color_map_size, bla_entries_size, bla_offsets_size, bla_sa_size
+            bla_color_map_size, bla_entries_size, bla_offsets_size, bla_sa_size,
+            bla_secondary_points_size, bla_secondary_infos_size
         };
         for (VkDeviceSize size : input_sizes) {
             if (size > properties.limits.maxStorageBufferRange) {
@@ -897,7 +945,7 @@ struct VulkanBackend::Impl {
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
         const VkBufferUsageFlags usages[bla_buffer_count] = {
             input_usage, input_usage, output_usage, output_usage, input_usage,
-            input_usage, input_usage, input_usage
+            input_usage, input_usage, input_usage, input_usage, input_usage
         };
         for (int index = 0; index < bla_buffer_count; ++index) {
             void* unused_mapping = nullptr;
@@ -913,7 +961,8 @@ struct VulkanBackend::Impl {
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
         const VkDeviceSize upload_size =
             bla_orbit_real_size + bla_orbit_imag_size + bla_color_map_size +
-            bla_entries_size + bla_offsets_size + bla_sa_size;
+            bla_entries_size + bla_offsets_size + bla_sa_size +
+            bla_secondary_points_size + bla_secondary_infos_size;
         if (upload_size > std::numeric_limits<VkDeviceSize>::max() - bla_color_size ||
             !create_buffer(upload_size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, staging_memory, true,
                            bla_upload_staging, bla_upload_staging_memory, bla_upload_mapped) ||
@@ -978,6 +1027,32 @@ struct VulkanBackend::Impl {
             }
         }
         std::memcpy(base + offset, &sa, sizeof(sa));
+        offset += sizeof(sa);
+
+        std::vector<mandelbrot::SecondaryReferencePointGpu> points(
+            std::max<std::size_t>(static_cast<std::size_t>(bla_secondary_total_points), 1));
+        std::vector<mandelbrot::SecondaryReferenceInfoGpu> infos(
+            static_cast<std::size_t>(std::max(bla_secondary_count, 1)));
+        std::size_t point_index = 0;
+        for (int index = 0; index < bla_secondary_count; ++index) {
+            const mandelbrot::SecondaryReferenceOrbit& orbit = job.secondary_orbits[index];
+            infos[static_cast<std::size_t>(index)].offset_real = orbit.offset_real;
+            infos[static_cast<std::size_t>(index)].offset_imag = orbit.offset_imag;
+            infos[static_cast<std::size_t>(index)].base = static_cast<int>(point_index);
+            infos[static_cast<std::size_t>(index)].points = static_cast<int>(orbit.size());
+            for (std::size_t point = 0; point < orbit.size(); ++point) {
+                points[point_index] = {
+                    .real = orbit.real[point],
+                    .imag = orbit.imag[point],
+                };
+                ++point_index;
+            }
+        }
+        std::memcpy(base + offset, points.data(),
+                    static_cast<std::size_t>(bla_secondary_points_size));
+        offset += bla_secondary_points_size;
+        std::memcpy(base + offset, infos.data(),
+                    static_cast<std::size_t>(bla_secondary_infos_size));
     }
 
     auto copy_bla_outputs(const PerturbationFrameJob& job, VkDeviceSize band_color_size) -> void {
@@ -1074,6 +1149,12 @@ struct VulkanBackend::Impl {
         upload_offset += bla_offsets_size;
         copy_buffer(bla_upload_staging, bla_buffers[bla_sa_index], upload_offset, 0,
                     sizeof(mandelbrot::SeriesApproximationGpu));
+        upload_offset += sizeof(mandelbrot::SeriesApproximationGpu);
+        copy_buffer(bla_upload_staging, bla_buffers[bla_secondary_points_index], upload_offset,
+                    0, bla_secondary_points_size);
+        upload_offset += bla_secondary_points_size;
+        copy_buffer(bla_upload_staging, bla_buffers[bla_secondary_infos_index], upload_offset,
+                    0, bla_secondary_infos_size);
 
         VkMemoryBarrier upload_barrier{};
         upload_barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
@@ -1097,6 +1178,7 @@ struct VulkanBackend::Impl {
             static_cast<std::uint32_t>(job.first_row),
             static_cast<std::uint32_t>(job.entry_count),
             static_cast<std::uint32_t>(job.frame_height),
+            static_cast<std::uint32_t>(job.secondary_orbit_count),
             job.center_low_real,
             job.center_low_imag,
             job.delta,

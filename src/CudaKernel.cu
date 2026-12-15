@@ -1,4 +1,5 @@
 #include <cuda_runtime.h>
+#include "SecondaryReferenceGpu.h"
 #include "SeriesApproximationGpu.h"
 
 namespace {
@@ -126,6 +127,57 @@ __device__ __forceinline__ void bla_direct_finish(
     }
 }
 
+__device__ __forceinline__ int run_secondary_reference(
+    const mandelbrot::SecondaryReferencePointGpu* points,
+    const mandelbrot::SecondaryReferenceInfoGpu* infos,
+    int index,
+    double dc_real,
+    double dc_imag,
+    int max_iterations,
+    double glitch_g) {
+    const mandelbrot::SecondaryReferenceInfoGpu info = infos[index];
+    if (info.points <= max_iterations) {
+        return -1;
+    }
+    double dzr = 0.0;
+    double dzi = 0.0;
+    int iter = 0;
+    while (iter < max_iterations) {
+        const mandelbrot::SecondaryReferencePointGpu point = points[info.base + iter];
+        const double zr = point.real + dzr;
+        const double zi = point.imag + dzi;
+        const double magnitude =
+            __dadd_rn(__dmul_rn(zr, zr), __dmul_rn(zi, zi));
+        if (magnitude >= 4.0) {
+            break;
+        }
+        if (iter > 0) {
+            const double ref_magnitude =
+                __dadd_rn(__dmul_rn(point.real, point.real),
+                          __dmul_rn(point.imag, point.imag));
+            if (magnitude < glitch_g * ref_magnitude) {
+                return -1;
+            }
+        }
+        if (iter + 1 >= info.points) {
+            return -1;
+        }
+        const double two_zr = 2.0 * point.real;
+        const double two_zi = 2.0 * point.imag;
+        double next_r = __fma_rn(two_zr, dzr, dc_real);
+        next_r = __fma_rn(-two_zi, dzi, next_r);
+        next_r = __fma_rn(dzr, dzr, next_r);
+        next_r = __fma_rn(-dzi, dzi, next_r);
+        double next_i = __fma_rn(two_zr, dzi, dc_imag);
+        next_i = __fma_rn(two_zi, dzr, next_i);
+        next_i = __fma_rn(2.0 * dzr, dzi, next_i);
+        dzr = next_r;
+        dzi = next_i;
+        ++iter;
+    }
+    return iter;
+}
+
 // Per-pixel BLA perturbation. Each thread resolves its own block sequence, so
 // neighboring pixels may diverge; glitched pixels finish with direct double
 // iteration. This mirrors the CPU scalar BLA kernel.
@@ -143,6 +195,9 @@ extern "C" __global__ void mandelbrot_bla_f64(
     int first_row,
     int max_iterations,
     int reference_points,
+    const mandelbrot::SecondaryReferencePointGpu* secondary_points,
+    const mandelbrot::SecondaryReferenceInfoGpu* secondary_infos,
+    int secondary_count,
     double center_low_real,
     double center_low_imag,
     double delta,
@@ -211,6 +266,21 @@ extern "C" __global__ void mandelbrot_bla_f64(
             const double ref_magnitude =
                 __dadd_rn(__dmul_rn(ref_real, ref_real), __dmul_rn(ref_imag, ref_imag));
             if (magnitude < glitch_g * ref_magnitude) {
+                int resolved = -1;
+                for (int index = 0; index < secondary_count; ++index) {
+                    const mandelbrot::SecondaryReferenceInfoGpu info = secondary_infos[index];
+                    resolved = run_secondary_reference(
+                        secondary_points, secondary_infos, index,
+                        dc_real - info.offset_real, dc_imag - info.offset_imag,
+                        max_iterations, glitch_g);
+                    if (resolved >= 0) {
+                        break;
+                    }
+                }
+                if (resolved >= 0) {
+                    iter = resolved;
+                    break;
+                }
                 const double cr = z_real[1] + dc_real;
                 const double ci = z_imag[1] + dc_imag;
                 bla_direct_finish(zr, zi, cr, ci, iter, max_iterations);

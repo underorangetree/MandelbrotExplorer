@@ -352,7 +352,7 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
             backend_->measure_fp64_ratio(), requested_width, height);
     }
     if (use_perturbation && use_gpu_perturbation && backend_ != nullptr &&
-        !perturbation_backend_failed_ && secondary_reference_orbit_count() == 0 &&
+        !perturbation_backend_failed_ &&
         backend_->supports_perturbation() && bla_table_ != nullptr &&
         std::string_view(perturbation_kernel_name_).starts_with("bla") &&
         !reference_orbit_->escaped &&
@@ -376,6 +376,10 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
                 .entry_count = static_cast<int>(bla_table_->entries.size()),
                 .entry_offsets = bla_table_->offsets.data(),
                 .sa = series_approximation_.get(),
+                .secondary_orbits = reference_orbit_set_ != nullptr
+                    ? reference_orbit_set_->secondary.data()
+                    : nullptr,
+                .secondary_orbit_count = secondary_reference_orbit_count(),
                 .delta = delta,
                 .color_map = color_map.data(),
                 .color = targets.bgr != nullptr

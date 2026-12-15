@@ -34,6 +34,7 @@ add_library(mandelbrot_explorer_core STATIC
     src/SeriesApproximation.cpp
     src/SeriesApproximation.h
     src/SeriesApproximationGpu.h
+    src/SecondaryReferenceGpu.h
     src/MandelbrotLimits.h
     src/Mandelbrot.cpp
     src/Mandelbrot.h
@@ -157,6 +158,7 @@ if(MANDELBROT_EXPLORER_WITH_CUDA)
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/CudaKernel.cu"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/CudaKernel.cu"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/SeriesApproximationGpu.h"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/SecondaryReferenceGpu.h"
         COMMENT "Compiling CUDA kernel to PTX")
     add_custom_command(
         OUTPUT "${_mandelbrot_cuda_header}"

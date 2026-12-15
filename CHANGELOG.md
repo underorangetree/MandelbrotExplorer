@@ -46,12 +46,13 @@
   只使用视口内偏移（不再把中心残余 `C_lo` 加到偏移上丢失 `1e30` 以下的像素信息）；
   `high_precision_tests` 新增 `1e35` Misiurewicz 边界逐像素 MPFR 对比，`strategy_benchmark`
   在 `1e45` 边界同样一致；移除 CLI 的 `1e30` 精度警告。中心字符串仍需提供足够十进制位数。
-- BLA 路径新增 glitch 检测（`|Z+z|^2 < 1e-8 |Z|^2`）与 CPU 多参考 rebasing：
+- BLA 路径新增 glitch 检测（`|Z+z|^2 < 1e-8 |Z|^2`）与 CPU+GPU 多参考 rebasing：
   `compute_reference_orbit_set` 生成主参考 + 4 个视口四角辅参考，
-  `Mandelbrot::set_reference_orbits` / `ReferenceOrbitSet` 接入，标量 BLA 对 glitch 像素
-  按辅参考从 `iter=0` 重算，全部失败才回退直接 double；AVX2/AVX-512/NEON 组回退标量处理。
-  CLI 默认启用（`MB_MULTI_REFERENCE=0` 关闭）；GPU BLA 只用主参考，辅参考存在时自动走
-  CPU BLA。GPU 侧多参考/提前逃逸回退与 double-single GPU 路径仍待实现。
+  `Mandelbrot::set_reference_orbits` / `ReferenceOrbitSet` 接入；标量 BLA 与
+  Vulkan/CUDA GPU BLA（绑定 8/9 扁平点/元数据缓冲或 CUDA 设备缓冲）对 glitch 像素按辅参考
+  从 `iter=0` 重算，全部失败才回退直接 double；AVX2/AVX-512/NEON 组回退标量处理。
+  CLI 默认启用（`MB_MULTI_REFERENCE=0` 关闭）；GPU 多参考 glitch 测试在 lavapipe/RTX 5060
+  逐像素通过。参考轨道提前逃逸回退与 double-single GPU 路径仍待实现。
 - `--end-zoom` 上限提高到 `1e300`；极深缩放时 `animation_zoom` 使用 log 空间回退，避免
   `end_zoom / start_zoom` 溢出。
 

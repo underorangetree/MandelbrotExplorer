@@ -10,6 +10,7 @@
 #include "Mandelbrot.h"
 #include "BlaTable.h"
 #include "ReferenceOrbit.h"
+#include "SecondaryReferenceGpu.h"
 #include "SeriesApproximation.h"
 #ifdef MANDELBROT_EXPLORER_WITH_GPU
 #include "VulkanBackend.h"
@@ -110,6 +111,53 @@ auto make_period_two_orbit(int max_iterations)
     return orbit;
 }
 
+auto test_multi_reference_backend(RenderBackend& backend) -> bool {
+    constexpr int width = 64;
+    constexpr int height = 16;
+    constexpr int max_iterations = 4;
+    constexpr double zoom = 2.0;
+    auto orbit_set = std::make_shared<mandelbrot::ReferenceOrbitSet>();
+    orbit_set->primary.real.assign(static_cast<std::size_t>(max_iterations) + 1, 1.0);
+    orbit_set->primary.imag.assign(static_cast<std::size_t>(max_iterations) + 1, 0.0);
+    orbit_set->primary.real[0] = 0.0;
+    // First secondary is too short and must be skipped, exercising the
+    // flattened metadata base index for the second secondary.
+    mandelbrot::SecondaryReferenceOrbit short_secondary;
+    short_secondary.offset_real = 0.0;
+    short_secondary.real.assign(static_cast<std::size_t>(max_iterations), 0.0);
+    short_secondary.imag.assign(static_cast<std::size_t>(max_iterations), 0.0);
+    orbit_set->secondary.push_back(std::move(short_secondary));
+    mandelbrot::SecondaryReferenceOrbit secondary;
+    secondary.offset_real = -1.0;
+    secondary.real.assign(static_cast<std::size_t>(max_iterations) + 1, 2.0);
+    secondary.imag.assign(static_cast<std::size_t>(max_iterations) + 1, 0.0);
+    secondary.real[0] = 0.0;
+    orbit_set->secondary.push_back(std::move(secondary));
+    auto table = mandelbrot::build_bla_table(orbit_set->primary, 0.01, 0.2);
+    CHECK(table != nullptr);
+    CHECK(!table->entries.empty());
+
+    Mandelbrot cpu(width, height, max_iterations, 2);
+    Mandelbrot gpu(width, height, max_iterations, 2);
+    for (Mandelbrot* mandelbrot : {&cpu, &gpu}) {
+        mandelbrot->set_reference_orbits(orbit_set);
+        mandelbrot->set_bla_table(table);
+        mandelbrot->set_perturbation_enabled(true);
+        mandelbrot->setView(zoom, 0.0, 0.0);
+    }
+    CHECK(cpu.set_perturbation_kernel("bla-scalar"));
+    CHECK(gpu.set_perturbation_kernel("bla"));
+    gpu.set_gpu_perturbation_enabled(true);
+    gpu.set_backend(&backend);
+    std::printf("BLA multi-reference glitch rebase:\n");
+    const Frame reference = render(cpu, false, true);
+    const Frame actual = render(gpu, false, true);
+    CHECK(!gpu.perturbation_backend_failed());
+    CHECK(reference.iterations[8 * width] == 1);
+    CHECK(actual.iterations[8 * width] == 1);
+    return compare(reference, actual, cpu.storage_width(), height);
+}
+
 auto test_perturbation_backend(RenderBackend& backend) -> bool {
     if (!backend.supports_perturbation()) {
         std::printf("skipping BLA: backend does not support perturbation\n");
@@ -165,7 +213,7 @@ auto test_perturbation_backend(RenderBackend& backend) -> bool {
         CHECK(!gpu_sa.perturbation_backend_failed());
         CHECK(compare(reference_sa, actual_sa, cpu_sa.storage_width(), height));
     }
-    return true;
+    return test_multi_reference_backend(backend);
 }
 
 auto test_backend(RenderBackend& backend) -> bool {

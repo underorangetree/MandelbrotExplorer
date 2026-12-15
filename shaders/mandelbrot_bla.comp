@@ -32,6 +32,21 @@ struct SaData {
 
 layout(set = 0, binding = 7) readonly buffer SeriesApprox { SaData sa; };
 
+struct SecondaryPoint {
+    double real;
+    double imag;
+};
+
+struct SecondaryInfo {
+    double offset_real;
+    double offset_imag;
+    int base;
+    int points;
+};
+
+layout(set = 0, binding = 8) readonly buffer SecondaryPoints { SecondaryPoint secondary_points[]; };
+layout(set = 0, binding = 9) readonly buffer SecondaryInfos { SecondaryInfo secondary_infos[]; };
+
 layout(push_constant) uniform Push {
     uint width;
     uint height;
@@ -41,11 +56,54 @@ layout(push_constant) uniform Push {
     uint first_row;
     uint entry_count;
     uint frame_height;
+    uint secondary_count;
     double center_low_real;
     double center_low_imag;
     double delta;
     double glitch_g;
 } pc;
+
+int run_with_secondary(int reference_index, double dc_real, double dc_imag,
+                       int max_iterations) {
+    const SecondaryInfo info = secondary_infos[reference_index];
+    if (info.points <= max_iterations) {
+        return -1;
+    }
+    double dzr = 0.0;
+    double dzi = 0.0;
+    int iter = 0;
+    while (iter < max_iterations) {
+        const SecondaryPoint point = secondary_points[info.base + iter];
+        const double zr = point.real + dzr;
+        const double zi = point.imag + dzi;
+        const double magnitude = zr * zr + zi * zi;
+        if (magnitude >= 4.0) {
+            break;
+        }
+        if (iter > 0) {
+            const double ref_magnitude = point.real * point.real + point.imag * point.imag;
+            if (magnitude < pc.glitch_g * ref_magnitude) {
+                return -1;
+            }
+        }
+        if (iter + 1 >= info.points) {
+            return -1;
+        }
+        const double two_zr = 2.0 * point.real;
+        const double two_zi = 2.0 * point.imag;
+        double next_r = fma(two_zr, dzr, dc_real);
+        next_r = fma(-two_zi, dzi, next_r);
+        next_r = fma(dzr, dzr, next_r);
+        next_r = fma(-dzi, dzi, next_r);
+        double next_i = fma(two_zr, dzi, dc_imag);
+        next_i = fma(two_zi, dzr, next_i);
+        next_i = fma(2.0 * dzr, dzi, next_i);
+        dzr = next_r;
+        dzi = next_i;
+        ++iter;
+    }
+    return iter;
+}
 
 void main() {
     const uint x = gl_GlobalInvocationID.x;
@@ -105,8 +163,25 @@ void main() {
             const double ref_imag = z_imag[iter];
             const double ref_magnitude = ref_real * ref_real + ref_imag * ref_imag;
             if (magnitude < pc.glitch_g * ref_magnitude) {
-                // Conservative fallback: finish this pixel with direct double
-                // iteration from the current absolute position.
+                // Retry the pixel with secondary reference orbits from iteration 0.
+                int resolved = -1;
+                const int secondary_count = int(pc.secondary_count);
+                for (int index = 0; index < secondary_count; ++index) {
+                    const SecondaryInfo info = secondary_infos[index];
+                    const double sec_dc_real = dc_real - info.offset_real;
+                    const double sec_dc_imag = dc_imag - info.offset_imag;
+                    resolved = run_with_secondary(index, sec_dc_real, sec_dc_imag,
+                                                  max_iterations);
+                    if (resolved >= 0) {
+                        break;
+                    }
+                }
+                if (resolved >= 0) {
+                    iter = resolved;
+                    break;
+                }
+                // Last resort: finish this pixel with direct double iteration
+                // from the current absolute position.
                 const double cr = z_real[1] + dc_real;
                 const double ci = z_imag[1] + dc_imag;
                 double zr_direct = zr;

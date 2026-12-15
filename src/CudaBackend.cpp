@@ -12,6 +12,7 @@
 #include <vector>
 #include <cuda.h>
 #include "CudaPtxData.h"
+#include "SecondaryReferenceGpu.h"
 #include "SeriesApproximationGpu.h"
 
 #if defined(_WIN32)
@@ -246,6 +247,8 @@ struct CudaBackend::Impl {
     CUdeviceptr bla_iteration = 0;
     CUdeviceptr bla_color_map = 0;
     CUdeviceptr bla_sa = 0;
+    CUdeviceptr bla_secondary_points = 0;
+    CUdeviceptr bla_secondary_infos = 0;
     void* bla_download = nullptr;
     std::size_t bla_download_size = 0;
     std::size_t bla_orbit_real_size = 0;
@@ -256,6 +259,8 @@ struct CudaBackend::Impl {
     std::size_t bla_entries_size = 0;
     std::size_t bla_offsets_size = 0;
     std::size_t bla_sa_size = 0;
+    std::size_t bla_secondary_points_size = 0;
+    std::size_t bla_secondary_infos_size = 0;
     std::vector<std::uint8_t> bla_readback;
     bool bla_resources_ready = false;
     int bla_width = 0;
@@ -263,6 +268,8 @@ struct CudaBackend::Impl {
     int bla_max_iterations = 0;
     int bla_reference_points = 0;
     int bla_entry_count = 0;
+    int bla_secondary_count = 0;
+    std::size_t bla_secondary_total_points = 0;
 
     std::string device_name_text;
     std::string error;
@@ -421,6 +428,8 @@ struct CudaBackend::Impl {
         release(bla_iteration);
         release(bla_color_map);
         release(bla_sa);
+        release(bla_secondary_points);
+        release(bla_secondary_infos);
         if (bla_download != nullptr && api.mem_free_host != nullptr) {
             api.mem_free_host(bla_download);
         }
@@ -434,6 +443,10 @@ struct CudaBackend::Impl {
         bla_entries_size = 0;
         bla_offsets_size = 0;
         bla_sa_size = 0;
+        bla_secondary_points_size = 0;
+        bla_secondary_infos_size = 0;
+        bla_secondary_count = 0;
+        bla_secondary_total_points = 0;
         bla_resources_ready = false;
     }
 
@@ -589,10 +602,24 @@ struct CudaBackend::Impl {
             job.entry_offsets == nullptr || job.color_map == nullptr) {
             return set_error("invalid BLA frame job");
         }
+        if (job.secondary_orbit_count < 0 ||
+            (job.secondary_orbit_count > 0 && job.secondary_orbits == nullptr)) {
+            return set_error("invalid BLA secondary reference data");
+        }
+        std::size_t secondary_total_points = 0;
+        for (int index = 0; index < job.secondary_orbit_count; ++index) {
+            const mandelbrot::SecondaryReferenceOrbit& orbit = job.secondary_orbits[index];
+            if (orbit.real.size() != orbit.imag.size()) {
+                return set_error("invalid BLA secondary reference data");
+            }
+            secondary_total_points += orbit.size();
+        }
         if (bla_resources_ready && bla_width == job.width && bla_height == job.frame_height &&
             bla_max_iterations == job.max_iterations &&
             bla_reference_points == job.reference_points &&
-            bla_entry_count == job.entry_count) {
+            bla_entry_count == job.entry_count &&
+            bla_secondary_count == job.secondary_orbit_count &&
+            bla_secondary_total_points == secondary_total_points) {
             return true;
         }
         destroy_bla_resources();
@@ -601,6 +628,8 @@ struct CudaBackend::Impl {
         bla_max_iterations = job.max_iterations;
         bla_reference_points = job.reference_points;
         bla_entry_count = job.entry_count;
+        bla_secondary_count = job.secondary_orbit_count;
+        bla_secondary_total_points = secondary_total_points;
 
         const std::size_t width = static_cast<std::size_t>(job.width);
         const std::size_t height = static_cast<std::size_t>(job.frame_height);
@@ -617,6 +646,12 @@ struct CudaBackend::Impl {
         bla_offsets_size =
             (static_cast<std::size_t>(job.reference_points) + 1) * sizeof(std::int32_t);
         bla_sa_size = sizeof(mandelbrot::SeriesApproximationGpu);
+        bla_secondary_points_size =
+            std::max<std::size_t>(secondary_total_points, 1) *
+            sizeof(mandelbrot::SecondaryReferencePointGpu);
+        bla_secondary_infos_size =
+            static_cast<std::size_t>(std::max(job.secondary_orbit_count, 1)) *
+            sizeof(mandelbrot::SecondaryReferenceInfoGpu);
         if (!allocate(bla_orbit_real, bla_orbit_real_size, "cuMemAlloc(BLA orbit real)") ||
             !allocate(bla_orbit_imag, bla_orbit_imag_size, "cuMemAlloc(BLA orbit imag)") ||
             !allocate(bla_entries, bla_entries_size, "cuMemAlloc(BLA entries)") ||
@@ -624,7 +659,11 @@ struct CudaBackend::Impl {
             !allocate(bla_color, bla_color_size, "cuMemAlloc(BLA colors)") ||
             !allocate(bla_iteration, bla_iteration_size, "cuMemAlloc(BLA iterations)") ||
             !allocate(bla_color_map, bla_color_map_size, "cuMemAlloc(BLA color map)") ||
-            !allocate(bla_sa, bla_sa_size, "cuMemAlloc(BLA series approximation)")) {
+            !allocate(bla_sa, bla_sa_size, "cuMemAlloc(BLA series approximation)") ||
+            !allocate(bla_secondary_points, bla_secondary_points_size,
+                      "cuMemAlloc(BLA secondary points)") ||
+            !allocate(bla_secondary_infos, bla_secondary_infos_size,
+                      "cuMemAlloc(BLA secondary infos)")) {
             destroy_bla_resources();
             return false;
         }
@@ -671,11 +710,36 @@ struct CudaBackend::Impl {
                     job.sa->coefficients[static_cast<std::size_t>(index)].imag();
             }
         }
+        std::vector<mandelbrot::SecondaryReferencePointGpu> points(
+            std::max<std::size_t>(bla_secondary_total_points, 1));
+        std::vector<mandelbrot::SecondaryReferenceInfoGpu> infos(
+            static_cast<std::size_t>(std::max(bla_secondary_count, 1)));
+        std::size_t point_index = 0;
+        for (int index = 0; index < bla_secondary_count; ++index) {
+            const mandelbrot::SecondaryReferenceOrbit& orbit = job.secondary_orbits[index];
+            infos[static_cast<std::size_t>(index)].offset_real = orbit.offset_real;
+            infos[static_cast<std::size_t>(index)].offset_imag = orbit.offset_imag;
+            infos[static_cast<std::size_t>(index)].base = static_cast<int>(point_index);
+            infos[static_cast<std::size_t>(index)].points = static_cast<int>(orbit.size());
+            for (std::size_t point = 0; point < orbit.size(); ++point) {
+                points[point_index] = {
+                    .real = orbit.real[point],
+                    .imag = orbit.imag[point],
+                };
+                ++point_index;
+            }
+        }
         return check(api.memcpy_h_to_d(bla_color_map, packed_color_map.data(),
                                        bla_color_map_size),
                      "cuMemcpyHtoD(BLA color map)") &&
                check(api.memcpy_h_to_d(bla_sa, &sa, bla_sa_size),
-                     "cuMemcpyHtoD(BLA series approximation)");
+                     "cuMemcpyHtoD(BLA series approximation)") &&
+               check(api.memcpy_h_to_d(bla_secondary_points, points.data(),
+                                       bla_secondary_points_size),
+                     "cuMemcpyHtoD(BLA secondary points)") &&
+               check(api.memcpy_h_to_d(bla_secondary_infos, infos.data(),
+                                       bla_secondary_infos_size),
+                     "cuMemcpyHtoD(BLA secondary infos)");
     }
 
     auto copy_bla_outputs(const PerturbationFrameJob& job) -> bool {
@@ -756,6 +820,9 @@ struct CudaBackend::Impl {
         int first_row = job.first_row;
         int max_iterations = job.max_iterations;
         int reference_points = job.reference_points;
+        CUdeviceptr secondary_points = bla_secondary_points;
+        CUdeviceptr secondary_infos = bla_secondary_infos;
+        int secondary_count = job.secondary_orbit_count;
         double center_low_real = job.center_low_real;
         double center_low_imag = job.center_low_imag;
         double delta = job.delta;
@@ -765,6 +832,7 @@ struct CudaBackend::Impl {
         void* arguments[] = {
             &z_real, &z_imag, &entries, &entry_offsets, &color_map, &colors, &iterations,
             &width, &height, &frame_height, &first_row, &max_iterations, &reference_points,
+            &secondary_points, &secondary_infos, &secondary_count,
             &center_low_real, &center_low_imag, &delta, &glitch_g, &sa, &write_mask
         };
         const unsigned int grid_x =

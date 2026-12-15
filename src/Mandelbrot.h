@@ -153,8 +153,8 @@ public:
         }
     }
     // Installs a primary orbit plus secondary orbits used to rebase glitched
-    // pixels in the CPU BLA kernels. The primary remains available through the
-    // single-orbit APIs.
+    // pixels in the CPU and GPU BLA kernels. The primary remains available
+    // through the single-orbit APIs.
     void set_reference_orbits(std::shared_ptr<const mandelbrot::ReferenceOrbitSet> orbits) {
         reference_orbit_set_ = std::move(orbits);
         if (reference_orbit_set_ != nullptr && !reference_orbit_set_->primary.empty()) {

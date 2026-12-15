@@ -60,7 +60,7 @@ python tools/compare_frame_times.py \
 SA is enabled by default for BLA views (`MB_SERIES_APPROX=0` disables it;
 `MB_SERIES_APPROX_EPS`/`MB_SERIES_APPROX_TERMS` tune or fix it).
 `MB_GPU_BLA=auto|on|off` selects GPU/CPU perturbation (CLI default `auto`);
-`MB_MULTI_REFERENCE=0` disables the CPU multi-reference glitch rebasing.
+`MB_MULTI_REFERENCE=0` disables multi-reference glitch rebasing (CPU and GPU).
 
 Multiple `maxiter` levels:
 
