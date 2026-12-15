@@ -135,6 +135,10 @@ auto validate_config(const PreviewConfig& config, std::string& error) -> bool {
         error = "invalid language in preview config: " + config.language;
         return false;
     }
+    if (!(config.sidebar_width > 0.0) || !std::isfinite(config.sidebar_width)) {
+        error = "invalid sidebar width in preview config";
+        return false;
+    }
     if (config.export_settings.quality < -1 || config.export_settings.quality > 100) {
         error = "invalid export quality in preview config";
         return false;
@@ -351,6 +355,9 @@ auto load_preview_config(const std::string& path, PreviewConfig& config,
         return false;
     }
     read_string("language", loaded.language);
+    if (!read_double("sidebar_width", loaded.sidebar_width)) {
+        return false;
+    }
     read_string("export_video_output", loaded.export_settings.video_output);
     read_string("export_frame_output", loaded.export_settings.frame_output);
     read_string("export_codec", loaded.export_settings.codec);
@@ -471,6 +478,7 @@ auto save_preview_config(const std::string& path, const PreviewConfig& config,
     write_double("animation_duration", config.animation_duration);
     write_double("animation_fps", config.animation_fps);
     write_bool("show_sidebar", config.show_sidebar);
+    write_double("sidebar_width", config.sidebar_width);
     write_string("language", config.language);
     write_string("export_video_output", config.export_settings.video_output);
     write_string("export_frame_output", config.export_settings.frame_output);

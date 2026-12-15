@@ -272,6 +272,7 @@ struct PreviewExportUi {
     int quality = -1; // -1 = encoder default, 0..100 = explicit quality
     int export_width = 1920;
     int export_height = 1080;
+    float sidebar_width = 360.0f;
     std::string start_error;
     std::string frame_start_error;
     std::vector<PreviewBookmark> bookmarks;
@@ -313,6 +314,7 @@ void apply_preview_config(PreviewController& controller, const PreviewConfig& co
     export_ui.quality = config.export_settings.quality;
     export_ui.export_width = config.export_settings.width;
     export_ui.export_height = config.export_settings.height;
+    export_ui.sidebar_width = static_cast<float>(config.sidebar_width);
     export_ui.bookmarks = config.bookmarks;
     export_ui.bookmark_index = 0;
     export_ui.language = config.language;
@@ -336,6 +338,7 @@ void collect_preview_config(const PreviewController& controller,
     config.export_settings.quality = export_ui.quality;
     config.export_settings.width = export_ui.export_width;
     config.export_settings.height = export_ui.export_height;
+    config.sidebar_width = static_cast<double>(export_ui.sidebar_width);
     config.bookmarks = export_ui.bookmarks;
 }
 
@@ -1119,7 +1122,7 @@ void draw_canvas(PreviewController& controller, TextureState& texture, const ImV
         io.MousePos.y >= content_origin.y && io.MousePos.y <= content_end.y;
     const bool mouse_over_sidebar =
         sidebar_overlay_width > 0.0f && io.MousePos.x >= origin.x &&
-        io.MousePos.x < origin.x + sidebar_overlay_width && io.MousePos.y >= origin.y &&
+        io.MousePos.x <= origin.x + sidebar_overlay_width && io.MousePos.y >= origin.y &&
         io.MousePos.y <= origin.y + size.y;
     const bool hovered = item_hovered && inside_content && !mouse_over_sidebar;
     const bool active =
@@ -1271,6 +1274,7 @@ auto run_gui() -> int {
     PreviewExportUi export_ui;
     bool show_sidebar = true;
     CanvasDragState drag;
+    float sidebar_resize_offset = 0.0f;
     const std::string config_path = default_preview_config_path();
     {
         std::error_code exists_error;
@@ -1353,23 +1357,70 @@ auto run_gui() -> int {
         }
 
         const bool chinese = effective_chinese(export_ui.language);
-        const float sidebar_width =
-            show_sidebar ? std::clamp(display.x * 0.31f, 320.0f, 420.0f) : 0.0f;
+        constexpr float min_sidebar_width = 260.0f;
+        const float max_sidebar_width =
+            std::max(min_sidebar_width, display.x - 120.0f);
+        export_ui.sidebar_width =
+            std::clamp(export_ui.sidebar_width, min_sidebar_width, max_sidebar_width);
+        const float sidebar_width = show_sidebar ? export_ui.sidebar_width : 0.0f;
         draw_canvas(controller, texture, ImVec2(0.0f, 0.0f),
                     ImVec2(canvas_width, canvas_height), chinese, drag, sidebar_width);
 
         // The sidebar overlays the left side of the full-window canvas, so
         // toggling it never moves or rescales the image.
         if (show_sidebar) {
+            constexpr float resize_handle_width = 8.0f;
             ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
             ImGui::SetNextWindowSize(ImVec2(sidebar_width, display.y));
             ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.075f, 0.08f, 0.095f, 1.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
             constexpr ImGuiWindowFlags panel_flags =
                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
+                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                 ImGuiWindowFlags_NoSavedSettings;
             ImGui::Begin("##preview_panel", nullptr, panel_flags);
+            ImGui::PopStyleVar();
+            const float panel_content_width =
+                std::max(1.0f, sidebar_width - resize_handle_width);
+            ImGui::BeginChild("##preview_panel_content",
+                              ImVec2(panel_content_width, display.y),
+                              ImGuiChildFlags_None, ImGuiWindowFlags_NoSavedSettings);
             draw_panel(controller, show_sidebar, export_ui);
+            ImGui::EndChild();
+
+            // Drag-only width handle on the rightmost strip of the sidebar.
+            // It lives inside the sidebar window so it owns hover/active state
+            // and cannot leak drag events to the canvas underneath.
+            const ImVec2 panel_position = ImGui::GetWindowPos();
+            ImGui::SetCursorScreenPos(ImVec2(
+                panel_position.x + sidebar_width - resize_handle_width,
+                panel_position.y));
+            ImGui::InvisibleButton("##sidebar_resize_drag",
+                                   ImVec2(resize_handle_width, display.y));
+            if (ImGui::IsItemActivated()) {
+                // Keep the grab offset so clicking inside the handle strip
+                // does not snap the sidebar edge to the cursor on mouse-down.
+                sidebar_resize_offset = sidebar_width - io.MousePos.x;
+            }
+            const bool resizing = ImGui::IsItemActive();
+            const bool handle_hovered = ImGui::IsItemHovered() || resizing;
+            if (resizing) {
+                export_ui.sidebar_width = std::clamp(
+                    io.MousePos.x + sidebar_resize_offset, min_sidebar_width,
+                    max_sidebar_width);
+            }
+            if (handle_hovered) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            }
+            ImDrawList* const handle_draw_list = ImGui::GetWindowDrawList();
+            handle_draw_list->AddLine(
+                ImVec2(panel_position.x + sidebar_width - 1.0f, panel_position.y),
+                ImVec2(panel_position.x + sidebar_width - 1.0f,
+                       panel_position.y + display.y),
+                handle_hovered ? IM_COL32(120, 170, 255, 255)
+                               : IM_COL32(85, 95, 115, 170),
+                handle_hovered ? 2.0f : 1.0f);
             ImGui::End();
             ImGui::PopStyleColor();
         }

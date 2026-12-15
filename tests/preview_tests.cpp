@@ -467,6 +467,7 @@ void test_preview_config_roundtrip() {
     const PreviewConfig defaults;
     CHECK(defaults.export_settings.width == 1920);
     CHECK(defaults.export_settings.height == 1080);
+    CHECK(defaults.sidebar_width == 360.0);
     PreviewConfig expected;
     expected.settings.width = 640;
     expected.settings.height = 360;
@@ -490,6 +491,7 @@ void test_preview_config_roundtrip() {
     expected.animation_duration = 3.25;
     expected.animation_fps = 24.0;
     expected.show_sidebar = false;
+    expected.sidebar_width = 512.5;
     expected.language = "zh";
     expected.export_settings.video_output = "my video output.mp4";
     expected.export_settings.frame_output = "frame out.png";
@@ -532,6 +534,7 @@ void test_preview_config_roundtrip() {
     CHECK(loaded.animation_duration == expected.animation_duration);
     CHECK(loaded.animation_fps == expected.animation_fps);
     CHECK(loaded.show_sidebar == expected.show_sidebar);
+    CHECK(loaded.sidebar_width == expected.sidebar_width);
     CHECK(loaded.language == expected.language);
     CHECK(loaded.export_settings.video_output == expected.export_settings.video_output);
     CHECK(loaded.export_settings.frame_output == expected.export_settings.frame_output);
@@ -576,9 +579,16 @@ void test_preview_config_roundtrip() {
     CHECK(!load_preview_config(bad_path, bad, error));
     CHECK(error.find("language") != std::string::npos);
     std::remove(bad_path.c_str());
+    {
+        std::ofstream bad_sidebar(bad_path, std::ios::binary | std::ios::trunc);
+        bad_sidebar << "version=1\nsidebar_width=0\n";
+    }
+    CHECK(!load_preview_config(bad_path, bad, error));
+    CHECK(error.find("sidebar width") != std::string::npos);
+    std::remove(bad_path.c_str());
 
     // Older configs with the former show_hud key are still accepted as the
-    // sidebar visibility setting.
+    // sidebar visibility setting, and a missing sidebar_width keeps the default.
     const std::string legacy_path = "preview_config_legacy_test.ini";
     {
         std::ofstream legacy(legacy_path, std::ios::binary | std::ios::trunc);
@@ -588,6 +598,7 @@ void test_preview_config_roundtrip() {
     error.clear();
     CHECK(load_preview_config(legacy_path, legacy, error));
     CHECK(!legacy.show_sidebar);
+    CHECK(legacy.sidebar_width == 360.0);
     std::remove(legacy_path.c_str());
 
     const auto presets = builtin_preview_presets();

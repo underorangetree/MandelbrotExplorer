@@ -32,6 +32,8 @@ struct PreviewConfig {
     double animation_duration = 10.0;
     double animation_fps = 60.0;
     bool show_sidebar = true;
+    // Sidebar width in ImGui logical pixels (adjusted by dragging its edge).
+    double sidebar_width = 360.0;
     // UI language: "auto" (follow the system locale), "en" or "zh".
     std::string language = "auto";
     PreviewExportSettings export_settings;
