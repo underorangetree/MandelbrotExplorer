@@ -90,11 +90,11 @@ void Mandelbrot::rebuild_color_map() {
             g = value;
             b = value;
         } else if (palette_ == Palette::Classic) {
-            // Classic rainbow: hue starts at red and repeats every 64
+            // Classic rainbow: hue starts at red and repeats every 360
             // iterations regardless of max_iterations (red -> yellow -> green
             // -> cyan -> blue -> magenta -> red), with saturation and value
             // both at 0.8 to avoid neon colors.
-            constexpr int classic_cycle_length = 64;
+            constexpr int classic_cycle_length = 360;
             const int cycle = iter % classic_cycle_length;
             const float hue =
                 static_cast<float>(cycle) / static_cast<float>(classic_cycle_length);
