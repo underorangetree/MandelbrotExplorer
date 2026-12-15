@@ -6,12 +6,16 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 #include "PreviewController.h"
 #include "PreviewSelftest.h"
 #include "ProgressiveRenderer.h"
 #include "RenderSettings.h"
+#ifdef MANDELBROT_EXPLORER_WITH_HP
+#include "HighPrecision.h"
+#endif
 
 #define CHECK(condition)                                                                        \
     do {                                                                                        \
@@ -120,6 +124,82 @@ void test_progressive_stages() {
     CHECK(renderer.wait_idle(5s));
 }
 
+auto format_text(double value) -> std::string {
+    char buffer[64];
+    std::snprintf(buffer, sizeof(buffer), "%.17g", value);
+    return buffer;
+}
+
+void test_incremental_pan_reuse() {
+    const RenderSettings settings = make_cpu_settings(64, 36, 24);
+    PreviewView view;
+    view.zoom = 1.0;
+    view.center_x = -0.5;
+    view.center_y = 0.0;
+    view.center_x_text = "-0.5";
+    view.center_y_text = "0";
+    view.orbit_max_zoom = 1.0;
+    ProgressiveRenderer renderer;
+
+    PreviewFrame base;
+    const std::uint64_t rev_base = renderer.set_request(settings, view, false);
+    CHECK(renderer.wait_for_final(rev_base, base, 10s));
+    CHECK(!base.incremental);
+    CHECK(base.rendered_pixels == 64ULL * 36ULL);
+    CHECK(base.rgb.size() == 64ULL * 36ULL * 3ULL);
+
+    const double delta = 4.0 / 64.0 / view.zoom;
+    PreviewView panned = view;
+    panned.center_x = view.center_x - (6.0 * delta);
+    panned.center_y = view.center_y - (4.0 * delta);
+    panned.center_x_text = format_text(panned.center_x);
+    panned.center_y_text = format_text(panned.center_y);
+
+    // Draft pan: only the newly exposed strips are rendered; the overlapping
+    // region is copied from the cached frame.
+    const std::uint64_t rev_pan = renderer.set_request(settings, panned, true);
+    PreviewFrame pan;
+    CHECK(renderer.wait_for_frame(pan, 10s));
+    CHECK(pan.revision == rev_pan);
+    CHECK(pan.incremental);
+    CHECK(!pan.final);
+    CHECK(pan.rendered_pixels == (64ULL * 36ULL) - (58ULL * 32ULL));
+    bool overlap_equal = true;
+    for (int y = 4; y < 36; ++y) {
+        for (int x = 6; x < 64; ++x) {
+            const std::size_t dest =
+                (static_cast<std::size_t>(y) * 64 + static_cast<std::size_t>(x)) * 3;
+            const std::size_t src =
+                (static_cast<std::size_t>(y - 4) * 64 + static_cast<std::size_t>(x - 6)) * 3;
+            overlap_equal = overlap_equal &&
+                            pan.rgb[dest] == base.rgb[src] &&
+                            pan.rgb[dest + 1] == base.rgb[src + 1] &&
+                            pan.rgb[dest + 2] == base.rgb[src + 2];
+        }
+    }
+    CHECK(overlap_equal);
+
+    // Settling on the same panned view publishes the cached full frame with no
+    // pixel work.
+    const std::uint64_t rev_settle = renderer.set_request(settings, panned, false);
+    PreviewFrame settled;
+    CHECK(renderer.wait_for_final(rev_settle, settled, 10s));
+    CHECK(settled.incremental);
+    CHECK(settled.final);
+    CHECK(settled.rendered_pixels == 0);
+    CHECK(settled.rgb == pan.rgb);
+
+    // Zooming changes scale and must fall back to a full progressive render.
+    PreviewView zoomed = panned;
+    zoomed.zoom = 2.0;
+    const std::uint64_t rev_zoom = renderer.set_request(settings, zoomed, false);
+    PreviewFrame zoomed_frame;
+    CHECK(renderer.wait_for_final(rev_zoom, zoomed_frame, 10s));
+    CHECK(!zoomed_frame.incremental);
+    CHECK(zoomed_frame.rendered_pixels == 64ULL * 36ULL);
+    CHECK(renderer.wait_idle(5s));
+}
+
 void test_latest_wins_and_cancel() {
     const RenderSettings settings = make_cpu_settings(96, 54, 64);
     PreviewView view;
@@ -159,21 +239,50 @@ void test_preview_controller() {
     CHECK(frame.stage_count == 3);
     CHECK(frame.final);
     CHECK(controller.hud().final_frame);
+    {
+        const PreviewDisplayTransform identity = controller.display_transform();
+        CHECK(identity.valid);
+        CHECK(std::fabs(identity.scale_x - 1.0) < 1e-9);
+        CHECK(std::fabs(identity.scale_y - 1.0) < 1e-9);
+        CHECK(std::fabs(identity.offset_x) < 1e-6);
+        CHECK(std::fabs(identity.offset_y) < 1e-6);
+    }
 
     const double before_x = controller.center_x();
     const double before_y = controller.center_y();
     controller.pan_by_pixels(8.0, 4.0);
     CHECK(controller.center_x() < before_x);
     CHECK(controller.center_y() < before_y);
+    {
+        const PreviewDisplayTransform panned = controller.display_transform();
+        CHECK(panned.valid);
+        CHECK(std::fabs(panned.scale_x - 1.0) < 1e-9);
+        CHECK(std::fabs(panned.offset_x + 8.0) < 1e-6);
+        CHECK(std::fabs(panned.offset_y + 4.0) < 1e-6);
+    }
     const double before_zoom = controller.zoom();
     controller.zoom_at(32.0, 18.0, 2.0);
     CHECK(std::fabs(controller.zoom() - before_zoom * 2.0) < 1e-12);
+    {
+        const PreviewDisplayTransform zoomed = controller.display_transform();
+        CHECK(zoomed.valid);
+        CHECK(std::fabs(zoomed.scale_x - 0.5) < 1e-9);
+        CHECK(std::fabs(zoomed.offset_x - 8.0) < 1e-5);
+        CHECK(std::fabs(zoomed.offset_y - 5.0) < 1e-5);
+    }
     // Slewing the settle timer requests a final frame automatically.
     controller.tick(0.05);
     controller.tick(0.10);
     controller.request_final();
     CHECK(controller.wait_for_final(frame, 10s));
     CHECK(frame.final);
+    {
+        const PreviewDisplayTransform reset = controller.display_transform();
+        CHECK(reset.valid);
+        CHECK(std::fabs(reset.scale_x - 1.0) < 1e-9);
+        CHECK(std::fabs(reset.offset_x) < 1e-6);
+        CHECK(std::fabs(reset.offset_y) < 1e-6);
+    }
 
     mandelbrot::ZoomAnimation animation = controller.animation();
     animation.start_zoom = 1.0;
@@ -233,6 +342,99 @@ void test_preview_controller() {
     controller.stop();
 }
 
+void test_deep_pan_reuse() {
+#ifdef MANDELBROT_EXPLORER_WITH_HP
+    const RenderSettings settings = make_cpu_settings(64, 36, 32);
+    PreviewView view;
+    view.zoom = 1e16;
+    view.center_x = mandelbrot::animation_center_x;
+    view.center_y = mandelbrot::animation_center_y;
+    view.center_x_text = mandelbrot::animation_center_x_text;
+    view.center_y_text = mandelbrot::animation_center_y_text;
+    view.orbit_max_zoom = 1e16;
+    ProgressiveRenderer renderer;
+    const std::uint64_t rev_base = renderer.set_request(settings, view, false);
+    PreviewFrame base;
+    CHECK(renderer.wait_for_final(rev_base, base, 60s));
+    CHECK(base.used_perturbation);
+    CHECK(!base.incremental);
+
+    const double delta = 4.0 / 64.0 / view.zoom;
+    const std::uint32_t bits = std::max<std::uint32_t>(
+        mandelbrot::high_precision_bits(view.zoom, 0.75), 256);
+    const auto shifted = mandelbrot::shift_center(
+        {view.center_x_text, view.center_y_text}, -6.0 * delta, -4.0 * delta, bits);
+    PreviewView panned = view;
+    panned.center_x = shifted.x_double;
+    panned.center_y = shifted.y_double;
+    panned.center_x_text = shifted.x;
+    panned.center_y_text = shifted.y;
+    const std::uint64_t rev_pan = renderer.set_request(settings, panned, false);
+    PreviewFrame pan;
+    CHECK(renderer.wait_for_final(rev_pan, pan, 60s));
+    CHECK(pan.final);
+    CHECK(pan.used_perturbation);
+    CHECK(pan.incremental);
+    CHECK(pan.rendered_pixels == (64ULL * 36ULL) - (58ULL * 32ULL));
+    bool overlap_equal = true;
+    for (int y = 4; y < 36; ++y) {
+        for (int x = 6; x < 64; ++x) {
+            const std::size_t dest =
+                (static_cast<std::size_t>(y) * 64 + static_cast<std::size_t>(x)) * 3;
+            const std::size_t src =
+                (static_cast<std::size_t>(y - 4) * 64 + static_cast<std::size_t>(x - 6)) * 3;
+            overlap_equal = overlap_equal &&
+                            pan.rgb[dest] == base.rgb[src] &&
+                            pan.rgb[dest + 1] == base.rgb[src + 1] &&
+                            pan.rgb[dest + 2] == base.rgb[src + 2];
+        }
+    }
+    CHECK(overlap_equal);
+
+    // The newly rendered strips should agree with a fresh full render at the
+    // panned view (different orbit anchor, same mathematical view).
+    {
+        ProgressiveRenderer fresh;
+        const std::uint64_t rev_fresh = fresh.set_request(settings, panned, false);
+        PreviewFrame fresh_frame;
+        CHECK(fresh.wait_for_final(rev_fresh, fresh_frame, 60s));
+        std::size_t pixel_differences = 0;
+        for (std::size_t pixel = 0; pixel < 64ULL * 36ULL; ++pixel) {
+            const std::size_t offset = pixel * 3;
+            const bool differs = pan.rgb[offset] != fresh_frame.rgb[offset] ||
+                                 pan.rgb[offset + 1] != fresh_frame.rgb[offset + 1] ||
+                                 pan.rgb[offset + 2] != fresh_frame.rgb[offset + 2];
+            pixel_differences += differs ? 1 : 0;
+        }
+        std::printf("deep pan strip pixel differences vs fresh render: %zu / %zu\n",
+                    pixel_differences, static_cast<std::size_t>(64 * 36));
+        CHECK(pixel_differences <= (64ULL * 36ULL) / 4ULL);
+    }
+    const std::uint64_t rev_settle = renderer.set_request(settings, panned, false);
+    PreviewFrame settled;
+    CHECK(renderer.wait_for_final(rev_settle, settled, 60s));
+    CHECK(settled.incremental);
+    CHECK(settled.rendered_pixels == 0);
+    CHECK(renderer.wait_idle(5s));
+
+    // Controller center updates preserve deep-zoom digits instead of rounding
+    // sub-ULP pans back to the same double center.
+    PreviewController controller;
+    controller.set_viewport(64, 36);
+    controller.apply_settings(settings);
+    controller.set_view(1e16, mandelbrot::animation_center_x,
+                        mandelbrot::animation_center_y,
+                        mandelbrot::animation_center_x_text,
+                        mandelbrot::animation_center_y_text);
+    const std::string old_x_text = controller.center_x_text();
+    controller.pan_by_pixels(1.0, 0.0);
+    CHECK(controller.center_x_text() != old_x_text);
+    controller.stop();
+#else
+    (void)0;
+#endif
+}
+
 void test_preview_selftest() {
     std::string error;
     if (!run_preview_selftest(error)) {
@@ -246,8 +448,10 @@ void test_preview_selftest() {
 auto main() -> int {
     test_view_precision_policy();
     test_progressive_stages();
+    test_incremental_pan_reuse();
     test_latest_wins_and_cancel();
     test_preview_controller();
+    test_deep_pan_reuse();
     test_preview_selftest();
     std::puts("preview tests passed");
     return 0;

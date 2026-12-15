@@ -18,6 +18,13 @@ struct HighPrecisionCenter {
     std::string y;
 };
 
+struct HighPrecisionCenterValue {
+    std::string x;
+    std::string y;
+    double x_double = 0.0;
+    double y_double = 0.0;
+};
+
 // Number of MPFR bits needed to resolve a view at `zoom` around a center of
 // magnitude `center_magnitude`; includes 64 guard bits and is clamped to
 // [64, 4096].
@@ -42,6 +49,18 @@ auto compute_reference_orbit_set(
     std::uint32_t bits,
     const std::vector<std::pair<double, double>>& secondary_offsets)
     -> ReferenceOrbitSet;
+
+// Adds a double offset to a decimal center at `bits` precision and returns
+// enough decimal digits to preserve that precision; used by the preview for
+// deep pan/zoom where double coordinates cannot represent sub-ULP movement.
+auto shift_center(const HighPrecisionCenter& center, double offset_real,
+                  double offset_imag, std::uint32_t bits) -> HighPrecisionCenterValue;
+
+// Returns (from - to) / delta in pixels at `bits` precision. Used to align a
+// cached preview frame with a panned view without losing deep-zoom offsets.
+auto center_shift_pixels(const HighPrecisionCenter& from,
+                         const HighPrecisionCenter& to, double delta,
+                         std::uint32_t bits) -> std::pair<double, double>;
 
 // Direct high-precision escape-time iteration for one pixel. Used by the
 // strategy benchmark to validate the perturbation/float64 paths at depths

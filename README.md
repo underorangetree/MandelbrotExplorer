@@ -199,9 +199,11 @@ cmake --build --preset linux-gcc-release --target MandelbrotExplorerPreview
 运行 `MandelbrotExplorerPreview`；无窗口冒烟测试：`MandelbrotExplorerPreview --selftest`
 （ctest 名 `preview` / `preview_selftest`）。操作：拖动平移、滚轮以光标为中心缩放、双击/R
 重置、Space 播放/暂停、左右方向键逐帧、H 开关 HUD；左侧面板可即时调整后端/精度/调色板/
-内核/maxiter/线程/多参考/GPU BLA 与动画参数。预览默认使用 `double-single` 与渐进细化，
-深层自动转 CPU HP 路径或提示精度受限；架构、精度策略和 RTX 5060 验收记录见
-[docs/preview.md](docs/preview.md)。
+内核/maxiter/线程/多参考/GPU BLA 与动画参数。平移使用子像素累积与 MPFR 高精度中心更新，
+慢速/深缩放拖动不丢失；仅平移时复用缓存帧并只渲染新暴露条带（旧区域不重算，GPU/CPU/HP
+均支持），缩放时用显示变换复用上一帧直到新图到达；深层缩放在停止交互后自动转 CPU HP
+路径或提示精度受限。预览默认使用 `double-single` 与渐进细化；架构、精度策略和 RTX 5060
+验收记录见 [docs/preview.md](docs/preview.md)。
 
 ## 从源码安装
 

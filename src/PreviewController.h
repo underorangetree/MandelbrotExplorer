@@ -8,6 +8,22 @@
 
 namespace mandelbrot_preview {
 
+// Maps current viewport pixels to pixels of the last received frame texture:
+//   frame_x = scale_x * viewport_x + offset_x
+//   frame_y = scale_y * viewport_y + offset_y
+// The window draws the old frame transformed by this until a new frame for
+// the current view arrives (so pan moves immediately and zoom reuses the
+// previous image while rendering).
+struct PreviewDisplayTransform {
+    bool valid = false;
+    double scale_x = 1.0;
+    double scale_y = 1.0;
+    double offset_x = 0.0;
+    double offset_y = 0.0;
+    int frame_width = 0;
+    int frame_height = 0;
+};
+
 // Snapshot of the data shown in the preview HUD.
 struct PreviewHud {
     double fps = 0.0;
@@ -89,6 +105,7 @@ public:
     // Frame pump and HUD.
     void tick(double delta_seconds);
     auto poll_frame(PreviewFrame& out) -> bool;
+    [[nodiscard]] auto display_transform() const -> PreviewDisplayTransform;
     [[nodiscard]] auto hud() const -> PreviewHud;
     [[nodiscard]] auto current_revision() const -> std::uint64_t;
     void request_final();
@@ -100,7 +117,9 @@ private:
     void note_interaction();
     void update_view_from_animation();
     void settings_changed();
-    void set_center(double x, double y, bool force_format_text);
+    void shift_view_center(double offset_real, double offset_imag);
+    void sync_display_transform();
+    void capture_frame_metadata(const PreviewFrame& frame);
     [[nodiscard]] auto animation_end_zoom_value() const -> double;
     [[nodiscard]] auto animation_max_zoom() const -> double;
 
@@ -115,6 +134,15 @@ private:
     double settle_delay_ = 0.0;
     double fps_smoothed_ = 0.0;
     std::uint64_t requested_revision_ = 0;
+    bool frame_meta_valid_ = false;
+    int frame_meta_width_ = 0;
+    int frame_meta_height_ = 0;
+    double frame_meta_zoom_ = 1.0;
+    double frame_meta_center_x_ = 0.0;
+    double frame_meta_center_y_ = 0.0;
+    std::string frame_meta_center_x_text_;
+    std::string frame_meta_center_y_text_;
+    PreviewDisplayTransform display_transform_;
     ProgressiveRenderer renderer_;
 };
 

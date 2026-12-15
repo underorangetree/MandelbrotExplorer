@@ -4,6 +4,9 @@
 #include <cstdio>
 #include <string>
 #include "MandelbrotLimits.h"
+#ifdef MANDELBROT_EXPLORER_WITH_HP
+#include "HighPrecision.h"
+#endif
 
 namespace mandelbrot_preview {
 namespace {
@@ -178,15 +181,36 @@ void PreviewController::retry_backend() {
     settings_changed();
 }
 
-void PreviewController::set_center(double x, double y, bool force_format_text) {
-    const double old_x = settings_.animation.center_x;
-    const double old_y = settings_.animation.center_y;
-    settings_.animation.center_x = x;
-    settings_.animation.center_y = y;
-    if (force_format_text || x != old_x || y != old_y) {
-        settings_.center_x_text = format_double(x);
-        settings_.center_y_text = format_double(y);
+void PreviewController::shift_view_center(double offset_real, double offset_imag) {
+    if (offset_real == 0.0 && offset_imag == 0.0) {
+        return;
     }
+#ifdef MANDELBROT_EXPLORER_WITH_HP
+    try {
+        double max_zoom = std::max(zoom_, 1.0);
+        if (animation_driving_) {
+            max_zoom = std::max(max_zoom, animation_max_zoom());
+        }
+        const double magnitude =
+            std::max(std::fabs(settings_.animation.center_x),
+                     std::fabs(settings_.animation.center_y));
+        const std::uint32_t bits = std::max<std::uint32_t>(
+            mandelbrot::high_precision_bits(max_zoom, magnitude), 256);
+        const mandelbrot::HighPrecisionCenterValue shifted = mandelbrot::shift_center(
+            {settings_.center_x_text, settings_.center_y_text}, offset_real, offset_imag, bits);
+        settings_.animation.center_x = shifted.x_double;
+        settings_.animation.center_y = shifted.y_double;
+        settings_.center_x_text = shifted.x;
+        settings_.center_y_text = shifted.y;
+        return;
+    } catch (const std::exception&) {
+        // Fall through to the double-precision update below.
+    }
+#endif
+    settings_.animation.center_x += offset_real;
+    settings_.animation.center_y += offset_imag;
+    settings_.center_x_text = format_double(settings_.animation.center_x);
+    settings_.center_y_text = format_double(settings_.animation.center_y);
 }
 
 void PreviewController::set_view(double zoom, double center_x, double center_y,
@@ -242,9 +266,7 @@ void PreviewController::pan_by_pixels(double dx, double dy) {
     }
     const double delta =
         4.0 / static_cast<double>(std::max(settings_.width, settings_.height)) / zoom_;
-    const double new_x = settings_.animation.center_x - (dx * delta);
-    const double new_y = settings_.animation.center_y - (dy * delta);
-    set_center(new_x, new_y, true);
+    shift_view_center(-(dx * delta), -(dy * delta));
     animation_driving_ = false;
     animation_playing_ = false;
     note_interaction();
@@ -264,15 +286,24 @@ void PreviewController::zoom_at(double pixel_x, double pixel_y, double factor) {
     const double new_delta = scale / new_zoom;
     const double dx = pixel_x - (0.5 * static_cast<double>(settings_.width));
     const double dy = pixel_y - (0.5 * static_cast<double>(settings_.height));
-    const double cursor_x = settings_.animation.center_x + (dx * old_delta);
-    const double cursor_y = settings_.animation.center_y + (dy * old_delta);
-    const double new_x = cursor_x - (dx * new_delta);
-    const double new_y = cursor_y - (dy * new_delta);
-    set_center(new_x, new_y, false);
+    shift_view_center(dx * (old_delta - new_delta), dy * (old_delta - new_delta));
     zoom_ = new_zoom;
     animation_driving_ = false;
     animation_playing_ = false;
-    note_interaction();
+    const bool deep_view =
+        compute_view_precision(settings_, zoom_, settings_.animation.center_x,
+                               settings_.animation.center_y)
+            .needs_perturbation;
+    if (frame_meta_valid_ && deep_view) {
+        // At deep views a direct interactive draft would be blocky; keep the
+        // previous full frame (scaled by display_transform) until the settled
+        // HP/CPU refinement is computed.
+        pending_settle_ = true;
+        settle_delay_ = 0.12;
+        sync_display_transform();
+    } else {
+        note_interaction();
+    }
 }
 
 auto PreviewController::zoom() const -> double {
@@ -329,7 +360,84 @@ void PreviewController::update_view_from_animation() {
     zoom_ = clamp_zoom(mandelbrot::animation_zoom(frame, total_frames, settings_.animation));
 }
 
+void PreviewController::capture_frame_metadata(const PreviewFrame& frame) {
+    frame_meta_width_ = frame.width;
+    frame_meta_height_ = frame.height;
+    frame_meta_zoom_ = frame.zoom;
+    frame_meta_center_x_ = frame.center_x;
+    frame_meta_center_y_ = frame.center_y;
+    frame_meta_center_x_text_ = frame.center_x_text;
+    frame_meta_center_y_text_ = frame.center_y_text;
+    frame_meta_valid_ = frame.width > 0 && frame.height > 0 && frame.zoom > 0.0;
+    sync_display_transform();
+}
+
+void PreviewController::sync_display_transform() {
+    display_transform_ = PreviewDisplayTransform{};
+    if (!frame_meta_valid_ || frame_meta_width_ <= 0 || frame_meta_height_ <= 0 ||
+        !(zoom_ > 0.0) || !std::isfinite(zoom_) || !(frame_meta_zoom_ > 0.0) ||
+        !std::isfinite(frame_meta_zoom_)) {
+        return;
+    }
+    const double view_width = static_cast<double>(std::max(1, settings_.width));
+    const double view_height = static_cast<double>(std::max(1, settings_.height));
+    const double frame_width = static_cast<double>(frame_meta_width_);
+    const double frame_height = static_cast<double>(frame_meta_height_);
+    const double scale = (std::max(frame_width, frame_height) * frame_meta_zoom_) /
+                         (std::max(view_width, view_height) * zoom_);
+    if (!(scale > 0.0) || !std::isfinite(scale)) {
+        return;
+    }
+    const double delta_frame =
+        4.0 / std::max(frame_width, frame_height) / frame_meta_zoom_;
+    double shift_x = 0.0;
+    double shift_y = 0.0;
+    bool have_shift = false;
+#ifdef MANDELBROT_EXPLORER_WITH_HP
+    if (frame_meta_center_x_text_ == settings_.center_x_text &&
+        frame_meta_center_y_text_ == settings_.center_y_text) {
+        have_shift = true;
+    } else if (!frame_meta_center_x_text_.empty() &&
+               !frame_meta_center_y_text_.empty() &&
+               !settings_.center_x_text.empty() &&
+               !settings_.center_y_text.empty()) {
+        try {
+            const double magnitude =
+                std::max({std::fabs(frame_meta_center_x_), std::fabs(frame_meta_center_y_),
+                          std::fabs(settings_.animation.center_x),
+                          std::fabs(settings_.animation.center_y)});
+            const std::uint32_t bits = std::max<std::uint32_t>(
+                mandelbrot::high_precision_bits(
+                    std::max({1.0, zoom_, frame_meta_zoom_}), magnitude),
+                256);
+            const auto shift = mandelbrot::center_shift_pixels(
+                {frame_meta_center_x_text_, frame_meta_center_y_text_},
+                {settings_.center_x_text, settings_.center_y_text}, delta_frame, bits);
+            shift_x = shift.first;
+            shift_y = shift.second;
+            have_shift = true;
+        } catch (const std::exception&) {
+            have_shift = false;
+        }
+    }
+#endif
+    if (!have_shift) {
+        shift_x = (frame_meta_center_x_ - settings_.animation.center_x) / delta_frame;
+        shift_y = (frame_meta_center_y_ - settings_.animation.center_y) / delta_frame;
+    }
+    display_transform_.valid = true;
+    display_transform_.scale_x = scale;
+    display_transform_.scale_y = scale;
+    display_transform_.offset_x =
+        -shift_x + 0.5 * (frame_width - (scale * view_width));
+    display_transform_.offset_y =
+        -shift_y + 0.5 * (frame_height - (scale * view_height));
+    display_transform_.frame_width = frame_meta_width_;
+    display_transform_.frame_height = frame_meta_height_;
+}
+
 void PreviewController::request_render(bool interactive, bool draft_only) {
+    sync_display_transform();
     PreviewView view;
     view.zoom = zoom_;
     view.center_x = settings_.animation.center_x;
@@ -503,7 +611,15 @@ void PreviewController::tick(double delta_seconds) {
 }
 
 auto PreviewController::poll_frame(PreviewFrame& out) -> bool {
-    return renderer_.take_frame(out);
+    if (!renderer_.take_frame(out)) {
+        return false;
+    }
+    capture_frame_metadata(out);
+    return true;
+}
+
+auto PreviewController::display_transform() const -> PreviewDisplayTransform {
+    return display_transform_;
 }
 
 auto PreviewController::hud() const -> PreviewHud {
@@ -543,7 +659,11 @@ void PreviewController::request_final() {
 
 auto PreviewController::wait_for_final(PreviewFrame& out,
                                        std::chrono::milliseconds timeout) -> bool {
-    return renderer_.wait_for_final(requested_revision_, out, timeout);
+    if (!renderer_.wait_for_final(requested_revision_, out, timeout)) {
+        return false;
+    }
+    capture_frame_metadata(out);
+    return true;
 }
 
 } // namespace mandelbrot_preview

@@ -1022,6 +1022,76 @@ void test_iterations_and_pixel_order() {
     CHECK(swapped);
 }
 
+void test_generate_region_matches_full_frame() {
+    constexpr int width = 64;
+    constexpr int height = 36;
+    constexpr int max_iterations = 24;
+    Mandelbrot mandelbrot(width, height, max_iterations, 1);
+    mandelbrot.setView(1.0, -0.5, 0.0);
+    mandelbrot.set_pixel_order(Mandelbrot::PixelOrder::Rgb);
+    std::vector<std::uint8_t> full(static_cast<std::size_t>(width) * height * 3);
+    mandelbrot.generate_frame({.bgr=full.data(), .bgr_stride=width * 3});
+
+    constexpr int region_x = 5;
+    constexpr int region_y = 3;
+    constexpr int region_w = 10;
+    constexpr int region_h = 7;
+    std::vector<std::uint8_t> region(static_cast<std::size_t>(region_w) * region_h * 3);
+    mandelbrot.generate_region({
+        .x = region_x,
+        .y = region_y,
+        .width = region_w,
+        .height = region_h,
+        .bgr = region.data(),
+        .bgr_stride = region_w * 3,
+    });
+    bool matches = true;
+    for (int row = 0; row < region_h; ++row) {
+        for (int col = 0; col < region_w; ++col) {
+            for (int channel = 0; channel < 3; ++channel) {
+                const std::size_t dst =
+                    (static_cast<std::size_t>(row) * region_w + col) * 3 + channel;
+                const std::size_t src =
+                    (static_cast<std::size_t>(row + region_y) * width + col + region_x) * 3 +
+                    channel;
+                matches = matches && region[dst] == full[src];
+            }
+        }
+    }
+    CHECK(matches);
+
+    // Float32 direct path uses the same region geometry.
+    Mandelbrot f32(width, height, max_iterations, 1);
+    f32.set_precision(Mandelbrot::Precision::Float32);
+    f32.setView(1.0, -0.5, 0.0);
+    f32.set_pixel_order(Mandelbrot::PixelOrder::Rgb);
+    std::vector<std::uint8_t> full_f32(static_cast<std::size_t>(width) * height * 3);
+    f32.generate_frame({.bgr=full_f32.data(), .bgr_stride=width * 3});
+    std::vector<std::uint8_t> region_f32(region.size());
+    f32.generate_region({
+        .x = region_x,
+        .y = region_y,
+        .width = region_w,
+        .height = region_h,
+        .bgr = region_f32.data(),
+        .bgr_stride = region_w * 3,
+    });
+    bool matches_f32 = true;
+    for (int row = 0; row < region_h; ++row) {
+        for (int col = 0; col < region_w; ++col) {
+            for (int channel = 0; channel < 3; ++channel) {
+                const std::size_t dst =
+                    (static_cast<std::size_t>(row) * region_w + col) * 3 + channel;
+                const std::size_t src =
+                    (static_cast<std::size_t>(row + region_y) * width + col + region_x) * 3 +
+                    channel;
+                matches_f32 = matches_f32 && region_f32[dst] == full_f32[src];
+            }
+        }
+    }
+    CHECK(matches_f32);
+}
+
 void test_palettes_and_cpu_double_single() {
     constexpr int width = 32;
     constexpr int height = 32;
@@ -1300,6 +1370,7 @@ auto main() -> int {
     test_early_escape_secondary_reference();
     test_generate_into();
     test_iterations_and_pixel_order();
+    test_generate_region_matches_full_frame();
     test_palettes_and_cpu_double_single();
     test_video_codec_mapping();
     test_generate_frame_validation();

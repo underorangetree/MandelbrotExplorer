@@ -216,6 +216,70 @@ auto test_direct_double_single_backend(RenderBackend& backend) -> bool {
     return true;
 }
 
+auto test_region_backend(RenderBackend& backend) -> bool {
+    constexpr int width = 64;
+    constexpr int height = 36;
+    constexpr int max_iterations = 256;
+    constexpr double zoom = 1e4;
+    constexpr double center_x = -0.743643887037158704752191506114774;
+    constexpr double center_y = 0.131825904205311970493132056385139;
+    constexpr int region_x = 5;
+    constexpr int region_y = 3;
+    constexpr int region_width = 13;
+    constexpr int region_height = 7;
+    const std::array<Mandelbrot::Precision, 3> precisions = {
+        Mandelbrot::Precision::Float32,
+        Mandelbrot::Precision::DoubleSingle,
+        Mandelbrot::Precision::Float64,
+    };
+    for (const Mandelbrot::Precision precision : precisions) {
+        if (precision == Mandelbrot::Precision::Float64 && !backend.supports_fp64()) {
+            continue;
+        }
+        Mandelbrot gpu(width, height, max_iterations, 2);
+        gpu.set_precision(precision);
+        gpu.set_pixel_order(Mandelbrot::PixelOrder::Rgb);
+        gpu.setView(zoom, center_x, center_y);
+        gpu.set_backend(&backend);
+        const Frame full = render(gpu, true, false);
+        CHECK(!gpu.backend_failed());
+        gpu.set_backend(&backend);
+        std::vector<std::uint8_t> region(
+            static_cast<std::size_t>(region_width) * region_height * 3);
+        gpu.generate_region({
+            .x = region_x,
+            .y = region_y,
+            .width = region_width,
+            .height = region_height,
+            .bgr = region.data(),
+            .bgr_stride = static_cast<std::size_t>(region_width) * 3,
+        });
+        CHECK(!gpu.backend_failed());
+        std::size_t differences = 0;
+        for (int row = 0; row < region_height; ++row) {
+            for (int col = 0; col < region_width; ++col) {
+                const std::size_t dst =
+                    (static_cast<std::size_t>(row) * region_width + col) * 3;
+                const std::size_t src =
+                    (static_cast<std::size_t>(row + region_y) * gpu.storage_width() +
+                     col + region_x) * 3;
+                for (int channel = 0; channel < 3; ++channel) {
+                    differences += region[dst + channel] != full.colors[src + channel] ? 1 : 0;
+                }
+            }
+        }
+        std::printf("region %s: %zu channel differences\n",
+                    precision == Mandelbrot::Precision::Float32
+                        ? "float32"
+                        : (precision == Mandelbrot::Precision::DoubleSingle
+                               ? "double-single"
+                               : "float64"),
+                    differences);
+        CHECK(differences == 0);
+    }
+    return true;
+}
+
 auto test_perturbation_backend(RenderBackend& backend) -> bool {
     if (!backend.supports_perturbation()) {
         std::printf("skipping BLA: backend does not support perturbation\n");
@@ -340,6 +404,9 @@ auto test_backend(RenderBackend& backend) -> bool {
         CHECK(same_valid_region);
     }
     if (!test_direct_double_single_backend(backend)) {
+        return false;
+    }
+    if (!test_region_backend(backend)) {
         return false;
     }
     if (!test_perturbation_backend(backend)) {

@@ -29,8 +29,11 @@ ctest --test-dir build/... -R "preview|preview_selftest"
 
 ## 操作
 
-- **平移**：在图像区域按住左键拖动。
-- **缩放**：滚轮以鼠标位置为中心缩放；双击或 `R` 重置视角。
+- **平移**：在图像区域按住左键拖动。鼠标位移按子像素累积并以整像素平移，低速拖动不会丢失；
+  深缩放时中心坐标用 MPFR 增量更新（保留超过 double 的小数位）。画面立即跟随旧帧移动，
+  只计算新暴露的边缘区域，状态显示 `pan reuse`，松开后复用缓存帧（`cached frame`）。
+- **缩放**：滚轮以鼠标位置为中心缩放；缩放期间旧帧通过显示变换缩放/平移后继续显示，直到
+  新帧到达；双击或 `R` 重置视角。
 - **CPU 动画预览**：`Space` 播放/暂停，左右方向键逐帧，时间轴可拖动跳转；左侧面板可改
   起始/结束缩放、时长与 FPS。
 - **HUD**：`H` 开关；显示 FPS、最近一帧/草稿耗时、阶段进度、后端与设备、缩放与状态；
@@ -50,6 +53,16 @@ UI 线程只负责 GLFW/ImGui 输入、OpenGL 纹理上传与显示；渲染工�
   非草稿渲染、丢弃过期帧；连续草稿之间不互相取消，避免慢速 CPU 上交互/播放饿死工作线程。
 - **GPU 实时路径**：浅层/中等深度直接由 GPU 整帧渲染（`GPU realtime`）；交互时跳过构建
   高精度轨道，保持低延迟；停止后按精度策略决定是否转入 CPU 高精度路径。
+- **增量平移**：渲染器缓存最近一帧完整全分辨率结果（`CachedSurface`）。仅平移且缩放/配置
+  不变时，按整数像素计算位移，把旧像素直接移位复制，再用
+  `Mandelbrot::generate_region()` 只渲染新暴露的条带（CPU/GPU direct 均支持；HP 模式继续
+  使用旧参考轨道作为 anchor，通过扰动偏移渲染锚点视口外的条带，不重建轨道）。松开鼠标
+  后同一视角的最终请求直接发布缓存，`rendered_pixels == 0`。预览测试验证重叠区逐像素
+  一致、深层 HP 平移条带与重新完整渲染逐像素一致。
+- **缩放占位与显示变换**：`PreviewDisplayTransform` 把当前视口像素仿射映射到上一帧纹理
+  像素；平移/缩放/改窗口尺寸时 UI 立即变换旧图（未覆盖区域保持背景色），新帧到达后重置。
+  深层缩放时不再用交互式直接草稿（块状）覆盖旧清晰帧，而是保留缩放后的旧帧直到停止交互后
+  CPU HP 细化帧到达。
 - **深度/精度判定**（`compute_view_precision`）：按实际坐标数组计算相邻像素的 double/float
   ULP 间距。`float64` 低于 `perturbation_threshold_ulps`（默认 4）、`float32` 低于阈值
   或小于 2 ULP、`double-single` 低于 256 个 double ULP 时视为需要高精度深路径：
@@ -71,14 +84,21 @@ UI 线程只负责 GLFW/ImGui 输入、OpenGL 纹理上传与显示；渲染工�
 - `src/PreviewApp.cpp`：GLFW/ImGui/OpenGL 前端与 `--selftest`。
 - `src/PreviewSelftest.{h,cpp}`：headless 冒烟测试，覆盖 CPU 渐进、交互、动画、调色板、
   GPU/回退与深层精度路径。
-- `tests/preview_tests.cpp`（ctest `preview`）：覆盖渐进阶段、取消/最新帧优先、控制器与
-  selftest；GUI 开启时 ctest `preview_selftest` 运行 `MandelbrotExplorerPreview --selftest`。
+- `tests/preview_tests.cpp`（ctest `preview`）：覆盖渐进阶段、取消/最新帧优先、增量平移
+  （重叠区复用、新条带像素数、深层 HP 平移与新鲜渲染一致）、显示变换（平移/缩放/帧到达
+  复位）、控制器与 selftest；GUI 开启时 ctest `preview_selftest` 运行
+  `MandelbrotExplorerPreview --selftest`。`gpu_tests` 比较 GPU 与 CPU 的
+  `generate_region` 输出（float32/double-single/float64 逐字节一致），`mandelbrot_tests`
+  验证 region 与整帧裁剪一致，`high_precision_tests` 验证 `shift_center` 深缩放精度。
 
 ## 手动验收记录
 
-RTX 5060 Laptop（Windows，CUDA 构建，HP 未启用）1280×800 窗口：
+RTX 5060 Laptop（Windows，CUDA + HP 构建，MPFR/GMP 已启用）窗口：
 
 - 默认 `double-single` + `auto`（CUDA）在 zoom 0.8 为 `GPU realtime`，vsync 约 120 FPS，
   帧耗时约 2.4–2.7 ms；
 - 动画播放（`Space`）推进时间轴与缩放，HUD 显示 `stage 1/1`、`cuda` 设备与约 2.4 ms；
-- 暂停后拖动平移并滚轮缩放至约 223×，中心坐标更新，GPU 帧耗时约 6.5 ms，画面即时刷新。
+- 慢速拖动平移时中心坐标连续更新，重叠区域复用旧帧、仅渲染新条带；松开后 HUD 状态为
+  `cached frame`，帧耗时降到约 1.8 ms；
+- 滚轮缩放以光标为中心，旧帧经显示变换缩放/定位，新帧到达后替换；深缩放（`float64`）
+  停止交互后自动切到 `CPU HP/BLA+SA` 并细化为清晰图像。

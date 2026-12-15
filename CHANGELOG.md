@@ -82,6 +82,17 @@
   以光标为中心缩放、双击/`R` 重置视角、`Space` 播放/暂停、左右方向键逐帧、`H` 开关 HUD；
   `--selftest` 无窗口冒烟测试。vcpkg 依赖：`imgui[glfw-binding,opengl3-binding]`、`glfw3`、
   `glad`；核心库、C ABI、Python wheel 与 headless 构建不受影响。
+- 预览交互改进：鼠标拖拽按子像素累积并以整像素平移，低速移动不再丢失；深缩放平移/缩放
+  通过 `HighPrecision::shift_center`/`center_shift_pixels` 在 MPFR 中更新完整中心文本，
+  突破 double 的亚 ULP 中心限制。新增 `Mandelbrot::generate_region()`（CPU direct、GPU
+  direct、HP 扰动；GPU 三种精度与整帧逐字节一致）：仅平移时渲染器缓存最近全分辨率帧
+  （`CachedSurface`），旧重叠区域直接移位复制，只计算新暴露条带（HP 模式沿用旧参考轨道
+  anchor），松开后复用缓存且 `rendered_pixels == 0`。缩放时 `PreviewDisplayTransform`
+  把上一帧按像素仿射映射到当前视野（平移/缩放/窗口变化期间立即复用旧图），深层缩放不再
+  用块状直接草稿覆盖旧清晰帧，而是保持旧图缩放直到 CPU HP 细化帧到达。`PreviewFrame` 增加
+  `zoom/center/text/incremental/rendered_pixels` 元数据；`preview_tests`、`gpu_tests`、
+  `mandelbrot_tests`、`high_precision_tests` 覆盖增量平移、深层 HP 条带与新鲜渲染逐像素
+  一致、显示变换和深缩放中心精度。
 - 测试：新增 `preview_tests`（`preview` ctest，覆盖渐进阶段、取消/最新帧优先、控制器交互/
   动画/调色板/深度精度策略与 selftest）、GUI 构建的 `preview_selftest`、`cli_double_single`、
   `cli_palette`、HP 提前逃逸辅参考回退测试（`high_precision_tests`）、GPU double-single

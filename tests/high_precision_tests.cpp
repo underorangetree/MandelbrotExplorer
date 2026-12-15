@@ -630,6 +630,35 @@ void test_early_escape_secondary_reference() {
     CHECK(differences == 0);
 }
 
+void test_shift_center_precision() {
+    const mandelbrot::HighPrecisionCenter base{"0", "0"};
+    const auto simple = mandelbrot::shift_center(base, 1e-17, -2e-17, 256);
+    CHECK(std::fabs(simple.x_double - 1e-17) < 1e-30);
+    CHECK(std::fabs(simple.y_double + 2e-17) < 1e-30);
+    CHECK(simple.x.find("e-18") != std::string::npos ||
+          simple.x.find("e-17") != std::string::npos);
+
+    const std::string center_x = "-0.743643887037158704752191506114774";
+    const std::string center_y = "0.131825904205311970493132056385139";
+    const double zoom = 1e16;
+    const std::uint32_t bits = mandelbrot::high_precision_bits(zoom, 0.75);
+    const double delta = 4.0 / 64.0 / zoom;
+    const double offset_x = 8.0 * delta;
+    const double offset_y = -3.0 * delta;
+    const auto shifted = mandelbrot::shift_center(
+        {center_x, center_y}, offset_x, offset_y, bits);
+    CHECK(shifted.x != center_x);
+    CHECK(shifted.y != center_y);
+    const auto back = mandelbrot::center_shift_pixels(
+        {shifted.x, shifted.y}, {center_x, center_y}, delta, bits);
+    CHECK(std::fabs(back.first - 8.0) < 1e-9);
+    CHECK(std::fabs(back.second + 3.0) < 1e-9);
+    const auto forward = mandelbrot::center_shift_pixels(
+        {center_x, center_y}, {shifted.x, shifted.y}, delta, bits);
+    CHECK(std::fabs(forward.first + 8.0) < 1e-9);
+    CHECK(std::fabs(forward.second - 3.0) < 1e-9);
+}
+
 void test_float64_ulp_diagnostic() {
     Mandelbrot mandelbrot(64, 64, 16, 1);
     mandelbrot.setView(1e6, -0.7436438870371587, 0.13182590420531197);
@@ -656,6 +685,7 @@ auto main() -> int {
     test_series_approximation_matches_scalar();
     test_auto_series_approximation();
     test_early_escape_secondary_reference();
+    test_shift_center_precision();
     test_float64_ulp_diagnostic();
     std::puts("high precision tests passed");
     return 0;

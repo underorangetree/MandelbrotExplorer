@@ -37,6 +37,19 @@ public:
         std::int32_t* iterations = nullptr;
         std::size_t iterations_stride = 0;
     };
+    // A rectangular sub-region of the current view, in pixels relative to the
+    // view center (may extend outside [0, width) for pan-strip rendering).
+    // Colors only; used by the preview's incremental panning. The region is
+    // rendered with the same view, reference orbit and color map as
+    // generate_frame(), without recomputing pixels outside it.
+    struct RegionTargets {
+        int x = 0;
+        int y = 0;
+        int width = 0;
+        int height = 0;
+        uint8_t* bgr = nullptr;
+        std::size_t bgr_stride = 0;
+    };
 private:
     template <typename T>
     struct AlignedDelete {
@@ -59,6 +72,7 @@ private:
     std::unique_ptr<float, AlignedDelete<float>> i_data_f;
     ThreadPool thread_pool;
     std::vector<uint8_t> image; // height x width x 3, in pixel_order_
+    std::vector<uint8_t> region_scratch_;
     uint8_t* color_output_ = nullptr;
     std::size_t color_step_ = 0;
     uint8_t* iteration_output_ = nullptr;
@@ -233,6 +247,11 @@ public:
     // Minimum spacing between adjacent float64 coordinates of the current view,
     // measured in ULPs; 0 means adjacent pixels collapse to the same double.
     [[nodiscard]] auto float64_min_step_ulps() const -> double;
+    // Renders only RegionTargets::width x height pixels starting at (x, y) in
+    // the current view's pixel coordinates. Colors only. Uses the same direct
+    // or perturbation path as generate_frame(); negative x/y are allowed so a
+    // pan strip can be rendered relative to an older reference-orbit anchor.
+    void generate_region(const RegionTargets& targets);
     [[nodiscard]] auto kernel_name() const -> const char*;
     [[nodiscard]] auto perturbation_kernel_name() const -> const char* { return perturbation_kernel_name_; }
     [[nodiscard]] auto thread_count() const -> int;

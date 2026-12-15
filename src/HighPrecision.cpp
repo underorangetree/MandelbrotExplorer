@@ -3,7 +3,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iomanip>
+#include <sstream>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <boost/multiprecision/mpfr.hpp>
 
@@ -93,7 +96,52 @@ auto parse_center(const HighPrecisionCenter& center, unsigned digits,
     parsed_imag = mpfr_float(center.y.c_str(), digits);
 }
 
+auto format_center_value(const mpfr_float& value, unsigned digits) -> std::string {
+    std::ostringstream stream;
+    stream << std::scientific << std::setprecision(static_cast<int>(digits) + 2) << value;
+    return stream.str();
+}
+
 } // namespace
+
+auto shift_center(const HighPrecisionCenter& center, double offset_real,
+                  double offset_imag, std::uint32_t bits)
+    -> HighPrecisionCenterValue {
+    validate_center(center, 0, bits);
+    if (!std::isfinite(offset_real) || !std::isfinite(offset_imag)) {
+        throw std::invalid_argument("high-precision center offset must be finite");
+    }
+    const unsigned digits = bits_to_digits10(bits);
+    mpfr_float x(center.x.c_str(), digits);
+    mpfr_float y(center.y.c_str(), digits);
+    x += mpfr_float(offset_real, digits);
+    y += mpfr_float(offset_imag, digits);
+    HighPrecisionCenterValue result;
+    result.x = format_center_value(x, digits);
+    result.y = format_center_value(y, digits);
+    result.x_double = x.convert_to<double>();
+    result.y_double = y.convert_to<double>();
+    return result;
+}
+
+auto center_shift_pixels(const HighPrecisionCenter& from,
+                         const HighPrecisionCenter& to, double delta,
+                         std::uint32_t bits) -> std::pair<double, double> {
+    validate_center(from, 0, bits);
+    validate_center(to, 0, bits);
+    if (!(delta > 0.0) || !std::isfinite(delta)) {
+        throw std::invalid_argument("high-precision pixel delta must be finite and positive");
+    }
+    const unsigned digits = bits_to_digits10(bits);
+    mpfr_float from_x(from.x.c_str(), digits);
+    mpfr_float from_y(from.y.c_str(), digits);
+    mpfr_float to_x(to.x.c_str(), digits);
+    mpfr_float to_y(to.y.c_str(), digits);
+    const mpfr_float delta_mpfr(delta, digits);
+    const mpfr_float dx = (from_x - to_x) / delta_mpfr;
+    const mpfr_float dy = (from_y - to_y) / delta_mpfr;
+    return {dx.convert_to<double>(), dy.convert_to<double>()};
+}
 
 auto compute_reference_orbit(const HighPrecisionCenter& center,
                              int max_iterations,

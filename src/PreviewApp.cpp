@@ -160,8 +160,14 @@ void draw_panel(PreviewController& controller, bool& show_hud) {
 
     ImGui::SeparatorText("View");
     ImGui::Text("Zoom: %.9g", controller.zoom());
-    ImGui::TextWrapped("Center X: %s", controller.center_x_text().c_str());
-    ImGui::TextWrapped("Center Y: %s", controller.center_y_text().c_str());
+    ImGui::Text("Center X: %.12g", controller.center_x());
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", controller.center_x_text().c_str());
+    }
+    ImGui::Text("Center Y: %.12g", controller.center_y());
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("%s", controller.center_y_text().c_str());
+    }
     if (ImGui::Button("Reset view (R)")) {
         controller.reset_view();
     }
@@ -248,8 +254,15 @@ void draw_panel(PreviewController& controller, bool& show_hud) {
                 static_cast<unsigned long long>(hud.frames_dropped));
 }
 
+struct CanvasDragState {
+    bool active = false;
+    ImVec2 last_position{};
+    double accum_x = 0.0;
+    double accum_y = 0.0;
+};
+
 void draw_canvas(PreviewController& controller, TextureState& texture, const ImVec2& position,
-                 const ImVec2& size, bool show_hud) {
+                 const ImVec2& size, bool show_hud, CanvasDragState& drag) {
     ImGui::SetNextWindowPos(position);
     ImGui::SetNextWindowSize(size);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
@@ -271,8 +284,40 @@ void draw_canvas(PreviewController& controller, TextureState& texture, const ImV
     ImDrawList* const draw_list = ImGui::GetWindowDrawList();
     const ImVec2 end(origin.x + avail.x, origin.y + avail.y);
     if (texture.texture != 0) {
-        draw_list->AddImage(
-            ImTextureRef(static_cast<ImTextureID>(texture.texture)), origin, end);
+        const PreviewDisplayTransform transform = controller.display_transform();
+        if (transform.valid && transform.scale_x > 0.0 && transform.scale_y > 0.0 &&
+            transform.frame_width > 0 && transform.frame_height > 0) {
+            // Map the cached frame texture into the current view using its
+            // pixel-space affine transform; uncovered areas stay dark until
+            // the new/incremental frame arrives.
+            const double view_width =
+                static_cast<double>(std::max(1, controller.viewport_width()));
+            const double view_height =
+                static_cast<double>(std::max(1, controller.viewport_height()));
+            const double to_screen_x = static_cast<double>(avail.x) / view_width;
+            const double to_screen_y = static_cast<double>(avail.y) / view_height;
+            const double px0 = (0.0 - transform.offset_x) / transform.scale_x;
+            const double py0 = (0.0 - transform.offset_y) / transform.scale_y;
+            const double px1 =
+                (static_cast<double>(transform.frame_width) - transform.offset_x) /
+                transform.scale_x;
+            const double py1 =
+                (static_cast<double>(transform.frame_height) - transform.offset_y) /
+                transform.scale_y;
+            const ImVec2 image_min(
+                origin.x + static_cast<float>(px0 * to_screen_x),
+                origin.y + static_cast<float>(py0 * to_screen_y));
+            const ImVec2 image_max(
+                origin.x + static_cast<float>(px1 * to_screen_x),
+                origin.y + static_cast<float>(py1 * to_screen_y));
+            draw_list->PushClipRect(origin, end, true);
+            draw_list->AddImage(
+                ImTextureRef(static_cast<ImTextureID>(texture.texture)), image_min, image_max);
+            draw_list->PopClipRect();
+        } else {
+            draw_list->AddImage(
+                ImTextureRef(static_cast<ImTextureID>(texture.texture)), origin, end);
+        }
     } else {
         draw_list->AddText(ImVec2(origin.x + 16.0f, origin.y + 16.0f),
                            IM_COL32(200, 200, 210, 255), "Rendering preview...");
@@ -282,11 +327,34 @@ void draw_canvas(PreviewController& controller, TextureState& texture, const ImV
     const float scale_y = static_cast<float>(controller.viewport_height()) / avail.y;
     const ImGuiIO& io = ImGui::GetIO();
     if (active) {
-        const ImVec2 delta = io.MouseDelta;
-        if (delta.x != 0.0f || delta.y != 0.0f) {
-            controller.pan_by_pixels(static_cast<double>(delta.x) * scale_x,
-                                     static_cast<double>(delta.y) * scale_y);
+        if (!drag.active) {
+            drag.active = true;
+            drag.last_position = io.MousePos;
+            drag.accum_x = 0.0;
+            drag.accum_y = 0.0;
         }
+        const ImVec2 position_now = io.MousePos;
+        const double delta_x =
+            static_cast<double>(position_now.x - drag.last_position.x) * scale_x;
+        const double delta_y =
+            static_cast<double>(position_now.y - drag.last_position.y) * scale_y;
+        drag.last_position = position_now;
+        if (std::isfinite(delta_x) && std::isfinite(delta_y)) {
+            // Accumulate sub-pixel mouse motion and pan in whole viewport
+            // pixels so slow drags are never lost and the renderer can reuse
+            // the overlapping region exactly.
+            drag.accum_x += delta_x;
+            drag.accum_y += delta_y;
+            const double whole_x = std::trunc(drag.accum_x);
+            const double whole_y = std::trunc(drag.accum_y);
+            if (whole_x != 0.0 || whole_y != 0.0) {
+                drag.accum_x -= whole_x;
+                drag.accum_y -= whole_y;
+                controller.pan_by_pixels(whole_x, whole_y);
+            }
+        }
+    } else if (drag.active) {
+        drag = {};
     }
     if (hovered && io.MouseWheel != 0.0f) {
         const double factor = std::pow(1.25, static_cast<double>(io.MouseWheel));
@@ -410,6 +478,7 @@ auto run_gui() -> int {
     PreviewController controller;
     TextureState texture;
     bool show_hud = true;
+    CanvasDragState drag;
     double last_time = glfwGetTime();
 
     while (glfwWindowShouldClose(window) == GLFW_FALSE) {
@@ -474,7 +543,7 @@ auto run_gui() -> int {
         ImGui::PopStyleColor();
 
         draw_canvas(controller, texture, ImVec2(panel_width, 0.0f),
-                    ImVec2(canvas_width, canvas_height), show_hud);
+                    ImVec2(canvas_width, canvas_height), show_hud, drag);
 
         ImGui::Render();
         glViewport(0, 0, framebuffer_width, framebuffer_height);

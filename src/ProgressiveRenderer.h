@@ -45,6 +45,13 @@ struct PreviewFrame {
     bool used_gpu = false;
     bool used_perturbation = false;
     bool precision_limited = false;
+    bool incremental = false;
+    std::uint64_t rendered_pixels = 0;
+    double zoom = 1.0;
+    double center_x = 0.0;
+    double center_y = 0.0;
+    std::string center_x_text;
+    std::string center_y_text;
     std::string backend_name;
     std::string device_name;
     std::string status;
@@ -135,8 +142,37 @@ private:
         int threads = 0;
     };
 
+    // Last complete full-resolution frame. It lets a pan-only request reuse
+    // the old pixels (shifted) and render only newly exposed strips relative
+    // to the cached reference-orbit anchor.
+    struct CachedSurface {
+        bool valid = false;
+        int width = 0;
+        int height = 0;
+        double zoom = 1.0;
+        double center_x = 0.0;
+        double center_y = 0.0;
+        std::string center_x_text;
+        std::string center_y_text;
+        int shift_x = 0; // cumulative content shift from the anchor view
+        int shift_y = 0;
+        RenderSettings settings;
+        std::shared_ptr<Mandelbrot> anchor;
+        std::vector<std::uint8_t> rgb;
+        bool used_gpu = false;
+        bool used_perturbation = false;
+        bool precision_limited = false;
+        std::string backend_name;
+        std::string device_name;
+        std::string status_base;
+    };
+
     void worker_loop();
     void render_request(const Request& request);
+    void render_pan_reuse(const Request& request, int shift_x, int shift_y,
+                          int new_anchor_shift_x, int new_anchor_shift_y);
+    void invalidate_cached_surface();
+    auto try_pan_reuse(const Request& request) -> bool;
     auto ensure_backend(const RenderSettings& settings, std::string& status)
         -> RenderBackend*;
     void ensure_orbit(const Request& request);
@@ -181,6 +217,7 @@ private:
     std::string orbit_status_;
     std::vector<StageCache> stages_;
     std::vector<std::uint8_t> render_buffer_;
+    CachedSurface cached_;
 };
 
 } // namespace mandelbrot_preview

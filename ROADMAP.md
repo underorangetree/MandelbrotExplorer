@@ -99,8 +99,9 @@ wheel 与现有 CI 不受影响。
 - [x] GPU 实时渲染：交互帧率下的平移/缩放；浅/中层 GPU direct（含 double-single/float32/
       float64），交互时跳过 HP 轨道；停止后按坐标 ULP 深度阈值转 CPU HP/BLA/SA 精细化或
       标记 `precision limited`；GPU 失败禁用并回退 CPU，可重试
-- [x] 交互：拖动平移、滚轮以光标为中心缩放、双击/R 重置、即时调整 maxiter/后端/精度/调色板/
-      内核/线程/多参考/GPU BLA
+- [x] 交互：拖动平移（子像素累积、深缩放 MPFR 中心更新，仅渲染新暴露条带并复用旧区域）、
+      滚轮以光标为中心缩放（旧帧显示变换复用至新帧/HP 细化完成）、双击/R 重置、即时调整
+      maxiter/后端/精度/调色板/内核/线程/多参考/GPU BLA
 - [x] 性能 HUD：帧率、单帧/草稿耗时、阶段进度、后端与设备、缩放/状态与精度警告
 - [x] GUI / CLI / 库共用同一份配置结构：`src/RenderSettings.h`（CLI `RenderConfig` 继承它，
       `ProgressiveRenderer`/`PreviewController` 直接使用）

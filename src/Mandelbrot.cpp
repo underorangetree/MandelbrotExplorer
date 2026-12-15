@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -266,6 +267,249 @@ void Mandelbrot::render_tile(int row_index, int x_begin, int x_end) {
         };
         kernel_(context);
     }
+}
+
+auto Mandelbrot::generate_region(const RegionTargets& targets) -> void {
+    if (targets.bgr == nullptr || targets.width <= 0 || targets.height <= 0 ||
+        targets.width > requested_width || targets.height > height ||
+        targets.bgr_stride < static_cast<std::size_t>(targets.width) * 3) {
+        throw std::invalid_argument("invalid region targets");
+    }
+    const int region_width = targets.width;
+    const int region_height = targets.height;
+    const std::size_t output_stride = targets.bgr_stride;
+    const bool use_perturbation = perturbation_enabled_ && has_reference_orbit();
+    const auto dispatch_rows = [&](int row_count, const auto& render_row) {
+        if (schedule_ == Schedule::PerRow) {
+            for (int row = 0; row < row_count && !is_cancelled(); ++row) {
+                thread_pool.enqueue([&render_row, row]() { render_row(row); });
+            }
+            thread_pool.wait_all_idle();
+            return;
+        }
+        std::atomic<int> next_row{0};
+        const int workers = thread_pool.thread_count();
+        for (int worker = 0; worker < workers; ++worker) {
+            thread_pool.enqueue([&]() {
+                for (;;) {
+                    if (is_cancelled()) {
+                        return;
+                    }
+                    const int row = next_row.fetch_add(1, std::memory_order_relaxed);
+                    if (row >= row_count) {
+                        return;
+                    }
+                    render_row(row);
+                }
+            });
+        }
+        thread_pool.wait_all_idle();
+    };
+
+    if (use_perturbation) {
+        // The reference orbit is centered on the view center; translate the
+        // region's local pixel grid with the legacy center_low offsets so a
+        // pan strip can be rendered relative to an older orbit anchor.
+        const double center_low_real =
+            static_cast<double>(targets.x + (region_width / 2) - (requested_width / 2)) * delta;
+        const double center_low_imag =
+            static_cast<double>(targets.y + (region_height / 2) - (height / 2)) * delta;
+        const mandelbrot::ReferenceOrbit& orbit = *reference_orbit_;
+        const auto render_row = [&](int row_local) {
+            if (is_cancelled()) {
+                return;
+            }
+            const PerturbationRowContext context{
+                .reference_real = orbit.real.data(),
+                .reference_imag = orbit.imag.data(),
+                .reference_points = static_cast<int>(orbit.size()),
+                .max_iterations = max_iterations,
+                .width = region_width,
+                .height = region_height,
+                .row = row_local,
+                .delta = delta,
+                .center_low_real = center_low_real,
+                .center_low_imag = center_low_imag,
+                .row_ptr = targets.bgr + static_cast<std::size_t>(row_local) * output_stride,
+                .iterations = nullptr,
+                .color_map = color_map.data(),
+                .x_begin = 0,
+                .x_end = region_width,
+                .bla = bla_table_.get(),
+                .sa = series_approximation_.get(),
+                .secondary_orbits = reference_orbit_set_ != nullptr
+                    ? reference_orbit_set_->secondary.data()
+                    : nullptr,
+                .secondary_orbit_count = secondary_reference_orbit_count(),
+            };
+            if (perturbation_kernel_ != nullptr) {
+                perturbation_kernel_(context);
+            } else {
+                render_row_perturbation_scalar(context);
+            }
+        };
+        dispatch_rows(region_height, render_row);
+        return;
+    }
+
+    const bool single = precision_ == Precision::Float32;
+    const int padded_width = (region_width + 31) & ~31;
+    const std::size_t scratch_stride = static_cast<std::size_t>(padded_width) * 3;
+    region_scratch_.resize(scratch_stride * static_cast<std::size_t>(region_height));
+
+    if (backend_ != nullptr && !backend_failed_) {
+        const std::size_t coordinate_count = static_cast<std::size_t>(padded_width);
+        std::unique_ptr<float, AlignedDelete<float>> r_region_f;
+        std::unique_ptr<float, AlignedDelete<float>> i_region_f;
+        std::unique_ptr<double, AlignedDelete<double>> r_region;
+        std::unique_ptr<double, AlignedDelete<double>> i_region;
+        if (single) {
+            r_region_f.reset(static_cast<float*>(operator new(
+                coordinate_count * sizeof(float), std::align_val_t(32))));
+            i_region_f.reset(static_cast<float*>(operator new(
+                static_cast<std::size_t>(region_height) * sizeof(float), std::align_val_t(32))));
+            for (int col = 0; col < padded_width; ++col) {
+                const double value = std::fma(
+                    static_cast<double>(targets.x + col - (requested_width / 2)), delta, offset_x);
+                r_region_f.get()[col] = static_cast<float>(value);
+            }
+            for (int row = 0; row < region_height; ++row) {
+                const double value = std::fma(
+                    static_cast<double>(targets.y + row - (height / 2)), delta, offset_y);
+                i_region_f.get()[row] = static_cast<float>(value);
+            }
+        } else {
+            r_region.reset(static_cast<double*>(operator new(
+                coordinate_count * sizeof(double), std::align_val_t(32))));
+            i_region.reset(static_cast<double*>(operator new(
+                static_cast<std::size_t>(region_height) * sizeof(double), std::align_val_t(32))));
+            for (int col = 0; col < padded_width; ++col) {
+                r_region.get()[col] = std::fma(
+                    static_cast<double>(targets.x + col - (requested_width / 2)), delta, offset_x);
+            }
+            for (int row = 0; row < region_height; ++row) {
+                i_region.get()[row] = std::fma(
+                    static_cast<double>(targets.y + row - (height / 2)), delta, offset_y);
+            }
+        }
+        const bool double_single = precision_ == Precision::DoubleSingle;
+        const int rows_per_band =
+            std::clamp(backend_->tile_rows(padded_width, region_height), 1, region_height);
+        bool backend_ok = true;
+        for (int y = 0; y < region_height && !is_cancelled(); y += rows_per_band) {
+            const int band_height = std::min(rows_per_band, region_height - y);
+            const FrameJob job{
+                .width = padded_width,
+                .height = band_height,
+                .max_iterations = max_iterations,
+                .float32 = single,
+                .double_single = double_single,
+                .r_data = single ? static_cast<const void*>(r_region_f.get())
+                                 : static_cast<const void*>(r_region.get()),
+                .i_data = single
+                    ? static_cast<const void*>(i_region_f.get() + y)
+                    : static_cast<const void*>(i_region.get() + y),
+                .color_map = color_map.data(),
+                .color = region_scratch_.data() + static_cast<std::size_t>(y) * scratch_stride,
+                .color_stride = scratch_stride,
+                .iterations = nullptr,
+                .iterations_stride = 0,
+                .cancelled = &cancel_requested_,
+            };
+            if (!backend_->render(job)) {
+                backend_ok = false;
+                break;
+            }
+        }
+        if (backend_ok) {
+            if (!is_cancelled()) {
+                for (int row = 0; row < region_height; ++row) {
+                    std::memcpy(targets.bgr + static_cast<std::size_t>(row) * output_stride,
+                                region_scratch_.data() +
+                                    static_cast<std::size_t>(row) * scratch_stride,
+                                static_cast<std::size_t>(region_width) * 3);
+                }
+            }
+            return;
+        }
+        backend_failed_ = true;
+        backend_error_ = backend_->last_error();
+        if (backend_error_.empty()) {
+            backend_error_ = "GPU backend failed; falling back to the CPU";
+        }
+    }
+
+    // CPU direct path.
+    std::unique_ptr<float, AlignedDelete<float>> r_region_f;
+    std::unique_ptr<float, AlignedDelete<float>> i_region_f;
+    std::unique_ptr<double, AlignedDelete<double>> r_region;
+    std::unique_ptr<double, AlignedDelete<double>> i_region;
+    if (single) {
+        r_region_f.reset(static_cast<float*>(operator new(
+            static_cast<std::size_t>(padded_width) * sizeof(float), std::align_val_t(32))));
+        i_region_f.reset(static_cast<float*>(operator new(
+            static_cast<std::size_t>(region_height) * sizeof(float), std::align_val_t(32))));
+        for (int col = 0; col < padded_width; ++col) {
+            const double value = std::fma(
+                static_cast<double>(targets.x + col - (requested_width / 2)), delta, offset_x);
+            r_region_f.get()[col] = static_cast<float>(value);
+        }
+        for (int row = 0; row < region_height; ++row) {
+            const double value = std::fma(
+                static_cast<double>(targets.y + row - (height / 2)), delta, offset_y);
+            i_region_f.get()[row] = static_cast<float>(value);
+        }
+    } else {
+        r_region.reset(static_cast<double*>(operator new(
+            static_cast<std::size_t>(padded_width) * sizeof(double), std::align_val_t(32))));
+        i_region.reset(static_cast<double*>(operator new(
+            static_cast<std::size_t>(region_height) * sizeof(double), std::align_val_t(32))));
+        for (int col = 0; col < padded_width; ++col) {
+            r_region.get()[col] = std::fma(
+                static_cast<double>(targets.x + col - (requested_width / 2)), delta, offset_x);
+        }
+        for (int row = 0; row < region_height; ++row) {
+            i_region.get()[row] = std::fma(
+                static_cast<double>(targets.y + row - (height / 2)), delta, offset_y);
+        }
+    }
+    const auto render_row = [&](int row) {
+        if (is_cancelled()) {
+            return;
+        }
+        uint8_t* const scratch_row =
+            region_scratch_.data() + static_cast<std::size_t>(row) * scratch_stride;
+        if (single) {
+            const RowContextF context{
+                r_region_f.get(),
+                i_region_f.get()[row],
+                scratch_row,
+                0,
+                padded_width,
+                max_iterations,
+                color_map.data(),
+                nullptr,
+                0,
+            };
+            kernel_f32_(context);
+        } else {
+            const RowContext context{
+                r_region.get(),
+                i_region.get()[row],
+                scratch_row,
+                0,
+                padded_width,
+                max_iterations,
+                color_map.data(),
+                nullptr,
+                0,
+            };
+            kernel_(context);
+        }
+        std::memcpy(targets.bgr + static_cast<std::size_t>(row) * output_stride,
+                    scratch_row, static_cast<std::size_t>(region_width) * 3);
+    };
+    dispatch_rows(region_height, render_row);
 }
 
 auto Mandelbrot::generate() -> const uint8_t* {
