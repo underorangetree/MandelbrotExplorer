@@ -209,6 +209,12 @@ void draw_panel(PreviewController& controller, bool& show_hud) {
         if (animation_changed || timing_changed) {
             controller.set_animation(animation, duration, fps);
         }
+        if (ImGui::Button("Set current as end")) {
+            controller.set_animation_end_to_current();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Use the current view (center and zoom) as the animation end point");
+        }
 
         if (ImGui::Button(controller.animation_playing() ? "Pause (Space)" : "Play (Space)")) {
             controller.toggle_play();

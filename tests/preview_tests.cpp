@@ -342,6 +342,27 @@ void test_preview_controller() {
     controller.stop();
 }
 
+void test_animation_end_to_current() {
+    PreviewController controller;
+    controller.set_viewport(64, 36);
+    controller.apply_settings(make_cpu_settings(64, 36, 16));
+    controller.set_view(4.0, -0.6, 0.2, "-0.6", "0.2");
+    CHECK(std::fabs(controller.zoom() - 4.0) < 1e-12);
+    controller.set_animation_end_to_current();
+    CHECK(std::fabs(controller.animation_end_zoom() - 4.0) < 1e-9);
+    CHECK(std::fabs(controller.zoom() - 4.0) < 1e-12);
+
+    mandelbrot::ZoomAnimation animation = controller.animation();
+    animation.start_zoom = 1.0;
+    controller.set_animation(animation, 1.0, 10.0);
+    controller.seek(0.5);
+    const double current_zoom = controller.zoom();
+    controller.set_animation_end_to_current();
+    CHECK(std::fabs(controller.animation_end_zoom() - current_zoom) < 1e-9);
+    CHECK(std::fabs(controller.zoom() - current_zoom) < 1e-12);
+    controller.stop();
+}
+
 void test_deep_pan_reuse() {
 #ifdef MANDELBROT_EXPLORER_WITH_HP
     const RenderSettings settings = make_cpu_settings(64, 36, 32);
@@ -451,6 +472,7 @@ auto main() -> int {
     test_incremental_pan_reuse();
     test_latest_wins_and_cancel();
     test_preview_controller();
+    test_animation_end_to_current();
     test_deep_pan_reuse();
     test_preview_selftest();
     std::puts("preview tests passed");

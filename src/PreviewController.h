@@ -101,6 +101,9 @@ public:
     void toggle_play();
     void seek(double progress01);
     void step_frame(int delta_frames);
+    // Uses the current view (center/zoom) as the animation endpoint without
+    // moving the current view.
+    void set_animation_end_to_current();
 
     // Frame pump and HUD.
     void tick(double delta_seconds);

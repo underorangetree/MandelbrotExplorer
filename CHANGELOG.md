@@ -82,6 +82,8 @@
   以光标为中心缩放、双击/`R` 重置视角、`Space` 播放/暂停、左右方向键逐帧、`H` 开关 HUD；
   `--selftest` 无窗口冒烟测试。vcpkg 依赖：`imgui[glfw-binding,opengl3-binding]`、`glfw3`、
   `glad`；核心库、C ABI、Python wheel 与 headless 构建不受影响。
+- 预览动画区域新增 **Set current as end** 按钮：直接把当前视角（中心与缩放）设为动画终点，
+  当前画面不跳变；`PreviewController::set_animation_end_to_current()` 可供 headless 使用。
 - 预览交互改进：鼠标拖拽按子像素累积并以整像素平移，低速移动不再丢失；深缩放平移/缩放
   通过 `HighPrecision::shift_center`/`center_shift_pixels` 在 MPFR 中更新完整中心文本，
   突破 double 的亚 ULP 中心限制。新增 `Mandelbrot::generate_region()`（CPU direct、GPU

@@ -564,6 +564,19 @@ void PreviewController::seek(double progress01) {
     }
 }
 
+void PreviewController::set_animation_end_to_current() {
+    settings_.animation.end_zoom = std::clamp(zoom_, 1e-12, 1e300);
+    // Keep the current view as requested. If playback is active, the next tick
+    // naturally evaluates the new end zoom; otherwise no render is needed.
+    if (animation_playing_) {
+        sync_display_transform();
+    } else {
+        pending_settle_ = false;
+        settle_delay_ = 0.0;
+        sync_display_transform();
+    }
+}
+
 void PreviewController::step_frame(int delta_frames) {
     animation_playing_ = false;
     animation_driving_ = true;
