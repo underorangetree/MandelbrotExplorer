@@ -21,11 +21,12 @@ struct HighPrecisionCenter {
 // [64, 4096].
 auto high_precision_bits(double zoom, double center_magnitude) -> std::uint32_t;
 
-// Computes Z_0..Z_N (Z_0 = 0) around the double-rounded center at `bits`
-// bits, stopping early when the reference orbit escapes. The residual center
-// (parsed - double-rounded) is stored in ReferenceOrbit so the perturbation
-// loop can add it to every pixel offset. Throws std::invalid_argument for
-// invalid input and std::runtime_error when an MPFR value cannot be parsed.
+// Computes Z_0..Z_N (Z_0 = 0) around the full parsed center at `bits` bits,
+// rounding each Z_n to double and stopping early when the reference orbit
+// escapes. Pixel offsets are relative to that full center; the double-rounded
+// center and residual are stored in ReferenceOrbit for diagnostics only.
+// Throws std::invalid_argument for invalid input and std::runtime_error when
+// an MPFR value cannot be parsed.
 auto compute_reference_orbit(const HighPrecisionCenter& center,
                              int max_iterations,
                              std::uint32_t bits) -> ReferenceOrbit;

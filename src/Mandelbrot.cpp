@@ -191,8 +191,6 @@ void Mandelbrot::render_perturbation_tile(int row_index, int x_begin, int x_end)
         .height = height,
         .row = row_index,
         .delta = delta,
-        .center_low_real = orbit.center_low_real,
-        .center_low_imag = orbit.center_low_imag,
         .row_ptr = row_color,
         .iterations = row_iterations,
         .color_map = color_map.data(),
@@ -374,8 +372,6 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
                 .entry_count = static_cast<int>(bla_table_->entries.size()),
                 .entry_offsets = bla_table_->offsets.data(),
                 .sa = series_approximation_.get(),
-                .center_low_real = reference_orbit_->center_low_real,
-                .center_low_imag = reference_orbit_->center_low_imag,
                 .delta = delta,
                 .color_map = color_map.data(),
                 .color = targets.bgr != nullptr

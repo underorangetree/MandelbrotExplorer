@@ -6,19 +6,21 @@
 namespace mandelbrot {
 
 // Reference orbit for perturbation rendering: Z_0 = 0, Z_{n+1} = Z_n^2 + C.
-// The values are computed at high precision and stored as double for the
-// per-pixel perturbation loop. `real` and `imag` always have the same length.
+// The orbit is computed at high precision around the full parsed center C and
+// each Z_n is rounded to double for the per-pixel perturbation loop. Perturbed
+// pixels only add their in-view offset to C, so the center's low bits never
+// need to be added to a tiny pixel delta. `real` and `imag` always have the
+// same length.
 struct ReferenceOrbit {
     std::vector<double> real;
     std::vector<double> imag;
-    // The reference orbit is computed around the double-rounded center
-    // (center_high); center_low = parsed_center - center_high is added to
-    // every per-pixel offset. This preserves the center down to the precision
-    // of a double residual without storing the orbit itself at high precision.
+    // Double-rounded parsed center and its residual (parsed - rounded),
+    // kept for diagnostics. Perturbation kernels use the full-center orbit and
+    // leave their legacy center_low offset fields at zero.
     double center_high_real = 0.0;
     double center_high_imag = 0.0;
-    double center_low_real = 0.0;
-    double center_low_imag = 0.0;
+    double center_residual_real = 0.0;
+    double center_residual_imag = 0.0;
     std::uint32_t bits = 0;
     bool escaped = false;
 

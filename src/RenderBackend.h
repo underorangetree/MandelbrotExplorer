@@ -41,6 +41,8 @@ struct PerturbationFrameJob {
     int entry_count = 0;
     const std::int32_t* entry_offsets = nullptr; // length reference_points + 1
     const mandelbrot::SeriesApproximation* sa = nullptr;
+    // Optional legacy center offset for manually built orbits; HP orbits are
+    // centered at the full parsed center and leave these zero.
     double center_low_real = 0.0;
     double center_low_imag = 0.0;
     double delta = 0.0;

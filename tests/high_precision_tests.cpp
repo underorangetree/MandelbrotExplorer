@@ -91,8 +91,8 @@ void test_reference_orbit_high_precision_center() {
     CHECK(orbit.imag[0] == 0.0);
     CHECK(orbit.center_high_real == std::stod(x));
     CHECK(orbit.center_high_imag == std::stod(y));
-    CHECK(std::fabs(orbit.center_low_real) > 0.0);
-    CHECK(std::fabs(orbit.center_low_imag) > 0.0);
+    CHECK(std::fabs(orbit.center_residual_real) > 0.0);
+    CHECK(std::fabs(orbit.center_residual_imag) > 0.0);
     CHECK(orbit.real[1] == orbit.center_high_real);
     CHECK(orbit.imag[1] == orbit.center_high_imag);
     CHECK(close(orbit.real[1], std::stod(x)));
@@ -107,13 +107,61 @@ void test_reference_orbit_high_precision_center() {
     CHECK(threw);
 
     // The high part is the same double for both strings; the extra decimal
-    // digit must survive in center_low.
+    // digit must survive in the diagnostic residual.
     const auto rounded = mandelbrot::compute_reference_orbit(
         {"-0.7436438870371587", "0.13182590420531197"}, 4, 128);
     const auto extended = mandelbrot::compute_reference_orbit(
         {"-0.74364388703715871", "0.13182590420531197"}, 4, 128);
     CHECK(rounded.center_high_real == extended.center_high_real);
-    CHECK(rounded.center_low_real != extended.center_low_real);
+    CHECK(rounded.center_residual_real != extended.center_residual_real);
+}
+
+auto render_iterations(Mandelbrot& mandelbrot, int height) -> std::vector<std::int32_t>;
+
+void test_deep_zoom_center_precision() {
+    // Misiurewicz parameter c^3 + 2c^2 + 2c + 2 = 0 with 100 decimal digits.
+    // The double-rounded center is only good to ~16 digits, so this view
+    // exercises the full-center reference orbit at 1e35.
+    const std::string center_x_text =
+        "-1.543689012692076361570855971801747986525203297650983935240804037831168673927973866485157914576059125";
+    const std::string center_y_text = "0";
+    constexpr int width = 32;
+    constexpr int height = 8;
+    constexpr int max_iterations = 128;
+    constexpr double zoom = 1e35;
+    constexpr std::uint32_t bits = 512;
+    const double center_x = std::stod(center_x_text);
+    const double center_y = std::stod(center_y_text);
+
+    const auto orbit = mandelbrot::compute_reference_orbit(
+        {center_x_text, center_y_text}, max_iterations, bits);
+    CHECK(!orbit.escaped);
+    CHECK(orbit.size() > static_cast<std::size_t>(max_iterations));
+
+    Mandelbrot perturbed(width, height, max_iterations, 1);
+    perturbed.set_reference_orbit(std::make_shared<mandelbrot::ReferenceOrbit>(orbit));
+    perturbed.set_perturbation_enabled(true);
+    CHECK(perturbed.set_perturbation_kernel("scalar"));
+    perturbed.setView(zoom, center_x, center_y);
+    const auto actual = render_iterations(perturbed, height);
+
+    const double delta = 4.0 / static_cast<double>(std::max(width, height)) / zoom;
+    int differences = 0;
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            const double offset_real = (col - (width / 2)) * delta;
+            const double offset_imag = (row - (height / 2)) * delta;
+            const int expected = mandelbrot::compute_pixel_iterations(
+                {center_x_text, center_y_text}, offset_real, offset_imag, max_iterations,
+                bits);
+            const int value = actual[static_cast<std::size_t>(row) * width + col];
+            differences += expected != value ? 1 : 0;
+        }
+    }
+    if (differences != 0) {
+        std::fprintf(stderr, "deep zoom/scalar MPFR differences: %d\n", differences);
+    }
+    CHECK(differences == 0);
 }
 
 auto render_iterations(Mandelbrot& mandelbrot, int height) -> std::vector<std::int32_t> {
@@ -489,6 +537,7 @@ auto main() -> int {
     test_reference_orbit_inside();
     test_reference_orbit_escapes();
     test_reference_orbit_high_precision_center();
+    test_deep_zoom_center_precision();
     test_perturbation_matches_direct_f64();
     test_perturbation_avx2_matches_scalar();
     test_perturbation_bla_matches_scalar();

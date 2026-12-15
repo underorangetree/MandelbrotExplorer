@@ -274,7 +274,7 @@ python tools/maxiter_summary.py \
 
 参数会被校验：宽/高 `[1, 32768]`、`--maxiter` `[1, 1000000]`、`--fps` `[0.001, 1000]`、
 `--duration` `[0.001, 86400]`、`--threads` `[0, 1024]`、`--quality` `[0, 100]`、`--device` `[-1, 255]`、`--center` 坐标
-`[-10, 10]`、`--start-zoom`/`--end-zoom` `[1e-12, 1e300]`、`--perturbation-threshold`
+`[-10, 10]`、`--start-zoom`/`--end-zoom` `[1e-12, 1e300]`（高精度中心字符串需提供足够位数）、`--perturbation-threshold`
 `[1, 1e9]`，`--codec` 限
 `mp4v|h264|h265|vp9|av1|mjpg`，`--precision` 限 `float64|float32`，`--backend` 限
 `cpu|gpu|vulkan|cuda|auto`，且 `FPS × 时长 ≥ 1` 帧；非法输入会打印错误并退出。
@@ -447,12 +447,14 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
   [docs/precision.md](docs/precision.md)。
 - 超过 `double` 坐标分辨率的深缩放需要 `-DMANDELBROT_EXPLORER_WITH_HP=ON`（Boost.Multiprecision
   `mpfr_float` + MPFR/GMP）；未启用时 CLI 会明确报错而不是静默降级。当前扰动路径默认是
-  AVX2/NEON（无 SIMD 时标量）CPU，长参考轨道/长迭代视角自动使用 BLA 跳块，使用 double 偏移，
-  实际可靠到约 `1e30`。多项式级数近似（SA）默认自动启用，支持标量/AVX2/AVX-512/NEON 与
+  AVX2/NEON（无 SIMD 时标量）CPU，长参考轨道/长迭代视角自动使用 BLA 跳块和 SA；参考轨道
+  围绕完整高精度中心计算并存储为 double，像素只加视口偏移，高精度测试已覆盖 `1e35`
+  边界视角（`1e30` 以上不再受中心残余 double 精度限制），更深的缩放需要中心字符串提供
+  足够位数。多项式级数近似（SA）默认自动启用，支持标量/AVX2/AVX-512/NEON 与
   Vulkan/CUDA GPU。GPU BLA/SA 默认自动选择，但 RTX 5060 Laptop（FP64/FP32 ≈ 1/18）在
   1080p/4K/8K 内部与边界视角均慢于 CPU，因此自动模式仍选 CPU；`--gpu-bla` 可强制 GPU，
-  失败则回退 CPU。更深的视角需要 double-double/高精度偏移（尚未实现）。glitch 检测
-  目前只回退直接 double，真正的多参考 rebasing 尚未实现。
+  失败则回退 CPU。glitch 检测目前只回退直接 double，真正的多参考 rebasing 与
+  double-single GPU 路径尚未实现。
   C ABI/Python 也还没有高精度字符串中心 API。细节见
   [docs/high-precision.md](docs/high-precision.md)。
 - Vulkan/CUDA 后端当前是 GPU-only + CPU 回退，没有 CPU+GPU 混合调度；对低迭代/浅缩放场景，

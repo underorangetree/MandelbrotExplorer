@@ -42,8 +42,12 @@
   （RTX 5060 Laptop，1080p/4K/8K）中 CPU BLA/SA 仍最快，`strategy_benchmark` 支持
   `MB_BACKEND` 输出 GPU 扰动行。`tools/compare_frame_times.py --sa` 支持把
   direct/BLA/SA 三路耗时画在同一张对比图中。
+- 高精度深缩放精度提升：参考轨道改为围绕完整高精度中心计算并存储为 double，像素扰动
+  只使用视口内偏移（不再把中心残余 `C_lo` 加到偏移上丢失 `1e30` 以下的像素信息）；
+  `high_precision_tests` 新增 `1e35` Misiurewicz 边界逐像素 MPFR 对比，`strategy_benchmark`
+  在 `1e45` 边界同样一致；移除 CLI 的 `1e30` 精度警告。中心字符串仍需提供足够十进制位数。
 - BLA 路径新增 glitch 检测（`|Z+z|^2 < 1e-8 |Z|^2`）并回退直接 double；真正的多参考
-  rebasing 仍待实现。
+  rebasing 与 double-single GPU 路径仍待实现。
 - `--end-zoom` 上限提高到 `1e300`；极深缩放时 `animation_zoom` 使用 log 空间回退，避免
   `end_zoom / start_zoom` 溢出。
 

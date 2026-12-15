@@ -25,9 +25,11 @@ double 的 53 位有效位在 1080p、中心量级 ~1 时大约只能支撑到 `
    \[
    Z_0 = 0,\qquad Z_{n+1}=Z_n^2+C
    \]
-   实现上把 \(C\) 拆成 double 取整部分 \(C_{hi}\) 和残余 \(C_{lo}\)：参考轨道围绕
-   \(C_{hi}\) 计算并存储为 double，\(C_{lo}\) 加到每个像素的偏移量上。这样中心可保留约
-   double-double 级别（~32 位十进制）的精度，而不必用高精度存储整条轨道。
+   实现上直接用完整十进制中心 \(C\) 在 MPFR 中迭代，每个 \(Z_n\) 取整为 double 存储；
+   每像素只把自己的视口偏移 \(\delta c\) 用于扰动递推，不再把中心残余加到偏移上。这样即使
+   缩放超过 `1e30`、像素偏移远小于中心残差的 double 精度，偏移仍能独立表示，而不必用
+   高精度或 double-double 存储整条轨道。`ReferenceOrbit` 仍保存 double 取整中心与
+   `center_residual` 残差供诊断，但不参与扰动迭代。
 2. 对像素 \(c=C+\delta c\)，令 \(z_n=Z_n+\delta z_n\)，则
    \[
    \delta z_0=0,\qquad
@@ -64,10 +66,12 @@ MPFR/GMP，Windows 复制 vcpkg DLL，macOS 使用 Homebrew 的 `mpfr`/`gmp`。�
   ```
 - 中心仍限制在 `[-10, 10]`；超出 `double` 精度的位数只有在需要深缩放时才会被使用。
   当前默认中心字符串约 51 位十进制数字；更深的缩放需要显式传入更多位数的 `--center`。
-- `--end-zoom` 的上限已提高到 `1e300`，但实际可用深度还取决于中心字符串的位数、
-  MPFR 位数和参考轨道长度。当前扰动偏移仍是 `double`，因此中心残余 \(C_{lo}\) 只能保留
-  约 32 位十进制精度，实际可靠深度约 **1e30**；更深的视角需要后续的 double-double 或
-  高精度偏移后端。
+- `--end-zoom` 的上限已提高到 `1e300`，实际可用深度取决于中心字符串的位数、
+  MPFR 位数和参考轨道长度。参考轨道围绕完整高精度中心计算，像素偏移仍是 `double`；
+  在提供足够十进制位数并使用 MPFR 参考时，高精度测试覆盖 `1e35`（`high_precision_tests`
+  的 Misiurewicz 边界视角），`strategy_benchmark` 在 `1e30`/`1e45` 等边界视角与 MPFR
+  逐像素一致。中心字符串需保留约 `log10(zoom)` 位以上有效数字；若参考轨道提前逃逸或
+  BLA glitch 回退直接 double，仍受直接 double 精度/多参考 rebasing 限制。
 - 精度位数按最深视角自动选择：
   \[
   \text{bits}=\lceil\log_2(\text{zoom})\rceil+
@@ -109,7 +113,8 @@ MPFR/GMP，Windows 复制 vcpkg DLL，macOS 使用 Homebrew 的 `mpfr`/`gmp`。�
 - **C ABI / Python 的高精度字符串中心 API**：目前只有 CLI 和 C++ 核心接口；库调用者仍使用
   `double` 中心；
 - **逐像素变精度**：不打算实现，精度按序列固定，必要时按帧切换；
-- **double-double / double-single 内核**：后续用于消费级 GPU 的性能路径。
+- **double-single GPU 路径**：后续用于消费级 GPU 的精度/性能折中；CPU 参考轨道已改为围绕完整
+  高精度中心计算并存储 double，不再需要 double-double 轨道来突破 1e30。
 
 ## GPU BLA/SA（Vulkan/CUDA 已实现，自动选择）
 
@@ -441,9 +446,12 @@ scalar direct 4.18 ms，AVX2 扰动 3.84 ms。也就是说，SIMD 扰动已经�
   仍有 11 ULP，但已有 1.8% serious 像素；因此只按 4 ULP 切换偏晚。若要求低误差导出，
   阈值可能需要提高到 8–16 ULP，或改成基于误差估计的自适应策略。当前可用
   `--perturbation-threshold` 调整默认阈值，便于继续做扫描。
-- 下一步优先级：真正的多参考 rebasing、double-double/高精度偏移、FP64 较快 GPU 上的
-  GPU BLA/SA 验证与更多真实视角/8K 基准，以及在不同中心/分辨率上扫描阈值；SA 的
-  CPU SIMD/GPU 化与自动 skip/epsilon、GPU BLA 自动策略已完成。
+- 高精度偏移：参考轨道改为围绕完整高精度中心计算并存储 double，像素只加视口偏移，
+  避免中心残余 `C_lo` 在 `1e30` 附近被大数吞掉；`high_precision_tests` 新增 `1e35`
+  Misiurewicz 边界逐像素 MPFR 对比。
+- 下一步优先级：真正的多参考 rebasing（glitch/提前逃逸回退）、double-single GPU 路径、
+  FP64 较快 GPU 上的 GPU BLA/SA 验证与更多真实视角/8K 基准，以及在不同中心/分辨率上
+  扫描阈值；SA 的 CPU SIMD/GPU 化与自动 skip/epsilon、GPU BLA 自动策略已完成。
 
 ## 复现与测试
 
@@ -459,6 +467,8 @@ ctest --test-dir build/linux-gcc --output-on-failure -R high_precision
 
 - 十进制中心字符串解析与 double 近似；
 - 参考轨道前若干项与直接迭代的语义/数值一致；
+- 深缩放中心精度：`1e35` Misiurewicz 边界视角与 MPFR 逐像素迭代数一致（验证完整高精度
+  中心参考轨道，而非仅 double 取整中心）；
 - 集合内中心（如 `0`、`-1`）的轨道长度和逃逸标志；
 - 浅层/中等深度下扰动渲染与直接 f64 渲染的迭代数差异在容差内；
 - AVX2 扰动与对应标量内核的逐像素迭代数完全一致（内部与边界视角）；

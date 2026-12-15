@@ -283,11 +283,6 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
                 std::cout << " (escaped early; deeper pixels fall back to double).";
             }
             std::cout << "\n";
-            if (deepest_zoom > 1e30) {
-                std::cerr << "Warning: the current double-offset perturbation path is reliable to "
-                             "about 1e30; deeper views may lose center precision. Use a less deep "
-                             "zoom or wait for the high-precision offset backend.\n";
-            }
         } catch (const std::bad_alloc&) {
             throw;
         } catch (const std::exception& error) {

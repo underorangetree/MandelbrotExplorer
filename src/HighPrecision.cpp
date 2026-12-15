@@ -58,18 +58,19 @@ auto compute_reference_orbit(const HighPrecisionCenter& center,
     mpfr_float parsed_real(center.x.c_str(), digits);
     mpfr_float parsed_imag(center.y.c_str(), digits);
 
-    // Use the double-rounded center as the reference point so the orbit can be
-    // stored as plain doubles. The residual (parsed - rounded) is added to
-    // every pixel offset, preserving the center down to the precision of that
-    // double residual (about double-double precision).
+    // Compute the orbit around the full parsed center at `bits` precision and
+    // round each Z_n to double. Adding the parsed center as a double residual
+    // to tiny pixel offsets would lose the offset once zoom exceeds ~1e30;
+    // keeping the center inside the reference orbit lets pixels use only
+    // their in-view offset DC, which remains representable at any depth.
     const double high_real = parsed_real.convert_to<double>();
     const double high_imag = parsed_imag.convert_to<double>();
-    mpfr_float cr(high_real, digits);
-    mpfr_float ci(high_imag, digits);
-    mpfr_float low_real(0, digits);
-    mpfr_float low_imag(0, digits);
-    low_real = parsed_real - cr;
-    low_imag = parsed_imag - ci;
+    mpfr_float cr(parsed_real);
+    mpfr_float ci(parsed_imag);
+    mpfr_float residual_real(0, digits);
+    mpfr_float residual_imag(0, digits);
+    residual_real = parsed_real - high_real;
+    residual_imag = parsed_imag - high_imag;
 
     mpfr_float zr(0, digits);
     mpfr_float zi(0, digits);
@@ -78,8 +79,8 @@ auto compute_reference_orbit(const HighPrecisionCenter& center,
     orbit.bits = bits;
     orbit.center_high_real = high_real;
     orbit.center_high_imag = high_imag;
-    orbit.center_low_real = low_real.convert_to<double>();
-    orbit.center_low_imag = low_imag.convert_to<double>();
+    orbit.center_residual_real = residual_real.convert_to<double>();
+    orbit.center_residual_imag = residual_imag.convert_to<double>();
     orbit.real.reserve(static_cast<std::size_t>(max_iterations) + 1);
     orbit.imag.reserve(static_cast<std::size_t>(max_iterations) + 1);
 

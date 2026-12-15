@@ -41,8 +41,10 @@ using RowKernel = void (*)(const RowContext&);
 using RowKernelF = void (*)(const RowContextF&);
 
 // Everything the perturbation row loop needs. The reference orbit is stored as
-// plain doubles; the row kernel computes delta = center_low + pixel offset and
-// iterates the perturbed orbit. Reference orbit must cover max_iterations.
+// plain doubles around the full center; the row kernel computes the in-view
+// pixel delta (plus the optional legacy center_low offset for manually built
+// orbits) and iterates the perturbed orbit. Reference orbit must cover
+// max_iterations.
 struct PerturbationRowContext {
     const double* reference_real = nullptr;
     const double* reference_imag = nullptr;

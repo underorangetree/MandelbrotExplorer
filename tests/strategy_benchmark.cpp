@@ -379,6 +379,14 @@ auto run_accuracy(int argc, char** argv) -> int {
         }
     }
 
+    int reference_escaped = 0;
+    int reference_min = max_iterations;
+    int reference_max = 0;
+    for (const std::int32_t value : reference) {
+        reference_min = std::min(reference_min, value);
+        reference_max = std::max(reference_max, value);
+        reference_escaped += value < max_iterations ? 1 : 0;
+    }
     const Accuracy f64_accuracy = compare_accuracy(f64.iterations, f64.storage_width, reference,
                                                    width, height, max_iterations);
     const Accuracy f32_accuracy = compare_accuracy(f32.iterations, f32.storage_width, reference,
@@ -386,7 +394,8 @@ auto run_accuracy(int argc, char** argv) -> int {
     const Accuracy perturbation_accuracy = compare_accuracy(perturbation.iterations,
                                                             perturbation.storage_width, reference,
                                                             width, height, max_iterations);
-    std::printf("reference escaped pixels: %d/%d\n", f64_accuracy.escaped, width * height);
+    std::printf("reference escaped pixels: %d/%d (iterations %d..%d)\n", reference_escaped,
+                width * height, reference_min, reference_max);
     std::printf("  %-18s %8s %8s %8s %8s %10s\n",
                 "strategy", "exact", "<=1", "serious", "maxdiff", "meanabs");
     const auto print_accuracy = [&](const char* name, const Accuracy& accuracy) {
