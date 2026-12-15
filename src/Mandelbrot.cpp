@@ -90,11 +90,29 @@ void Mandelbrot::rebuild_color_map() {
             g = value;
             b = value;
         } else if (palette_ == Palette::Classic) {
-            const float t = static_cast<float>(iter) / static_cast<float>(std::max(1, max_iterations - 1));
-            const float wave = 0.5F - 0.5F * std::cos(t * 18.0F);
-            r = clamp(35.0F + 220.0F * wave);
-            g = clamp(25.0F + 190.0F * (0.5F + 0.5F * std::sin(t * 25.0F)));
-            b = clamp(70.0F + 185.0F * (1.0F - t));
+            // Classic muted rainbow: hue starts at red and cycles three times
+            // over the iteration range (red -> yellow -> green -> cyan -> blue
+            // -> magenta -> red), with saturation reduced from neon levels.
+            const float t =
+                static_cast<float>(iter) / static_cast<float>(std::max(1, max_iterations - 1));
+            const float hue = std::fmod(t * 3.0F, 1.0F);
+            const float scaled = hue * 6.0F;
+            const float sector_float = std::floor(scaled);
+            const int sector = static_cast<int>(sector_float) % 6;
+            const float f = scaled - sector_float;
+            constexpr float saturation = 0.55F;
+            const float value = 255.0F;
+            const float p = value * (1.0F - saturation);
+            const float q = value * (1.0F - (saturation * f));
+            const float u = value * (1.0F - (saturation * (1.0F - f)));
+            switch (sector) {
+                case 0: r = value; g = u; b = p; break;
+                case 1: r = q; g = value; b = p; break;
+                case 2: r = p; g = value; b = u; break;
+                case 3: r = p; g = q; b = value; break;
+                case 4: r = u; g = p; b = value; break;
+                default: r = value; g = p; b = q; break;
+            }
         } else {
             const float kelvin = std::min(min_kelvin + (iter_scale * static_cast<float>(iter)), max_kelvin);
             b = 51 * iter_scale * kelvin * (kelvin - 2000) / 800 / max_kelvin;

@@ -102,6 +102,8 @@
 
 ### 变更
 
+- `classic` 调色板改为低饱和度的 HSV 彩虹循环：从红色开始（红→黄→绿→青→蓝→品红→红），
+  在整个迭代范围内循环 3 次，避免原先高饱和/霓虹感。
 - C ABI/Python 的高精度字符串中心 API 尚未提供；库调用者仍使用 `double` 中心。
 - 预览窗口的手动验收在 RTX 5060 Laptop（CUDA，Windows）完成：1280×800 窗口默认
   double-single GPU realtime 约 120 FPS（vsync，帧耗时约 2.4–6.5 ms），动画播放、暂停、
