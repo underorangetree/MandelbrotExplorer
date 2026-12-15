@@ -787,6 +787,16 @@ void test_gpu_float64_policy() {
     CHECK(decision.message.empty());
 }
 
+void test_auto_gpu_perturbation_policy() {
+    CHECK(!auto_gpu_perturbation_preferred(0.05, 3840, 2160));
+    CHECK(!auto_gpu_perturbation_preferred(0.05, 7680, 4320));
+    CHECK(!auto_gpu_perturbation_preferred(0.5, 1920, 1080));
+    CHECK(auto_gpu_perturbation_preferred(0.5, 3840, 2160));
+    CHECK(!auto_gpu_perturbation_preferred(0.3, 3840, 2160));
+    CHECK(auto_gpu_perturbation_preferred(0.3, 7680, 4320));
+    CHECK(!auto_gpu_perturbation_preferred(0.0, 7680, 4320));
+}
+
 // Float32 accuracy depends on the ULP at the coordinate magnitude, not just on
 // the pixel spacing: a large center swallows a small delta when rounded to
 // float, so adjacent pixels can share the same coordinate.
@@ -1124,6 +1134,7 @@ auto main() -> int {
     test_backend_tiling();
     test_backend_band_failure_fallback();
     test_gpu_float64_policy();
+    test_auto_gpu_perturbation_policy();
     test_generate_into();
     test_iterations_and_pixel_order();
     test_video_codec_mapping();

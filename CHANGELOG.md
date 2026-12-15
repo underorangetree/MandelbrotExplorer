@@ -30,14 +30,18 @@
   `mandelbrot_bla.comp`、`RenderBackend::render_perturbation()`，失败回退 CPU BLA；
   lavapipe 下与 CPU 标量 BLA 逐像素一致（含行带）。
 - CUDA 后端新增 `mandelbrot_bla_f64` BLA kernel、驱动 API 缓冲和 PTX 嵌入；
-  RTX 5060 下与 CPU 标量 BLA 逐像素一致（含行带）。GPU BLA 为显式 opt-in
-  （`--gpu-bla`）；1080p/4K 边界基准中 CPU BLA 仍更快，因此默认保持 CPU BLA。
-- 新增多项式级数近似（SA）原型：`SeriesApproximation` 构建器、标量 BLA 与 AVX2 BLA
-  接入（AVX2 四路 double Horner 求值 + BLA 步进）、`MB_SERIES_APPROX` 调试开关；
-  默认中心 `1e16`、`maxiter=2000` 时比 AVX2 BLA 快约 2×；`maxiter=10000` 的周期 3
-  视角 1080p 视频中 SA+BLA 平均约 1.04 ms/帧。AVX-512/NEON 在 SA 存在时回退标量，
-  GPU 暂不使用 SA。`tools/compare_frame_times.py --sa` 支持把 direct/BLA/SA 三路耗时
-  画在同一张对比图中。
+  RTX 5060 下与 CPU 标量 BLA 逐像素一致（含行带）。GPU 扰动（BLA/SA）选择策略：
+  CLI 默认 `MB_GPU_BLA=auto`（仅 FP64/FP32 >= 0.25 且 4K/8K 大帧自动用 GPU，
+  慢 FP64 消费卡走 CPU）；`--gpu-bla`/`MB_GPU_BLA=on` 强制 GPU，`off` 关闭。
+- 多项式级数近似（SA）：`SeriesApproximation` 构建器接入标量/AVX2/AVX-512/NEON
+  四路/八路/两路 double Horner 求值与 BLA 步进；Vulkan shader 与 CUDA kernel 新增
+  `SeriesApproximationGpu` 上传和 SA Horner 求值；`build_auto_series_approximation`
+  在 4..8 项中自动选择最大 skip 与最少项数，`Mandelbrot` 按当前视角 `c_max = 3/zoom`
+  自动重建/缓存，CLI 默认启用（`MB_SERIES_APPROX=0` 关闭，`_EPS`/`_TERMS` 调参）。
+  自动 4 项下周期 3 `maxiter=10000` 640×360 单线程约 0.52 ms/帧；真实 GPU 基准
+  （RTX 5060 Laptop，1080p/4K/8K）中 CPU BLA/SA 仍最快，`strategy_benchmark` 支持
+  `MB_BACKEND` 输出 GPU 扰动行。`tools/compare_frame_times.py --sa` 支持把
+  direct/BLA/SA 三路耗时画在同一张对比图中。
 - BLA 路径新增 glitch 检测（`|Z+z|^2 < 1e-8 |Z|^2`）并回退直接 double；真正的多参考
   rebasing 仍待实现。
 - `--end-zoom` 上限提高到 `1e300`；极深缩放时 `animation_zoom` 使用 log 空间回退，避免

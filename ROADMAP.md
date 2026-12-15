@@ -4,7 +4,7 @@
 GPU 加速（CPU 预览、GPU 实时渲染）**。GUI 与 GPU 都是可选组件：核心库保持零依赖，headless、Python
 wheel 与现有 CI 不受影响。
 
-## 当前状态（2026-12-14，0.7.0 已发布）
+## 当前状态（2026-12-15，0.7.0 已发布）
 
 - `v0.7.0` 已发布：GitHub Release + PyPI（`mandelbrot-explorer` 0.7.0，Trusted Publishing）。
   Release 附带三平台 GPU 应用包（Windows/Linux 带 Vulkan，macOS 经 MoltenVK）与三平台 wheel；
@@ -12,8 +12,9 @@ wheel 与现有 CI 不受影响。
 - 里程碑 A（GPU 后端）已完成，细节见下节；0.7 的 wheel 带 Vulkan（Linux/Windows，macOS wheel
   仍为 CPU-only），release 应用包带 Vulkan（macOS 经 MoltenVK）。
 - 下一步进入里程碑 B（0.8）：double-single、扰动理论/系列近似、渐进细化、CPU 预览与 GPU
-  实时渲染。高精度中心、`mpfr_float` 参考轨道、AVX2/标量扰动、BLA 跳块与 glitch
-  检测已落地，下一步是真正的多参考 rebasing、独立多项式近似和 double-single。
+  实时渲染。高精度中心、`mpfr_float` 参考轨道、AVX2/标量扰动、BLA 跳块、glitch
+  检测、独立多项式 SA（AVX2/AVX-512/NEON 与 Vulkan/CUDA GPU）及 GPU BLA/SA 自动策略
+  已落地，下一步是真正的多参考 rebasing、double-single 和预览/实时渲染。
 - CPU 提供 float32 内层计算选项（`--precision float32`），全部架构内核都有 float32 入口；
   CLI 默认 `--backend auto`（优先 CUDA/Vulkan，失败或 FP64 过慢时回退 CPU），C ABI/Python
   默认仍为 `cpu`。
@@ -61,16 +62,19 @@ wheel 与现有 CI 不受影响。
       `maxiter=1000` 时约 0.41 ms，比 direct f64 快约 20×；AVX2 BLA 比标量 BLA 快约
       6.4–8.1 倍，测试视角迭代数一致
 - [x] glitch 检测（`|Z+z|^2 < 1e-8 |Z|^2`）并回退直接 double（BLA 路径）；真正多参考 rebasing 未完成
-- [x] 多项式级数近似（SA）原型：`SeriesApproximation` 构建器 + 标量 BLA 接入；默认中心
-      `1e16`、`maxiter=2000` 时比 AVX2 BLA 快约 2×，边界视角受最小 skip 门槛限制
-- [ ] SA 的 SIMD/GPU/自动策略，以及真正的多参考 rebasing、独立多项式后续完善
+- [x] 多项式级数近似（SA）：`SeriesApproximation` 构建器 + 标量/AVX2/AVX-512/NEON
+      与 Vulkan/CUDA GPU BLA 接入；自动选择 4..8 项和最大有效 skip，按视角 `c_max`
+      重建/缓存，CLI 默认启用（`MB_SERIES_APPROX=0` 关闭）；默认中心 `1e16`、
+      `maxiter=2000` 时比 AVX2 BLA 快约 2×，周期 3 `maxiter=10000` 自动 4 项约 0.52 ms
+- [x] SA 的 SIMD/GPU/自动策略与 GPU BLA/SA 自动选择（`GpuPolicy.h` / `MB_GPU_BLA`）
+- [ ] 真正的多参考 rebasing、独立多项式后续完善
 - [x] Vulkan GPU BLA：参考轨道/BLA 表上传、`mandelbrot_bla.comp`、`render_perturbation()`；
       lavapipe 下与 CPU 标量 BLA 逐像素一致（含行带）
 - [x] CUDA GPU BLA：`mandelbrot_bla_f64`、PTX 嵌入、驱动 API 缓冲；RTX 5060 下与 CPU
       标量 BLA 逐像素一致（含行带）
-- [x] GPU BLA 实测：RTX 5060 上 1080p/4K 的 `c=i` 边界视角 CPU BLA 仍更快，因此
-      GPU BLA 设为显式 opt-in（`--gpu-bla`）
-- [ ] 扰动完善：真正的多参考 rebasing、独立多项式级数近似、更多 GPU 视角/8K 基准；
+- [x] GPU BLA/SA 实测与自动策略：RTX 5060 上 1080p/4K/8K 的内部/边界视角 CPU 仍更快
+      （FP64/FP32 ≈ 1/18），自动策略仅在 FP64 较快且 4K/8K 时选 GPU；`--gpu-bla` 可强制
+- [ ] 扰动完善：真正的多参考 rebasing；FP64 较快 GPU 上的更多视角/8K 基准；
       double-double/高精度偏移以突破当前约 1e30 的 double 偏移上限
 - [ ] 渐进细化渲染路径：低分辨率草稿 → 逐级细化，支持随时取消/更换视角（复用现有取消机制）
 - [ ] CPU 预览：窗口内观看缩放动画，可暂停/继续/跳转
@@ -109,7 +113,8 @@ wheel 与现有 CI 不受影响。
 - [ ] 版本升到 `0.8.0`：`CMakeLists.txt`、Python `__version__`、`CHANGELOG`
 - [x] 高精度中心输入、`mpfr_float` 参考轨道与 SIMD BLA 扰动路径可复现（`high_precision` 测试）
 - [x] BLA 表与 glitch 检测接入（默认长迭代视角），相对 MPFR 边界视角 serious=0
-- [ ] 真正的多参考 rebasing、独立多项式 SA、GPU BLA 自动策略，以及 double-single 一致性/精度测试
+- [x] 独立多项式 SA（SIMD/GPU/自动项数与 skip）、GPU BLA/SA 自动策略
+- [ ] 真正的多参考 rebasing、double-single 一致性/精度测试
 - [ ] 渐进细化、CPU 预览与 GPU 实时渲染可取消/切换视角，并在真实 GPU 上完成人工验收
 - [ ] 全平台 CI 绿灯后打 `v0.8.0` tag，复用现有 wheel + GPU 应用包 + Release/PyPI 流程
 

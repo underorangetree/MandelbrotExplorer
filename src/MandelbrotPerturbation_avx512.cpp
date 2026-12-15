@@ -1,4 +1,5 @@
 #include "MandelbrotKernel.h"
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <immintrin.h>
@@ -9,10 +10,6 @@
 // Wider groups are more conservative than AVX2, so the default "bla" kernel
 // stays on AVX2 and this one is available as "bla-avx512" for benchmarking.
 void render_row_perturbation_bla_avx512(const PerturbationRowContext& context) {
-    if (context.sa != nullptr) {
-        render_row_perturbation_bla(context);
-        return;
-    }
     if (context.bla == nullptr || context.reference_points <= context.max_iterations ||
         context.reference_points <= 1 || context.x_end - context.x_begin < 8) {
         render_row_perturbation_bla(context);
@@ -27,6 +24,10 @@ void render_row_perturbation_bla_avx512(const PerturbationRowContext& context) {
     const double row_imag =
         context.center_low_imag + ((context.row - (context.height / 2)) * context.delta);
     const __m512d dci = _mm512_set1_pd(row_imag);
+    const bool use_sa = context.sa != nullptr && context.sa->term_count > 0 &&
+                        context.sa->skip_iterations >= 1 &&
+                        context.sa->skip_iterations < context.reference_points &&
+                        context.sa->skip_iterations < context.max_iterations;
 
     int col = context.x_begin;
     for (; col + 7 < context.x_end; col += 8) {
@@ -47,6 +48,53 @@ void render_row_perturbation_bla_avx512(const PerturbationRowContext& context) {
         __mmask8 active = all_active;
         int iter = 0;
         bool restart_scalar = false;
+
+        if (use_sa) {
+            const mandelbrot::SeriesApproximation& sa = *context.sa;
+            const int terms = std::min(sa.term_count, mandelbrot::max_series_terms);
+            const auto& last = sa.coefficients[static_cast<std::size_t>(terms - 1)];
+            __m512d wr = _mm512_set1_pd(last.real());
+            __m512d wi = _mm512_set1_pd(last.imag());
+            for (int index = terms - 2; index >= 0; --index) {
+                const auto& coefficient = sa.coefficients[static_cast<std::size_t>(index)];
+                const __m512d cr = _mm512_set1_pd(coefficient.real());
+                const __m512d ci = _mm512_set1_pd(coefficient.imag());
+                // Same complex multiply/add order as the scalar Horner loop.
+                const __m512d next_r = _mm512_add_pd(
+                    _mm512_sub_pd(_mm512_mul_pd(wr, dcr), _mm512_mul_pd(wi, dci)), cr);
+                const __m512d next_i = _mm512_add_pd(
+                    _mm512_add_pd(_mm512_mul_pd(wr, dci), _mm512_mul_pd(wi, dcr)), ci);
+                wr = next_r;
+                wi = next_i;
+            }
+            const __m512d w_real = _mm512_sub_pd(
+                _mm512_mul_pd(wr, dcr), _mm512_mul_pd(wi, dci));
+            const __m512d w_imag = _mm512_add_pd(
+                _mm512_mul_pd(wr, dci), _mm512_mul_pd(wi, dcr));
+            const int skip = sa.skip_iterations;
+            const __m512d zr = _mm512_add_pd(
+                _mm512_set1_pd(context.reference_real[skip]), w_real);
+            const __m512d zi = _mm512_add_pd(
+                _mm512_set1_pd(context.reference_imag[skip]), w_imag);
+            const __m512d magnitude = _mm512_fmadd_pd(zr, zr, _mm512_mul_pd(zi, zi));
+            const __mmask8 inside = _mm512_cmp_pd_mask(magnitude, four, _CMP_LT_OQ);
+            if (inside != all_active) {
+                // At least one lane is outside the approximation's valid
+                // region (or non-finite); let the scalar BLA kernel decide
+                // per pixel and restart from iter 0 if needed.
+                PerturbationRowContext group = context;
+                group.x_begin = col;
+                group.x_end = col + 8;
+                render_row_perturbation_bla(group);
+                continue;
+            }
+            dzr = w_real;
+            dzi = w_imag;
+            iter = skip;
+            for (int lane = 0; lane < 8; ++lane) {
+                iterations[lane] = iter;
+            }
+        }
 
         while (iter < context.max_iterations) {
             int active_bits = static_cast<int>(active);

@@ -95,55 +95,69 @@ MPFR/GMP，Windows 复制 vcpkg DLL，macOS 使用 Homebrew 的 `mpfr`/`gmp`。�
   （x86 默认）、AVX-512 八路（`bla-avx512` opt-in）、NEON 两路（AArch64 默认）；
   长参考轨道且 `maxiter >= 256` 时自动启用，跳过线性近似有效的迭代块；
 - BLA 路径的 glitch 检测（`|Z+z|^2 < 1e-8 |Z|^2`）与直接 double 回退；
-- 多项式级数近似（SA）原型：`SeriesApproximation` 构建器 + 标量 BLA 路径接入；
-  调试时用 `MB_SERIES_APPROX=1` 启用，`MB_SERIES_APPROX_EPS`/`_TERMS` 调参；
+- 多项式级数近似（SA）：`SeriesApproximation.{h,cpp}` 支持固定项数和自动项数/skip 选择
+  （4..8 项、最大有效 skip，误差 `epsilon` 默认 1e-8）；标量、AVX2、AVX-512、NEON
+  以及 Vulkan/CUDA GPU BLA 均已接入；CLI 默认自动启用（`MB_SERIES_APPROX=0` 关闭，
+  `MB_SERIES_APPROX_EPS`/`_TERMS` 调参）；
 - 高精度测试：中心字符串解析、参考轨道数值与逃逸行为、扰动/AVX2/BLA 与直接 f64 渲染对比，
-  以及 AVX2/AVX-512/NEON BLA、SA+BLA 与标量 BLA 的逐像素迭代数一致性。
+  以及 AVX2/AVX-512/NEON BLA、SA+BLA（含自动 SA）与标量 BLA 的逐像素迭代数一致性。
 
 尚未实现：
 
 - **真正的多参考 rebasing**：当前 glitch 只回退到直接 double，尚未按 glitch 重新计算
   高精度参考轨道；极深视角仍可能出现块状伪影；
-- **SA 的 AVX-512/NEON/GPU 与自动策略**：当前已接入标量 BLA 与 AVX2 BLA；
-  AVX-512/NEON 在 SA 存在时回退标量 BLA，GPU BLA 暂不使用 SA；
 - **C ABI / Python 的高精度字符串中心 API**：目前只有 CLI 和 C++ 核心接口；库调用者仍使用
   `double` 中心；
 - **逐像素变精度**：不打算实现，精度按序列固定，必要时按帧切换；
 - **double-double / double-single 内核**：后续用于消费级 GPU 的性能路径。
 
-## GPU BLA（Vulkan/CUDA 已实现，默认 opt-in）
+## GPU BLA/SA（Vulkan/CUDA 已实现，自动选择）
 
 GPU BLA 不能复用 direct shader/kernel，需要独立数据通路。核心与两个后端均已实现：
 
 - `BlaTable` 额外保存扁平化 `entries` 和 `entry_offsets`（CSR 风格），供 GPU 直接扫描；
 - `RenderBackend` 新增 `supports_perturbation()` 与 `render_perturbation(PerturbationFrameJob)`；
-  `Mandelbrot` 在显式启用 GPU BLA 时优先尝试后端，失败后回退 CPU BLA；
-- Vulkan：独立 BLA 描述符集、缓冲和 `shaders/mandelbrot_bla.comp`；上传参考轨道、
-  BLA entries/offsets、颜色表；每线程一个像素，执行与 CPU 相同的块查找、跳块、
-  逃逸检查和 glitch 直接迭代回退；
-- CUDA：`mandelbrot_bla_f64` kernel + 驱动 API 缓冲，使用同一份扁平化 BLA 表和
-  `PerturbationFrameJob`；PTX 构建期嵌入，运行期仍只依赖 NVIDIA 驱动；
-- 参考轨道/BLA 表每个扰动帧上传一次（几百 KB），输出走现有 staging/回读和行带分块；
-- 无 FP64 支持、资源分配失败或设备丢失时回退 CPU BLA。
+  `PerturbationFrameJob.sa` 把可选 SA 传给后端，`SeriesApproximationGpu` 用 136 字节
+  固定布局上传（两个 int + 两个 8 项 double 数组）；
+- Vulkan：独立 BLA 描述符集、缓冲和 `shaders/mandelbrot_bla.comp`；binding 7 为 SA 数据；
+  每线程先执行与 CPU 相同运算顺序的 Horner 求值，再进入 BLA 块查找、跳块、逃逸检查和
+  glitch 直接迭代回退；
+- CUDA：`mandelbrot_bla_f64` kernel + 驱动 API 缓冲；每线程在 BLA 循环前执行 SA Horner，
+  PTX 构建期嵌入，运行期仍只依赖 NVIDIA 驱动；
+- 参考轨道/BLA 表/SA 数据每个扰动帧上传一次（几百 KB），输出走现有 staging/回读和行带分块；
+- 无 FP64 支持、资源分配失败或设备丢失时回退 CPU BLA；
+- 自动策略（`GpuPolicy.h` 的 `auto_gpu_perturbation_preferred`）：CLI 默认
+  `MB_GPU_BLA=auto`，要求 `measure_fp64_ratio()` >= 1/4，且 4K（比例 >= 1/2）或 8K
+  大帧才走 GPU；慢 FP64 消费级显卡自动保持 CPU BLA。`--gpu-bla` / `MB_GPU_BLA=on`
+  强制 GPU，`MB_GPU_BLA=off` 强制关闭。
 
 正确性验证：
 
-- lavapipe（软件 Vulkan）：Vulkan BLA 与 CPU 标量 BLA 在 64×64、`1e14`/`1e16`、
-  `maxiter=256` 的内部/边界视角逐像素迭代数完全一致；7 行行带也通过；
-- RTX 5060 Laptop（CUDA）：同样的 64×64 BLA 对比逐像素一致，包含行带。
+- lavapipe（软件 Vulkan）：Vulkan BLA 与 BLA+SA（`skip=36/41`）在 64×64、`1e14`/`1e16`、
+  `maxiter=256` 的内部/边界视角与 CPU 标量 BLA+SA 逐像素迭代数完全一致；7 行行带也通过；
+- RTX 5060 Laptop（CUDA）：同样的 64×64 BLA 与 BLA+SA 对比逐像素一致，包含行带。
 
-性能基准（render-only，CPU 24 线程，RTX 5060 Laptop，`c=i` 边界视角）：
+性能基准（`strategy_benchmark` 仅迭代输出，CPU 24 线程，RTX 5060 Laptop，
+FP64/FP32 实测比例 0.0556；`CPU/CUDA` 小于 1 表示 GPU 更慢）：
 
-| 分辨率 | CPU BLA 平均 | CUDA BLA 平均 | CPU/CUDA |
-|---|---:|---:|---:|
-| 1920×1080 | 7.50 ms | 9.34 ms | 0.80× |
-| 3840×2160 | 32.54 ms | 34.96 ms | 0.93× |
+| 视角（`maxiter`） | 分辨率 | CPU | CUDA | CPU/CUDA |
+|---|---|---:|---:|---:|
+| 周期 3 抛物点 SA（10000） | 1920×1080 | 0.56 ms | 2.74 ms | 0.20× |
+| 周期 3 抛物点 SA（10000） | 3840×2160 | 1.96 ms | 13.42 ms | 0.15× |
+| 周期 3 抛物点 SA（10000） | 7680×4320 | 10.03 ms | 61.19 ms | 0.16× |
+| `c=i` 边界 BLA（2000，无 SA） | 1920×1080 | 3.39 ms | 10.22 ms | 0.33× |
+| `c=i` 边界 BLA（2000，无 SA） | 3840×2160 | 11.73 ms | 40.12 ms | 0.29× |
+| `c=i` 边界 BLA（2000，无 SA） | 7680×4320 | 60.61 ms | 169.61 ms | 0.36× |
+| 默认中心内部 SA（2000） | 1920×1080 | 0.89 ms | 3.65 ms | 0.24× |
+| 默认中心内部 SA（2000） | 3840×2160 | 2.02 ms | 13.59 ms | 0.15× |
+| 默认中心内部 SA（2000） | 7680×4320 | 10.29 ms | 64.93 ms | 0.16× |
+| `c=i` 边界 SA（256） | 7680×4320 | 30.21 ms | 97.10 ms | 0.31× |
 
-因此 GPU BLA 目前是**显式 opt-in**（`--gpu-bla`），默认仍走 CPU BLA；1080p/4K 的
-`c=i` 边界视角没有收益。未来可在真实 GPU 上扫描更规整的内部视角、8K 或不同架构后，
-再考虑自动策略。
+RTX 5060 Laptop 的 FP64 吞吐只有 FP32 的约 1/18，因此所有测试视角（含 8K）CPU
+BLA/SA 仍更快；自动策略据此保持 CPU。GPU SA/BLA 在 1080p/4K 也没有收益；未来在
+FP64 较快的 GPU 上自动策略会选择 GPU，仍需更多硬件验证。
 
-## 多项式级数近似（SA 原型）
+## 多项式级数近似（SA）
 
 SA 把扰动轨道展开成 `δc` 的多项式：
 
@@ -165,16 +179,26 @@ a_{k,n+1}=2Z_n a_{k,n}+\sum_{i=1}^{k-1}a_{i,n}a_{k-i,n}
 - 默认要求 `skip >= max(32, maxiter/16)`，避免边界视角只有几十步时反而变慢；
 - 每像素用 Horner 法求 `w(skip)`，检查 `|Z_skip + w|^2 < 4`；不满足则从 0 重新
   跑普通 perturb/BLA（防止 SA 跳过提前逃逸）；
-- 原型在标量 BLA 与 AVX2 BLA 内核中接入；AVX2 用四路 double 同时执行 Horner 求值
-  和后续 BLA 步进，任一路 `|Z_skip + w|^2 >= 4` 或非有限时，该 4 像素组回退标量 BLA
-  逐像素判定；AVX-512/NEON 检测到 SA 时回退标量 BLA；
-  `--gpu-bla` 在 SA 存在时自动走 CPU。
+- 自动策略：`build_auto_series_approximation` 一次递推到 8+2 项，对 4..8 项逐一检查
+  尾部误差，选择最大有效 skip，并在同一 skip 下选择最少项数（例如周期 3 视角自动选
+  4 项，边界 `c=i` `maxiter=256` 自动选 7 项）；CLI 在 BLA 启用时默认开启 SA，按当前
+  视角 `c_max = 3/zoom` 在 `Mandelbrot::generate_frame` 中自动构建/复用（已验证半径
+  不足时重建），`MB_SERIES_APPROX=0` 关闭，`MB_SERIES_APPROX_EPS` 调误差，
+  `MB_SERIES_APPROX_TERMS` 固定项数；
+- CPU SIMD：标量、AVX2（4 路）、AVX-512（8 路）、NEON（2 路）均用 double 路同时执行
+  Horner 求值和后续 BLA 步进；任一路 `|Z_skip + w|^2 >= 4` 或非有限时，该组回退标量
+  BLA 逐像素判定；运算顺序与标量参考一致（SA 求值和 BLA 幅度检查不使用 FMA 收缩）；
+- GPU：Vulkan shader 与 CUDA kernel 上传同一个 `SeriesApproximationGpu`，每线程先做
+  SA Horner 求值再继续 BLA/glitch 逻辑；`--gpu-bla` 或 `MB_GPU_BLA=on` 强制 GPU。
 
 调试开关：
 
 ```bash
-MB_SERIES_APPROX=1 MB_SERIES_APPROX_EPS=1e-8 MB_SERIES_APPROX_TERMS=6 \
-  ./build/linux-gcc/strategy_benchmark perf 640 360 2000 3 1e16 <center> ...
+# 默认自动 SA（4..8 项）
+./build/linux-gcc/strategy_benchmark perf 640 360 2000 3 1e16 <center> ...
+# 关闭 SA 或调参
+MB_SERIES_APPROX=0 ... perf ...
+MB_SERIES_APPROX_EPS=1e-8 MB_SERIES_APPROX_TERMS=6 ... perf ...
 ```
 
 基准结果：
@@ -187,9 +211,9 @@ MB_SERIES_APPROX=1 MB_SERIES_APPROX_EPS=1e-8 MB_SERIES_APPROX_TERMS=6 \
 | AVX2 BLA | 5.92 ms |
 | SA + scalar BLA | **2.99 ms** |
 
-该视角 SA skip 为 1999，误差约 `2e-29`。边界 `c=i` 在 `maxiter=2000` 下 SA skip
-只有约 41，被最小 skip 门槛拒绝；`maxiter=256` 时 skip≈41，64×64 SA+BLA 相对标量
-扰动仍为 100% exact。
+该视角 SA skip 为 1999；自动策略选择 4 项（误差约 `5e-22`），单线程约 0.56 ms。
+边界 `c=i` 在 `maxiter=2000` 下 SA skip 只有约 41，被最小 skip 门槛拒绝；
+`maxiter=256` 时自动选择 skip=42、7 项，64×64 SA+BLA 相对标量扰动仍为 100% exact。
 
 640×360，`maxiter=10000`，单线程，周期 3 抛物点 `-1.7548776662466927,0`、`1e16`：
 
@@ -197,15 +221,16 @@ MB_SERIES_APPROX=1 MB_SERIES_APPROX_EPS=1e-8 MB_SERIES_APPROX_TERMS=6 \
 |---|---:|
 | direct float64 | 766.15 ms |
 | AVX2 BLA | 1903.12 ms |
-| AVX2 SA+BLA | **0.65 ms** |
+| AVX2 SA+BLA | **0.52 ms**（自动 4 项） |
 
-该视角 SA skip 为 9999，误差约 `2.9e-96`，SA+BLA 比 AVX2 BLA 快约 2900×。
+该视角 SA skip 为 9999，自动 4 项误差约 `1.32e-69`，SA+BLA 比 AVX2 BLA 快约 3600×。
 1920×1080、600 帧、`maxiter=10000`（`1e14 -> 1e20`）视频中三种策略平均帧耗时
-分别为 direct 511.8 ms、BLA 2117.2 ms、SA+BLA 1.04 ms，三份视频逐字节一致；
-`tools/compare_frame_times.py --sa` 可将三路耗时画在同一张对数图中。
+分别为 direct 511.8 ms、BLA 2117.2 ms、SA+BLA 1.04 ms（旧版固定 6 项；自动 4 项更快），
+三份视频逐字节一致；`tools/compare_frame_times.py --sa` 可将三路耗时画在同一张对数图中。
 
-限制：SA 目前只 SIMD 化到 AVX2，AVX-512/NEON/GPU 尚未实现；视频只构建最深视角
-的 SA，跨很宽缩放区间时浅层扰动帧需要抽查准确性；`epsilon`/最小 skip 仍需更多视角扫描。
+限制：AVX-512/NEON 路径在开发期用 SDE/qemu 验证，尚未在真实硬件上做性能基准；
+GPU SA 在 RTX 5060 Laptop 上慢于 CPU（见上节），主要受限于消费级 FP64 吞吐；
+`epsilon`/最小 skip 仍需更多视角扫描。
 
 ## 固定精度还是变精度
 
@@ -416,9 +441,9 @@ scalar direct 4.18 ms，AVX2 扰动 3.84 ms。也就是说，SIMD 扰动已经�
   仍有 11 ULP，但已有 1.8% serious 像素；因此只按 4 ULP 切换偏晚。若要求低误差导出，
   阈值可能需要提高到 8–16 ULP，或改成基于误差估计的自适应策略。当前可用
   `--perturbation-threshold` 调整默认阈值，便于继续做扫描。
-- 下一步优先级：SA 的 SIMD/GPU 化与自动 skip/epsilon 策略、GPU BLA 自动策略、
-  更多真实 GPU 视角基准（内部/8K）、真正的多参考 rebasing，以及在不同中心/分辨率上
-  扫描阈值；再决定是否引入 double-double/float-float。
+- 下一步优先级：真正的多参考 rebasing、double-double/高精度偏移、FP64 较快 GPU 上的
+  GPU BLA/SA 验证与更多真实视角/8K 基准，以及在不同中心/分辨率上扫描阈值；SA 的
+  CPU SIMD/GPU 化与自动 skip/epsilon、GPU BLA 自动策略已完成。
 
 ## 复现与测试
 
@@ -439,5 +464,8 @@ ctest --test-dir build/linux-gcc --output-on-failure -R high_precision
 - AVX2 扰动与对应标量内核的逐像素迭代数完全一致（内部与边界视角）；
 - AVX2/AVX-512/NEON BLA 与标量 BLA 的逐像素迭代数一致（对应内核在当前 CPU 可用时运行；
   AVX-512 通过 SDE、NEON 通过 qemu-aarch64 做过开发期验证）；
-- `gpu_tests` 在 Vulkan/CUDA 可用时比较 GPU BLA 与 CPU 标量 BLA（包括小行带）；
-  lavapipe 与 RTX 5060 下均逐像素一致。
+- SA+BLA（含 4..8 项自动选择、当前视角半径重建/缓存）与标量扰动逐像素一致；
+- `gpu_tests` 在 Vulkan/CUDA 可用时比较 GPU BLA/BLA+SA 与 CPU 标量 BLA（包括小行带）；
+  lavapipe 与 RTX 5060 下均逐像素一致；
+- `strategy_benchmark` 设置 `MB_BACKEND=cuda|vulkan|gpu|auto` 会额外比较 GPU 扰动帧，
+  包括真实 GPU 内部/边界/8K 基准。

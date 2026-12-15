@@ -33,6 +33,7 @@ add_library(mandelbrot_explorer_core STATIC
     src/BlaTable.h
     src/SeriesApproximation.cpp
     src/SeriesApproximation.h
+    src/SeriesApproximationGpu.h
     src/MandelbrotLimits.h
     src/Mandelbrot.cpp
     src/Mandelbrot.h
@@ -57,7 +58,8 @@ set_target_properties(mandelbrot_explorer_core PROPERTIES POSITION_INDEPENDENT_C
 # Otherwise GCC/Clang may contract a*b+c into an FMA in one kernel but not in
 # another, and the kernels stop being bit-identical to the scalar reference.
 if(NOT MSVC)
-    set_source_files_properties(src/MandelbrotKernel_scalar.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+    set_source_files_properties(src/MandelbrotKernel_scalar.cpp src/SeriesApproximation.cpp
+        PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
 # Per-architecture kernels: only the kernel translation unit gets the arch flags,
@@ -154,6 +156,7 @@ if(MANDELBROT_EXPLORER_WITH_CUDA)
                 -o "${_mandelbrot_cuda_ptx}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/src/CudaKernel.cu"
         DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/CudaKernel.cu"
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/SeriesApproximationGpu.h"
         COMMENT "Compiling CUDA kernel to PTX")
     add_custom_command(
         OUTPUT "${_mandelbrot_cuda_header}"
@@ -227,6 +230,14 @@ if(MANDELBROT_EXPLORER_WITH_HP)
     target_link_libraries(strategy_benchmark PRIVATE
         mandelbrot_explorer_core
         mandelbrot_explorer_hp)
+    if(MANDELBROT_EXPLORER_WITH_GPU)
+        target_link_libraries(strategy_benchmark PRIVATE mandelbrot_explorer_gpu)
+        target_compile_definitions(strategy_benchmark PRIVATE MANDELBROT_EXPLORER_WITH_GPU=1)
+    endif()
+    if(MANDELBROT_EXPLORER_WITH_CUDA)
+        target_link_libraries(strategy_benchmark PRIVATE mandelbrot_explorer_cuda)
+        target_compile_definitions(strategy_benchmark PRIVATE MANDELBROT_EXPLORER_WITH_CUDA=1)
+    endif()
     if(MSVC)
         target_compile_definitions(strategy_benchmark PRIVATE _CRT_SECURE_NO_WARNINGS)
     endif()

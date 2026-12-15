@@ -1,4 +1,5 @@
 #include "MandelbrotKernel.h"
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <arm_neon.h>
@@ -15,10 +16,6 @@ inline auto any_lane(uint64x2_t mask) -> bool {
 // block-commit rule as the AVX2/AVX-512 kernels: only use a block when both
 // active lanes are inside its radius and the block result does not escape.
 void render_row_perturbation_bla_neon(const PerturbationRowContext& context) {
-    if (context.sa != nullptr) {
-        render_row_perturbation_bla(context);
-        return;
-    }
     if (context.bla == nullptr || context.reference_points <= context.max_iterations ||
         context.reference_points <= 1 || context.x_end - context.x_begin < 2) {
         render_row_perturbation_bla(context);
@@ -33,6 +30,10 @@ void render_row_perturbation_bla_neon(const PerturbationRowContext& context) {
     const double row_imag =
         context.center_low_imag + ((context.row - (context.height / 2)) * context.delta);
     const float64x2_t dci = vdupq_n_f64(row_imag);
+    const bool use_sa = context.sa != nullptr && context.sa->term_count > 0 &&
+                        context.sa->skip_iterations >= 1 &&
+                        context.sa->skip_iterations < context.reference_points &&
+                        context.sa->skip_iterations < context.max_iterations;
 
     int col = context.x_begin;
     for (; col + 1 < context.x_end; col += 2) {
@@ -49,6 +50,53 @@ void render_row_perturbation_bla_neon(const PerturbationRowContext& context) {
         uint64x2_t active = all_active;
         int iter = 0;
         bool restart_scalar = false;
+
+        if (use_sa) {
+            const mandelbrot::SeriesApproximation& sa = *context.sa;
+            const int terms = std::min(sa.term_count, mandelbrot::max_series_terms);
+            const auto& last = sa.coefficients[static_cast<std::size_t>(terms - 1)];
+            float64x2_t wr = vdupq_n_f64(last.real());
+            float64x2_t wi = vdupq_n_f64(last.imag());
+            for (int index = terms - 2; index >= 0; --index) {
+                const auto& coefficient = sa.coefficients[static_cast<std::size_t>(index)];
+                const float64x2_t cr = vdupq_n_f64(coefficient.real());
+                const float64x2_t ci = vdupq_n_f64(coefficient.imag());
+                // Same complex multiply/add order as the scalar Horner loop.
+                const float64x2_t next_r = vaddq_f64(
+                    vsubq_f64(vmulq_f64(wr, dcr), vmulq_f64(wi, dci)), cr);
+                const float64x2_t next_i = vaddq_f64(
+                    vaddq_f64(vmulq_f64(wr, dci), vmulq_f64(wi, dcr)), ci);
+                wr = next_r;
+                wi = next_i;
+            }
+            const float64x2_t w_real =
+                vsubq_f64(vmulq_f64(wr, dcr), vmulq_f64(wi, dci));
+            const float64x2_t w_imag =
+                vaddq_f64(vmulq_f64(wr, dci), vmulq_f64(wi, dcr));
+            const int skip = sa.skip_iterations;
+            const float64x2_t zr = vaddq_f64(
+                vdupq_n_f64(context.reference_real[skip]), w_real);
+            const float64x2_t zi = vaddq_f64(
+                vdupq_n_f64(context.reference_imag[skip]), w_imag);
+            const float64x2_t magnitude =
+                vfmaq_f64(vmulq_f64(zi, zi), zr, zr);
+            const uint64x2_t inside = vcltq_f64(magnitude, four);
+            if (any_lane(vbicq_u64(all_active, inside))) {
+                // At least one lane is outside the approximation's valid
+                // region (or non-finite); let the scalar BLA kernel decide
+                // per pixel and restart from iter 0 if needed.
+                PerturbationRowContext group = context;
+                group.x_begin = col;
+                group.x_end = col + 2;
+                render_row_perturbation_bla(group);
+                continue;
+            }
+            dzr = w_real;
+            dzi = w_imag;
+            iter = skip;
+            iterations[0] = iter;
+            iterations[1] = iter;
+        }
 
         while (iter < context.max_iterations) {
             if (!any_lane(active)) {

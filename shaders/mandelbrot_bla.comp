@@ -23,6 +23,15 @@ struct BlaEntry {
 layout(set = 0, binding = 5) readonly buffer Entries { BlaEntry entries[]; };
 layout(set = 0, binding = 6) readonly buffer EntryOffsets { int entry_offsets[]; };
 
+struct SaData {
+    int skip_iterations;
+    int term_count;
+    double coeff_real[8];
+    double coeff_imag[8];
+};
+
+layout(set = 0, binding = 7) readonly buffer SeriesApprox { SaData sa; };
+
 layout(push_constant) uniform Push {
     uint width;
     uint height;
@@ -56,6 +65,31 @@ void main() {
     double dzi = 0.0;
     int iter = 0;
 
+    const int sa_skip = sa.skip_iterations;
+    const int sa_terms = min(sa.term_count, 8);
+    if (sa_skip >= 1 && sa_terms >= 1 && sa_skip < max_iterations &&
+        sa_skip < int(pc.reference_points)) {
+        double wr = sa.coeff_real[sa_terms - 1];
+        double wi = sa.coeff_imag[sa_terms - 1];
+        for (int index = sa_terms - 2; index >= 0; --index) {
+            const double next_r =
+                (wr * dc_real - wi * dc_imag) + sa.coeff_real[index];
+            const double next_i =
+                (wr * dc_imag + wi * dc_real) + sa.coeff_imag[index];
+            wr = next_r;
+            wi = next_i;
+        }
+        const double w_real = wr * dc_real - wi * dc_imag;
+        const double w_imag = wr * dc_imag + wi * dc_real;
+        const double zr = z_real[sa_skip] + w_real;
+        const double zi = z_imag[sa_skip] + w_imag;
+        if (zr * zr + zi * zi < 4.0) {
+            dzr = w_real;
+            dzi = w_imag;
+            iter = sa_skip;
+        }
+    }
+
     while (iter < max_iterations) {
         if (iter + 1 >= int(pc.reference_points)) {
             break;
@@ -63,7 +97,7 @@ void main() {
         if (iter > 0) {
             const double zr = z_real[iter] + dzr;
             const double zi = z_imag[iter] + dzi;
-            const double magnitude = fma(zr, zr, zi * zi);
+            const double magnitude = zr * zr + zi * zi;
             if (magnitude >= 4.0) {
                 break;
             }
@@ -81,8 +115,8 @@ void main() {
                        zr_direct * zr_direct + zi_direct * zi_direct < 4.0) {
                     const double zr2 = zr_direct * zr_direct;
                     const double zi2 = zi_direct * zi_direct;
-                    zi_direct = fma(2.0 * zr_direct, zi_direct, ci);
-                    zr_direct = zr2 - zi2 + cr;
+                    zi_direct = (2.0 * zr_direct * zi_direct) + ci;
+                    zr_direct = (zr2 - zi2) + cr;
                     ++iter;
                 }
                 break;
@@ -109,7 +143,7 @@ void main() {
             const int next_iter = iter + entry.span;
             const double escaped_r = z_real[next_iter] + new_r;
             const double escaped_i = z_imag[next_iter] + new_i;
-            if (fma(escaped_r, escaped_r, escaped_i * escaped_i) >= 4.0) {
+            if (escaped_r * escaped_r + escaped_i * escaped_i >= 4.0) {
                 // The block contains the escape; take a normal step instead.
                 break;
             }

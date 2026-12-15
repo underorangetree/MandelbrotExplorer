@@ -13,8 +13,8 @@
 ## 特性
 - 🚀 运行时分派的 SIMD 加速 – 启动时按运行 CPU 自动选择标量 / AVX2 / AVX-512（x86）/ NEON（ARM）内核，每次迭代同时处理多个像素点。
 - ⚡ 可选 float32 内层计算 – `--precision float32` 让每个 SIMD 向量容纳两倍像素（吞吐通常提升 1.3–2×），适合浅层缩放；默认 float64。
-- 🎮 可选 Vulkan/CUDA GPU 后端 – `--backend gpu|vulkan|cuda|auto` 用计算着色器/内核渲染，CPU 内核作为回退；Vulkan/CUDA 均支持 direct 帧和 GPU BLA（后者需 `--gpu-bla`，默认 CPU BLA）；支持 `--device` 多 GPU 选择与显存受限时的行带分块；消费级显卡的 FP64 很慢时会自动警告/回退。
-- 🔬 可选高精度深缩放 – 超过 `double` 坐标分辨率时，用 Boost.Multiprecision `mpfr_float` 计算参考轨道，再以 `double` 偏移量做扰动迭代；长迭代视角自动使用 AVX2/NEON BLA 跳块，AVX-512 可显式启用（`-DMANDELBROT_EXPLORER_WITH_HP=ON`；见 [docs/high-precision.md](docs/high-precision.md)）。
+- 🎮 可选 Vulkan/CUDA GPU 后端 – `--backend gpu|vulkan|cuda|auto` 用计算着色器/内核渲染，CPU 内核作为回退；Vulkan/CUDA 均支持 direct 帧与 GPU BLA/SA，CLI 默认自动选择（FP64 较快的 GPU 在 4K/8K 大帧上使用 GPU，慢 FP64 消费卡保持 CPU BLA；`--gpu-bla` 可强制 GPU，`MB_GPU_BLA=auto|on|off` 可覆盖）；支持 `--device` 多 GPU 选择与显存受限时的行带分块；消费级显卡的 FP64 很慢时会自动警告/回退。
+- 🔬 可选高精度深缩放 – 超过 `double` 坐标分辨率时，用 Boost.Multiprecision `mpfr_float` 计算参考轨道，再以 `double` 偏移量做扰动迭代；长迭代视角自动使用 BLA 跳块和多项式级数近似（SA），x86 用 AVX2、ARM 用 NEON、AVX-512 可显式启用，SA 自动选择 4–8 项系数与最大有效 skip（`-DMANDELBROT_EXPLORER_WITH_HP=ON`；见 [docs/high-precision.md](docs/high-precision.md)）。
 - 🧵 多线程渲染 – 线程池配合按行的原子任务窃取，动态均衡各行的负载。
 - 🎨 彩色可视化 – 采用近似 <6000K 黑体辐射颜色映射。
 - 🎥 视频导出 – 生成 MP4 视频，支持平滑缩放动画。
@@ -162,14 +162,19 @@ cmake --build --preset macos-brew-release
 自动启用 BLA 跳块（x86 用 AVX2，ARM 用 NEON；AVX-512 用
 `MB_PERTURBATION_KERNEL=bla-avx512` 显式启用）。可用
 `MB_PERTURBATION_KERNEL=bla|bla-scalar|bla-avx2|bla-avx512|bla-neon|avx2|scalar` 覆盖。
-多项式级数近似（SA）原型可用 `MB_SERIES_APPROX=1` 启用，`MB_SERIES_APPROX_EPS`
-（默认 `1e-8`）和 `MB_SERIES_APPROX_TERMS`（默认 6）调参；标量 BLA 与 AVX2 BLA
-均已接入（AVX2 用四路 double 同时做 Horner 求值和后续 BLA 步进），AVX-512/NEON
-在 SA 存在时回退标量，GPU BLA 暂不使用 SA。
+深缩放启用 BLA 后默认自动启用多项式级数近似（SA）：按当前视角的 `c_max = 3/zoom`
+自动重建/复用近似，在 4–8 项系数中选择满足误差 `epsilon`（默认 `1e-8`）的最大有效
+skip，并对同一 skip 选择最少项数。`MB_SERIES_APPROX=0`（或 `off`/`false`）关闭 SA，
+`MB_SERIES_APPROX_EPS` 调整 `epsilon`，`MB_SERIES_APPROX_TERMS` 固定项数。
+标量、AVX2、AVX-512、NEON BLA 内核以及 Vulkan/CUDA GPU BLA 均已接入 SA（AVX2/
+AVX-512/NEON 分别用 4/8/2 路 double 同时执行 Horner 求值和后续 BLA 步进）。
+GPU BLA/SA 默认自动选择：`--gpu-bla` 强制 GPU，`MB_GPU_BLA=auto|on|off` 覆盖自动/强制/
+关闭；自动模式要求后端 FP64/FP32 吞吐比 >= 1/4 且帧达到 4K/8K，因此 FP64 很慢的
+消费级显卡仍走 CPU BLA。
 C ABI/Python 的高精度字符串中心 API 尚未提供。设计、限制和测试见
 [docs/high-precision.md](docs/high-precision.md)。
-启用 HP 后还会构建 `strategy_benchmark`，用于比较 float64、float32、扰动与 BLA 路径的
-准确性和性能。
+启用 HP 后还会构建 `strategy_benchmark`，用于比较 float64、float32、扰动与 BLA/SA 路径的
+准确性和性能；设置 `MB_BACKEND=cpu|gpu|vulkan|cuda|auto` 会额外输出 GPU 扰动一行。
 
 ## 从源码安装
 
@@ -225,7 +230,7 @@ Windows 上用 vcpkg 预设构建时，OpenCV 运行库（含其第三方依赖�
 --perturbation-threshold <ulps>
                       高精度轨道可用时，坐标间距低于该值时切换到扰动（默认 4）
 --force-direct        禁用高精度/扰动，强制 direct（仅计时/调试）
---gpu-bla             启用 GPU BLA（需要支持 BLA 的 GPU 后端；默认 CPU BLA）
+--gpu-bla             强制 GPU BLA/SA（默认 auto：FP64 较快的 GPU 且 4K/8K 大帧时自动选择，否则 CPU）
 ```
 
 示例：
@@ -244,16 +249,17 @@ CSV 记录的是每帧 `generate_into` 的渲染耗时，不包括视频编码/�
 折线图脚本只依赖 Python 标准库，输出 SVG。可以用 `--mark-zoom <zoom> --mark-label <text>`
 在第一个达到该 zoom 的帧处画竖线（例如标记 BLA 起点）。
 
-对比纯 direct 与 BLA：分别用 `--force-direct` 和自动模式生成两个 CSV，再画在同一张图：
+对比纯 direct、BLA 与 SA+BLA：分别用 `--force-direct`、`MB_SERIES_APPROX=0` 和默认
+（自动 SA）生成三个 CSV，再画在同一张图：
 ```bash
 MandelbrotExplorer ... --force-direct --frame-times direct.csv -o direct.mp4
-MandelbrotExplorer ... --frame-times auto.csv -o auto.mp4
-python tools/compare_frame_times.py --direct direct.csv --auto auto.csv \
+MB_SERIES_APPROX=0 MandelbrotExplorer ... --frame-times bla.csv -o bla.mp4
+MandelbrotExplorer ... --frame-times sa.csv -o sa.mp4
+python tools/compare_frame_times.py --direct direct.csv --auto bla.csv --sa sa.csv \
   --bla-zoom 2.3456e12 --csv compare.csv --svg compare.svg
 ```
-比较图使用对数纵轴，蓝色为纯 direct，橙色为 BLA；`--bla-zoom` 之后的帧才计入 BLA。
-启用 SA 时给 `compare_frame_times.py` 再加 `--sa sa.csv`（可选 `--sa-zoom`，默认同
-`--bla-zoom`），即可在同一张图中加入绿色 SA+BLA 曲线并统计三路加速比。
+比较图使用对数纵轴，蓝色为纯 direct，橙色为 BLA，绿色为 SA+BLA；`--bla-zoom` 之后的帧
+才计入 BLA/SA。不给 `--sa` 时仍是两路 direct/BLA 对比图（`--sa-zoom` 默认同 `--bla-zoom`）。
 
 多个 `maxiter` 的汇总对比：
 ```bash
@@ -311,6 +317,9 @@ MandelbrotExplorer --backend vulkan --precision float32 -o vulkan.mp4
   `gpu`/`cuda`/`vulkan` 会打印比例和警告但仍继续。
 - `MB_CUDA_DEVICE=<index>` 选择 CUDA 设备；`MB_GPU_DEVICE=<index>` 选择 Vulkan 物理设备
   （序号见 `vulkaninfo --summary`）；`--device` 优先于这两个环境变量。
+- GPU 扰动路径（BLA/SA）默认 `auto`：仅当后端 FP64/FP32 吞吐比 >= 1/4 且帧达到 4K
+  （比例 >= 1/2）或 8K 时选用 GPU，否则走 CPU BLA；`--gpu-bla` 强制 GPU，
+  `MB_GPU_BLA=auto|on|off` 覆盖自动/强制/关闭。Vulkan/CUDA 的 BLA shader/kernel 均支持 SA。
 - `MB_CUDA_PROFILE=1` / `MB_VULKAN_PROFILE=1` 打印每帧的上传、提交与回读耗时。
 - `MB_GPU_ALLOW_SOFTWARE=1` 允许使用 Mesa lavapipe 等 CPU 软件 Vulkan（主要用于 CI/测试）。
 - `MB_GPU_TILE_ROWS=<n>` 强制行带高度（调试/测试用）；默认按设备显存预算自动决定。
@@ -439,10 +448,11 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 - 超过 `double` 坐标分辨率的深缩放需要 `-DMANDELBROT_EXPLORER_WITH_HP=ON`（Boost.Multiprecision
   `mpfr_float` + MPFR/GMP）；未启用时 CLI 会明确报错而不是静默降级。当前扰动路径默认是
   AVX2/NEON（无 SIMD 时标量）CPU，长参考轨道/长迭代视角自动使用 BLA 跳块，使用 double 偏移，
-  实际可靠到约 `1e30`。GPU BLA（Vulkan/CUDA）通过 `--gpu-bla` 显式启用，失败则回退 CPU；
-  1080p/4K 的 `c=i` 边界基准中 CPU BLA 仍更快，因此默认不启用 GPU BLA。
-  更深的视角需要 double-double/高精度偏移（尚未实现）。glitch 检测
-  目前只回退直接 double，真正的多参考 rebasing 与独立多项式级数近似尚未实现。
+  实际可靠到约 `1e30`。多项式级数近似（SA）默认自动启用，支持标量/AVX2/AVX-512/NEON 与
+  Vulkan/CUDA GPU。GPU BLA/SA 默认自动选择，但 RTX 5060 Laptop（FP64/FP32 ≈ 1/18）在
+  1080p/4K/8K 内部与边界视角均慢于 CPU，因此自动模式仍选 CPU；`--gpu-bla` 可强制 GPU，
+  失败则回退 CPU。更深的视角需要 double-double/高精度偏移（尚未实现）。glitch 检测
+  目前只回退直接 double，真正的多参考 rebasing 尚未实现。
   C ABI/Python 也还没有高精度字符串中心 API。细节见
   [docs/high-precision.md](docs/high-precision.md)。
 - Vulkan/CUDA 后端当前是 GPU-only + CPU 回退，没有 CPU+GPU 混合调度；对低迭代/浅缩放场景，
@@ -465,8 +475,9 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 - `MandelbrotKernel_{scalar,avx2,avx512,neon}.cpp` – 每架构的内层迭代内核（每份都提供 float64 与 float32 两个入口）。
 - `MandelbrotPerturbation.cpp` + `MandelbrotPerturbation_{avx2,avx512,neon}.cpp` – 扰动行内核：标量参考实现/回退、标量 BLA 行内核，以及 AVX2 四路、AVX-512 八路、NEON 两路 double 内核（普通扰动与 BLA）。
 - `BlaTable.{h,cpp}` – BLA 表构建（bivariate linear approximation），按参考轨道合并线性块，并生成供 GPU 使用的扁平 entries/offsets。
-- `src/VulkanBackend.cpp` + `shaders/` – 可选 Vulkan 计算后端：设备/内存管理、命令缓冲、direct f32/f64 与 BLA 扰动管线、SPIR-V 与回读；`src/RenderBackend.h` 是 CPU/GPU 共用的一帧接口（含 `render_perturbation`）。
-- `src/CudaBackend.cpp` + `src/CudaKernel.cu` – 可选 CUDA 后端：Driver API 动态加载、PTX 内核嵌入、设备缓冲与 pinned 回读；支持 direct 与 BLA 扰动帧（BLA 需 `--gpu-bla`）。
+- `SeriesApproximation.{h,cpp}` + `SeriesApproximationGpu.h` – 多项式级数近似（SA）的固定/自动项数与 skip 选择、Horner 求值，以及 GPU 共享的 8 项系数布局。
+- `src/VulkanBackend.cpp` + `shaders/` – 可选 Vulkan 计算后端：设备/内存管理、命令缓冲、direct f32/f64 与 BLA+SA 扰动管线、SPIR-V 与回读；`src/RenderBackend.h` 是 CPU/GPU 共用的一帧接口（含 `render_perturbation`）。
+- `src/CudaBackend.cpp` + `src/CudaKernel.cu` – 可选 CUDA 后端：Driver API 动态加载、PTX 内核嵌入、设备缓冲与 pinned 回读；支持 direct 与 BLA+SA 扰动帧。
 - `MandelbrotKernel.cpp` – 运行时 CPU 探测与内核选择（`__cpuid`/`_xgetbv` 或 `__builtin_cpu_supports`）。
 - `ThreadPool.cpp` / `CommandLine.cpp` – 线程池与命令行解析。
 

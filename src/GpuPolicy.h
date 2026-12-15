@@ -5,6 +5,21 @@
 #include <string>
 #include "RenderBackend.h"
 
+// Conservative GPU-vs-CPU perturbation policy. Consumer GPUs with slow FP64
+// (for example 1/18 FP32 throughput) lose to the CPU BLA/SA kernels even at
+// 8K; only fast-FP64 GPUs are selected automatically, and only for large
+// frames where launch/readback overhead is amortized.
+inline auto auto_gpu_perturbation_preferred(double fp64_ratio, int width, int height) -> bool {
+    if (!(fp64_ratio >= 0.25) || width <= 0 || height <= 0) {
+        return false;
+    }
+    const long long pixels = static_cast<long long>(width) * static_cast<long long>(height);
+    if (fp64_ratio >= 0.5) {
+        return pixels >= 3840LL * 2160LL;
+    }
+    return pixels >= 7680LL * 4320LL;
+}
+
 // Policy used by the CLI to decide whether a created GPU backend should render
 // float64 frames. AUTO has no explicit target, so it silently falls back to the
 // CPU when the device lacks FP64 or its FP64 throughput is much lower than

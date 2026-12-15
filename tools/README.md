@@ -50,13 +50,16 @@ frame-times CSV with `--sa`; `--sa-zoom` defaults to `--bla-zoom`):
 
 ```bash
 MandelbrotExplorer ... --force-direct --frame-times direct.csv -o direct.mp4
-MandelbrotExplorer ... --frame-times bla.csv -o bla.mp4
-MB_SERIES_APPROX=1 MB_SERIES_APPROX_EPS=1e-8 \
-  MandelbrotExplorer ... --frame-times sa.csv -o sa.mp4
+MB_SERIES_APPROX=0 MandelbrotExplorer ... --frame-times bla.csv -o bla.mp4
+MandelbrotExplorer ... --frame-times sa.csv -o sa.mp4
 python tools/compare_frame_times.py \
   --direct direct.csv --auto bla.csv --sa sa.csv \
   --bla-zoom 1e14 --csv compare.csv --svg compare.svg
 ```
+
+SA is enabled by default for BLA views (`MB_SERIES_APPROX=0` disables it;
+`MB_SERIES_APPROX_EPS`/`MB_SERIES_APPROX_TERMS` tune or fix it).
+`MB_GPU_BLA=auto|on|off` selects GPU/CPU perturbation (CLI default `auto`).
 
 Multiple `maxiter` levels:
 
@@ -72,6 +75,22 @@ python tools/maxiter_summary.py \
 perturbation/BLA. For the default `c=i` test at 1920×1080 this is
 `2.345625e12` (4 ULP threshold); the corresponding first frame is 350 in the
 600-frame `0.5 -> 1e20` animation.
+
+## GPU perturbation benchmark
+
+HP builds with a GPU backend can add a GPU perturbation row to
+`strategy_benchmark` (CPU rows stay CPU; `MB_PERTURBATION_KERNEL=bla` enables
+BLA/SA):
+
+```bash
+MB_BACKEND=cuda MB_PERTURBATION_KERNEL=bla \
+  build/linux-gcc/strategy_benchmark perf 7680 4320 10000 1 1e16 <center_x> <center_y>
+```
+
+Use `MB_SERIES_APPROX=0` to benchmark BLA without SA. `MB_BACKEND=auto` tries
+CUDA then Vulkan; `MB_CUDA_DEVICE`/`MB_GPU_DEVICE` select the device. For the
+CLI, `MB_GPU_BLA=auto|on|off` overrides the default GPU-vs-CPU perturbation
+policy (auto expects fast FP64 and 4K/8K frames).
 
 ## Python dependencies
 

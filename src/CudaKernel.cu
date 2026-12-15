@@ -1,4 +1,5 @@
 #include <cuda_runtime.h>
+#include "SeriesApproximationGpu.h"
 
 namespace {
 
@@ -115,11 +116,12 @@ struct BlaEntryGpu {
 
 __device__ __forceinline__ void bla_direct_finish(
     double zr, double zi, double cr, double ci, int& iter, int max_iterations) {
-    while (iter < max_iterations && zr * zr + zi * zi < 4.0) {
-        const double zr2 = zr * zr;
-        const double zi2 = zi * zi;
-        zi = __fma_rn(2.0 * zr, zi, ci);
-        zr = zr2 - zi2 + cr;
+    while (iter < max_iterations &&
+           __dadd_rn(__dmul_rn(zr, zr), __dmul_rn(zi, zi)) < 4.0) {
+        const double zr2 = __dmul_rn(zr, zr);
+        const double zi2 = __dmul_rn(zi, zi);
+        zi = __dadd_rn(__dmul_rn(__dmul_rn(2.0, zr), zi), ci);
+        zr = __dadd_rn(__dsub_rn(zr2, zi2), cr);
         ++iter;
     }
 }
@@ -145,6 +147,7 @@ extern "C" __global__ void mandelbrot_bla_f64(
     double center_low_imag,
     double delta,
     double glitch_g,
+    const mandelbrot::SeriesApproximationGpu* sa,
     int write_mask) {
     const int x = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
     const int y = static_cast<int>(blockIdx.y * blockDim.y + threadIdx.y);
@@ -153,13 +156,44 @@ extern "C" __global__ void mandelbrot_bla_f64(
     }
     const int row = first_row + y;
     const double dc_real =
-        center_low_real + static_cast<double>(x - width / 2) * delta;
+        __dadd_rn(center_low_real,
+                  __dmul_rn(static_cast<double>(x - width / 2), delta));
     const double dc_imag =
-        center_low_imag + static_cast<double>(row - frame_height / 2) * delta;
+        __dadd_rn(center_low_imag,
+                  __dmul_rn(static_cast<double>(row - frame_height / 2), delta));
 
     double dzr = 0.0;
     double dzi = 0.0;
     int iter = 0;
+    if (sa != nullptr && sa->skip_iterations >= 1 && sa->term_count > 0 &&
+        sa->skip_iterations < max_iterations && sa->skip_iterations < reference_points) {
+        const int skip = sa->skip_iterations;
+        const int terms = sa->term_count < mandelbrot::gpu_series_max_terms
+            ? sa->term_count : mandelbrot::gpu_series_max_terms;
+        double wr = sa->coeff_real[terms - 1];
+        double wi = sa->coeff_imag[terms - 1];
+        for (int index = terms - 2; index >= 0; --index) {
+            const double next_r = __dadd_rn(
+                __dsub_rn(__dmul_rn(wr, dc_real), __dmul_rn(wi, dc_imag)),
+                sa->coeff_real[index]);
+            const double next_i = __dadd_rn(
+                __dadd_rn(__dmul_rn(wr, dc_imag), __dmul_rn(wi, dc_real)),
+                sa->coeff_imag[index]);
+            wr = next_r;
+            wi = next_i;
+        }
+        const double w_real =
+            __dsub_rn(__dmul_rn(wr, dc_real), __dmul_rn(wi, dc_imag));
+        const double w_imag =
+            __dadd_rn(__dmul_rn(wr, dc_imag), __dmul_rn(wi, dc_real));
+        const double zr = z_real[skip] + w_real;
+        const double zi = z_imag[skip] + w_imag;
+        if (__dadd_rn(__dmul_rn(zr, zr), __dmul_rn(zi, zi)) < 4.0) {
+            dzr = w_real;
+            dzi = w_imag;
+            iter = skip;
+        }
+    }
     while (iter < max_iterations) {
         if (iter + 1 >= reference_points) {
             break;
@@ -167,13 +201,15 @@ extern "C" __global__ void mandelbrot_bla_f64(
         if (iter > 0) {
             const double zr = z_real[iter] + dzr;
             const double zi = z_imag[iter] + dzi;
-            const double magnitude = __fma_rn(zr, zr, zi * zi);
+            const double magnitude =
+                __dadd_rn(__dmul_rn(zr, zr), __dmul_rn(zi, zi));
             if (magnitude >= 4.0) {
                 break;
             }
             const double ref_real = z_real[iter];
             const double ref_imag = z_imag[iter];
-            const double ref_magnitude = ref_real * ref_real + ref_imag * ref_imag;
+            const double ref_magnitude =
+                __dadd_rn(__dmul_rn(ref_real, ref_real), __dmul_rn(ref_imag, ref_imag));
             if (magnitude < glitch_g * ref_magnitude) {
                 const double cr = z_real[1] + dc_real;
                 const double ci = z_imag[1] + dc_imag;
@@ -190,19 +226,21 @@ extern "C" __global__ void mandelbrot_bla_f64(
             if (iter + entry.length > max_iterations) {
                 continue;
             }
-            if (dzr * dzr + dzi * dzi >= entry.radius * entry.radius) {
+            if (__dadd_rn(__dmul_rn(dzr, dzr), __dmul_rn(dzi, dzi)) >=
+                entry.radius * entry.radius) {
                 continue;
             }
-            const double new_r =
-                (entry.a_real * dzr - entry.a_imag * dzi) +
-                (entry.b_real * dc_real - entry.b_imag * dc_imag);
-            const double new_i =
-                (entry.a_real * dzi + entry.a_imag * dzr) +
-                (entry.b_real * dc_imag + entry.b_imag * dc_real);
+            const double new_r = __dadd_rn(
+                __dsub_rn(__dmul_rn(entry.a_real, dzr), __dmul_rn(entry.a_imag, dzi)),
+                __dsub_rn(__dmul_rn(entry.b_real, dc_real), __dmul_rn(entry.b_imag, dc_imag)));
+            const double new_i = __dadd_rn(
+                __dadd_rn(__dmul_rn(entry.a_real, dzi), __dmul_rn(entry.a_imag, dzr)),
+                __dadd_rn(__dmul_rn(entry.b_real, dc_imag), __dmul_rn(entry.b_imag, dc_real)));
             const int next_iter = iter + entry.length;
             const double escaped_r = z_real[next_iter] + new_r;
             const double escaped_i = z_imag[next_iter] + new_i;
-            if (__fma_rn(escaped_r, escaped_r, escaped_i * escaped_i) >= 4.0) {
+            if (__dadd_rn(__dmul_rn(escaped_r, escaped_r),
+                           __dmul_rn(escaped_i, escaped_i)) >= 4.0) {
                 break;
             }
             dzr = new_r;

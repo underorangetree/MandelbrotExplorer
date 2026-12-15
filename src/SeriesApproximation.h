@@ -20,9 +20,16 @@ struct SeriesApproximation {
 };
 
 // Builds the largest valid series skip for |dc| <= c_max. Returns nullptr when
-// no useful skip (>= 4 iterations) satisfies the error bound.
+// no useful skip satisfies the error bound.
 auto build_series_approximation(const ReferenceOrbit& orbit, double c_max,
                                 int max_terms, double epsilon)
+    -> std::shared_ptr<SeriesApproximation>;
+
+// Automatic term/skip selection: tries every term count in [min_terms,
+// max_terms], keeps the largest valid skip, and uses the fewest terms for that
+// skip.
+auto build_auto_series_approximation(const ReferenceOrbit& orbit, double c_max,
+                                     int min_terms, int max_terms, double epsilon)
     -> std::shared_ptr<SeriesApproximation>;
 
 // Evaluates the polynomial with Horner's method.

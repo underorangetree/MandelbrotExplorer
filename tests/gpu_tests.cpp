@@ -10,6 +10,7 @@
 #include "Mandelbrot.h"
 #include "BlaTable.h"
 #include "ReferenceOrbit.h"
+#include "SeriesApproximation.h"
 #ifdef MANDELBROT_EXPLORER_WITH_GPU
 #include "VulkanBackend.h"
 #endif
@@ -139,6 +140,30 @@ auto test_perturbation_backend(RenderBackend& backend) -> bool {
         const Frame actual = render(gpu, false, true);
         CHECK(!gpu.perturbation_backend_failed());
         CHECK(compare(reference, actual, cpu.storage_width(), height));
+
+        const auto approximation =
+            mandelbrot::build_series_approximation(*orbit, 3.0 / zoom, 6, 1e-8);
+        CHECK(approximation != nullptr);
+        CHECK(approximation->skip_iterations >= 32);
+        CHECK(approximation->skip_iterations < max_iterations);
+        Mandelbrot cpu_sa(width, height, max_iterations, 2);
+        Mandelbrot gpu_sa(width, height, max_iterations, 2);
+        for (Mandelbrot* mandelbrot : {&cpu_sa, &gpu_sa}) {
+            mandelbrot->set_reference_orbit(orbit);
+            mandelbrot->set_bla_table(table);
+            mandelbrot->set_series_approximation(approximation);
+            mandelbrot->set_perturbation_enabled(true);
+            mandelbrot->setView(zoom, 0.0, 1.0);
+        }
+        CHECK(cpu_sa.set_perturbation_kernel("bla-scalar"));
+        CHECK(gpu_sa.set_perturbation_kernel("bla"));
+        gpu_sa.set_gpu_perturbation_enabled(true);
+        gpu_sa.set_backend(&backend);
+        std::printf("BLA+SA zoom %g (skip %d):\n", zoom, approximation->skip_iterations);
+        const Frame reference_sa = render(cpu_sa, false, true);
+        const Frame actual_sa = render(gpu_sa, false, true);
+        CHECK(!gpu_sa.perturbation_backend_failed());
+        CHECK(compare(reference_sa, actual_sa, cpu_sa.storage_width(), height));
     }
     return true;
 }

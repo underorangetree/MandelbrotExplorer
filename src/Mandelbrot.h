@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -74,10 +75,17 @@ private:
     bool backend_failed_ = false;
     bool perturbation_backend_failed_ = false;
     bool gpu_perturbation_enabled_ = false;
+    bool gpu_perturbation_auto_ = false;
     std::string backend_error_;
     std::shared_ptr<const mandelbrot::ReferenceOrbit> reference_orbit_;
     std::shared_ptr<const mandelbrot::BlaTable> bla_table_;
     std::shared_ptr<const mandelbrot::SeriesApproximation> series_approximation_;
+    bool auto_series_approximation_ = false;
+    double series_epsilon_ = 1e-8;
+    int series_min_terms_ = 4;
+    int series_max_terms_ = mandelbrot::max_series_terms;
+    double auto_series_c_max_ = 0.0;
+    bool auto_series_attempted_ = false;
     bool perturbation_enabled_ = false;
 public:
     // _threads = 0 selects std::thread::hardware_concurrency() render threads.
@@ -106,8 +114,24 @@ public:
     }
     [[nodiscard]] auto backend_failed() const -> bool { return backend_failed_; }
     [[nodiscard]] auto perturbation_backend_failed() const -> bool { return perturbation_backend_failed_; }
-    void set_gpu_perturbation_enabled(bool enabled) { gpu_perturbation_enabled_ = enabled; }
+    void set_gpu_perturbation_enabled(bool enabled) {
+        gpu_perturbation_enabled_ = enabled;
+        if (enabled) {
+            gpu_perturbation_auto_ = false;
+        }
+    }
     [[nodiscard]] auto gpu_perturbation_enabled() const -> bool { return gpu_perturbation_enabled_; }
+    // Automatic GPU-vs-CPU BLA selection. Conservative cost model: requires
+    // fast FP64 (>= 0.25 FP64/FP32) and a 4K/8K frame; slow consumer FP64 GPUs
+    // stay on the CPU BLA kernels. Explicit set_gpu_perturbation_enabled(true)
+    // always forces the backend.
+    void set_gpu_perturbation_auto(bool enabled) {
+        gpu_perturbation_auto_ = enabled;
+        if (enabled) {
+            gpu_perturbation_enabled_ = false;
+        }
+    }
+    [[nodiscard]] auto gpu_perturbation_auto() const -> bool { return gpu_perturbation_auto_; }
     [[nodiscard]] auto backend_error() const -> const char* { return backend_error_.c_str(); }
     // Selects the inner-loop arithmetic for subsequent renders. The default is
     // Float64; Float32 is faster but is not suitable for deep zooms.
@@ -121,6 +145,10 @@ public:
         if (reference_orbit_ == nullptr || reference_orbit_->empty()) {
             perturbation_enabled_ = false;
         }
+        if (auto_series_approximation_) {
+            series_approximation_.reset();
+            auto_series_attempted_ = false;
+        }
     }
     [[nodiscard]] auto has_reference_orbit() const -> bool {
         return reference_orbit_ != nullptr && !reference_orbit_->empty();
@@ -130,6 +158,10 @@ public:
     // view's maximum |delta c|.
     void set_bla_table(std::shared_ptr<const mandelbrot::BlaTable> table) {
         bla_table_ = std::move(table);
+        if (auto_series_approximation_) {
+            series_approximation_.reset();
+            auto_series_attempted_ = false;
+        }
     }
     [[nodiscard]] auto bla_table() const -> const mandelbrot::BlaTable* { return bla_table_.get(); }
     // Optional polynomial series approximation used by the CPU BLA kernels.
@@ -139,6 +171,22 @@ public:
     }
     [[nodiscard]] auto series_approximation() const -> const mandelbrot::SeriesApproximation* {
         return series_approximation_.get();
+    }
+    // Automatic series approximation: rebuilds a valid approximation for the
+    // current view (c_max = 3/zoom) when needed and chooses the largest skip
+    // with the fewest terms in [min_terms, max_terms] satisfying epsilon.
+    void set_auto_series_approximation(bool enabled, double epsilon = 1e-8,
+                                       int min_terms = 4,
+                                       int max_terms = mandelbrot::max_series_terms) {
+        auto_series_approximation_ = enabled && epsilon > 0.0;
+        series_epsilon_ = epsilon > 0.0 ? epsilon : 1e-8;
+        series_min_terms_ = std::clamp(min_terms, 1, mandelbrot::max_series_terms);
+        series_max_terms_ = std::clamp(max_terms, series_min_terms_,
+                                       mandelbrot::max_series_terms);
+        auto_series_attempted_ = false;
+    }
+    [[nodiscard]] auto auto_series_approximation() const -> bool {
+        return auto_series_approximation_;
     }
     // Enables the perturbed delta iteration for subsequent renders. It is only
     // used when a non-empty reference orbit is installed; the GPU backend is

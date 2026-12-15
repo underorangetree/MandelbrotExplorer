@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 #include <vulkan/vulkan.h>
+#include "SeriesApproximationGpu.h"
 #include "VulkanShaderData.h"
 
 namespace {
@@ -43,7 +44,7 @@ auto vk_result_name(VkResult result) -> const char* {
 constexpr std::uint32_t workgroup_size = 16;
 constexpr int buffer_count = 5;
 enum BufferIndex : int { r_buffer_index, i_buffer_index, color_buffer_index, iteration_buffer_index, color_map_buffer_index };
-constexpr int bla_buffer_count = 7;
+constexpr int bla_buffer_count = 8;
 enum BlaBufferIndex : int {
     bla_orbit_real_index,
     bla_orbit_imag_index,
@@ -51,7 +52,8 @@ enum BlaBufferIndex : int {
     bla_iteration_index,
     bla_color_map_index,
     bla_entries_index,
-    bla_offsets_index
+    bla_offsets_index,
+    bla_sa_index
 };
 constexpr const char* portability_subset_extension = "VK_KHR_portability_subset";
 
@@ -875,12 +877,13 @@ struct VulkanBackend::Impl {
         bla_color_map_size = (static_cast<VkDeviceSize>(job.max_iterations) + 1) * 4;
         bla_entries_size = static_cast<VkDeviceSize>(job.entry_count) * sizeof(mandelbrot::BlaEntry);
         bla_offsets_size = (static_cast<VkDeviceSize>(job.reference_points) + 1) * sizeof(std::int32_t);
+        const VkDeviceSize bla_sa_size = sizeof(mandelbrot::SeriesApproximationGpu);
 
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(physical_device, &properties);
         const VkDeviceSize input_sizes[bla_buffer_count] = {
             bla_orbit_real_size, bla_orbit_imag_size, bla_color_size, bla_iteration_size,
-            bla_color_map_size, bla_entries_size, bla_offsets_size
+            bla_color_map_size, bla_entries_size, bla_offsets_size, bla_sa_size
         };
         for (VkDeviceSize size : input_sizes) {
             if (size > properties.limits.maxStorageBufferRange) {
@@ -894,7 +897,7 @@ struct VulkanBackend::Impl {
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
         const VkBufferUsageFlags usages[bla_buffer_count] = {
             input_usage, input_usage, output_usage, output_usage, input_usage,
-            input_usage, input_usage
+            input_usage, input_usage, input_usage
         };
         for (int index = 0; index < bla_buffer_count; ++index) {
             void* unused_mapping = nullptr;
@@ -910,7 +913,7 @@ struct VulkanBackend::Impl {
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
         const VkDeviceSize upload_size =
             bla_orbit_real_size + bla_orbit_imag_size + bla_color_map_size +
-            bla_entries_size + bla_offsets_size;
+            bla_entries_size + bla_offsets_size + bla_sa_size;
         if (upload_size > std::numeric_limits<VkDeviceSize>::max() - bla_color_size ||
             !create_buffer(upload_size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, staging_memory, true,
                            bla_upload_staging, bla_upload_staging_memory, bla_upload_mapped) ||
@@ -962,6 +965,19 @@ struct VulkanBackend::Impl {
         std::memcpy(base + offset, job.entries, static_cast<std::size_t>(bla_entries_size));
         offset += bla_entries_size;
         std::memcpy(base + offset, job.entry_offsets, static_cast<std::size_t>(bla_offsets_size));
+        offset += bla_offsets_size;
+        mandelbrot::SeriesApproximationGpu sa{};
+        if (job.sa != nullptr && job.sa->skip_iterations >= 1 && job.sa->term_count > 0) {
+            sa.skip_iterations = job.sa->skip_iterations;
+            sa.term_count = std::min(job.sa->term_count, mandelbrot::gpu_series_max_terms);
+            for (int index = 0; index < sa.term_count; ++index) {
+                sa.coeff_real[index] =
+                    job.sa->coefficients[static_cast<std::size_t>(index)].real();
+                sa.coeff_imag[index] =
+                    job.sa->coefficients[static_cast<std::size_t>(index)].imag();
+            }
+        }
+        std::memcpy(base + offset, &sa, sizeof(sa));
     }
 
     auto copy_bla_outputs(const PerturbationFrameJob& job, VkDeviceSize band_color_size) -> void {
@@ -1055,6 +1071,9 @@ struct VulkanBackend::Impl {
         upload_offset += bla_entries_size;
         copy_buffer(bla_upload_staging, bla_buffers[bla_offsets_index], upload_offset, 0,
                     bla_offsets_size);
+        upload_offset += bla_offsets_size;
+        copy_buffer(bla_upload_staging, bla_buffers[bla_sa_index], upload_offset, 0,
+                    sizeof(mandelbrot::SeriesApproximationGpu));
 
         VkMemoryBarrier upload_barrier{};
         upload_barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;

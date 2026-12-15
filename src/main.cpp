@@ -138,7 +138,24 @@ static auto create_requested_backend(const std::string& requested,
 static auto run(const RenderConfig& config, double progress_update_interval) -> int {
     std::signal(SIGINT, sigint_handler);
     Mandelbrot mandelbrot(config.width, config.height, config.max_iterations, config.threads);
-    mandelbrot.set_gpu_perturbation_enabled(config.gpu_bla);
+    bool gpu_bla_enabled = config.gpu_bla;
+    bool gpu_bla_auto = !config.gpu_bla;
+    if (const char* value = std::getenv("MB_GPU_BLA")) {
+        if (std::strcmp(value, "1") == 0 || std::strcmp(value, "on") == 0 ||
+            std::strcmp(value, "true") == 0) {
+            gpu_bla_enabled = true;
+            gpu_bla_auto = false;
+        } else if (std::strcmp(value, "0") == 0 || std::strcmp(value, "off") == 0 ||
+                   std::strcmp(value, "false") == 0) {
+            gpu_bla_enabled = false;
+            gpu_bla_auto = false;
+        } else if (std::strcmp(value, "auto") == 0) {
+            gpu_bla_enabled = false;
+            gpu_bla_auto = true;
+        }
+    }
+    mandelbrot.set_gpu_perturbation_enabled(gpu_bla_enabled);
+    mandelbrot.set_gpu_perturbation_auto(gpu_bla_auto);
     if (config.kernel != "auto" && !mandelbrot.set_kernel(config.kernel.c_str())) {
         std::cerr << "Requested kernel '" << config.kernel << "' is not available on this CPU/build.\n";
         return static_cast<int>(ExitStatus::InvalidArgument);
@@ -233,7 +250,12 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
                 }
                 std::cerr << "BLA is not available for this view; using scalar perturbation.\n";
             }
-            if (std::getenv("MB_SERIES_APPROX") != nullptr) {
+            const char* const sa_env = std::getenv("MB_SERIES_APPROX");
+            const bool sa_disabled =
+                sa_env != nullptr &&
+                (std::strcmp(sa_env, "0") == 0 || std::strcmp(sa_env, "off") == 0 ||
+                 std::strcmp(sa_env, "false") == 0);
+            if (!sa_disabled && bla_enabled) {
                 double epsilon = 1e-8;
                 if (const char* value = std::getenv("MB_SERIES_APPROX_EPS")) {
                     const double parsed = std::atof(value);
@@ -241,20 +263,17 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
                         epsilon = parsed;
                     }
                 }
-                int terms = 6;
+                int min_terms = 4;
+                int max_terms = mandelbrot::max_series_terms;
                 if (const char* value = std::getenv("MB_SERIES_APPROX_TERMS")) {
-                    terms = std::clamp(std::atoi(value), 1, mandelbrot::max_series_terms);
+                    const int terms =
+                        std::clamp(std::atoi(value), 1, mandelbrot::max_series_terms);
+                    min_terms = terms;
+                    max_terms = terms;
                 }
-                auto approximation = mandelbrot::build_series_approximation(
-                    *orbit, 3.0 / deepest_zoom, terms, epsilon);
-                if (approximation != nullptr) {
-                    std::cout << "Series approximation: skip " << approximation->skip_iterations
-                              << ", terms " << approximation->term_count
-                              << ", error " << approximation->error_bound << ".\n";
-                    mandelbrot.set_series_approximation(std::move(approximation));
-                } else {
-                    std::cout << "Series approximation: no valid skip for this view.\n";
-                }
+                mandelbrot.set_auto_series_approximation(true, epsilon, min_terms, max_terms);
+                std::cout << "Series approximation: auto (terms " << min_terms << ".."
+                          << max_terms << ", epsilon " << epsilon << ").\n";
             }
             mandelbrot.set_reference_orbit(std::move(orbit));
             has_hp_orbit = true;

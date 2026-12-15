@@ -126,7 +126,7 @@ void print_usage(const char* program) {
               << "                         Switch to perturbation below this float64/float32 ULP spacing\n"
               << "                         when a high-precision orbit is available (default: " << defaults.perturbation_threshold_ulps << ")\n"
               << "  --force-direct         Disable high-precision/perturbation (timing/debug only)\n"
-              << "  --gpu-bla              Use the GPU BLA path when the backend supports it (default: CPU BLA)\n";
+              << "  --gpu-bla              Force GPU BLA (default auto: fast-FP64 GPUs at 4K/8K, else CPU BLA)\n";
 }
 
 } // namespace

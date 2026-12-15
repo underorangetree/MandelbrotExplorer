@@ -12,6 +12,7 @@
 #include <vector>
 #include "HighPrecision.h"
 #include "BlaTable.h"
+#include "BackendSelection.h"
 #include "SeriesApproximation.h"
 #include "Mandelbrot.h"
 #include "ReferenceOrbit.h"
@@ -93,9 +94,39 @@ auto configure_direct(Mandelbrot& mandelbrot, double zoom, double center_x, doub
     mandelbrot.setView(zoom, center_x, center_y);
 }
 
+auto create_gpu_backend_from_env() -> std::unique_ptr<RenderBackend> {
+    const char* const name = std::getenv("MB_BACKEND");
+    if (name == nullptr || std::strcmp(name, "cpu") == 0) {
+        return nullptr;
+    }
+    BackendChoice choice = BackendChoice::Auto;
+    if (std::strcmp(name, "auto") == 0) {
+        choice = BackendChoice::Auto;
+    } else if (std::strcmp(name, "gpu") == 0) {
+        choice = BackendChoice::Gpu;
+    } else if (std::strcmp(name, "vulkan") == 0) {
+        choice = BackendChoice::Vulkan;
+    } else if (std::strcmp(name, "cuda") == 0) {
+        choice = BackendChoice::Cuda;
+    } else {
+        std::fprintf(stderr, "Unknown backend: %s (expected cpu|gpu|vulkan|cuda|auto)\n", name);
+        std::exit(1);
+    }
+    std::string error;
+    std::unique_ptr<RenderBackend> backend = create_backend(choice, error, -1);
+    if (!backend) {
+        std::fprintf(stderr, "Could not initialize the %s backend: %s\n", name, error.c_str());
+        std::exit(1);
+    }
+    std::printf("GPU backend: %s (%s, fp64 %s)\n", backend->device_name(), backend->name(),
+                backend->supports_fp64() ? "supported" : "unsupported");
+    return backend;
+}
+
 auto configure_perturbation(Mandelbrot& mandelbrot,
                             const std::shared_ptr<mandelbrot::ReferenceOrbit>& orbit,
-                            double zoom, double center_x, double center_y) -> void {
+                            double zoom, double center_x, double center_y,
+                            bool print_series = true) -> void {
     if (const char* kernel = std::getenv("MB_PERTURBATION_KERNEL")) {
         if (std::strncmp(kernel, "bla", 3) == 0) {
             // 3/zoom covers the corner radius of the 4/zoom-wide view.
@@ -106,7 +137,12 @@ auto configure_perturbation(Mandelbrot& mandelbrot,
             std::exit(1);
         }
     }
-    if (std::getenv("MB_SERIES_APPROX") != nullptr) {
+    const char* const sa_env = std::getenv("MB_SERIES_APPROX");
+    const bool sa_disabled =
+        sa_env != nullptr &&
+        (std::strcmp(sa_env, "0") == 0 || std::strcmp(sa_env, "off") == 0 ||
+         std::strcmp(sa_env, "false") == 0);
+    if (!sa_disabled && std::strncmp(mandelbrot.perturbation_kernel_name(), "bla", 3) == 0) {
         double epsilon = 1e-8;
         if (const char* value = std::getenv("MB_SERIES_APPROX_EPS")) {
             const double parsed = std::atof(value);
@@ -114,18 +150,24 @@ auto configure_perturbation(Mandelbrot& mandelbrot,
                 epsilon = parsed;
             }
         }
-        int terms = 6;
+        int min_terms = 4;
+        int max_terms = mandelbrot::max_series_terms;
         if (const char* value = std::getenv("MB_SERIES_APPROX_TERMS")) {
-            terms = std::clamp(std::atoi(value), 1, mandelbrot::max_series_terms);
+            const int terms =
+                std::clamp(std::atoi(value), 1, mandelbrot::max_series_terms);
+            min_terms = terms;
+            max_terms = terms;
         }
-        auto approximation =
-            mandelbrot::build_series_approximation(*orbit, 3.0 / zoom, terms, epsilon);
+        auto approximation = mandelbrot::build_auto_series_approximation(
+            *orbit, 3.0 / zoom, min_terms, max_terms, epsilon);
         if (approximation != nullptr) {
-            std::printf("series approximation: skip %d, terms %d, error %.3g\n",
-                        approximation->skip_iterations, approximation->term_count,
-                        approximation->error_bound);
+            if (print_series) {
+                std::printf("series approximation: skip %d, terms %d, error %.3g\n",
+                            approximation->skip_iterations, approximation->term_count,
+                            approximation->error_bound);
+            }
             mandelbrot.set_series_approximation(std::move(approximation));
-        } else {
+        } else if (print_series) {
             std::printf("series approximation: unavailable\n");
         }
     }
@@ -202,6 +244,7 @@ auto run_performance(int argc, char** argv) -> int {
     const auto orbit = make_reference_orbit(center_x, center_y, max_iterations, zoom, &orbit_seconds);
     std::printf("reference orbit: %zu points, %u bits, escaped=%s, build %.3f ms\n",
                 orbit->size(), orbit->bits, orbit->escaped ? "yes" : "no", orbit_seconds * 1000.0);
+    const std::unique_ptr<RenderBackend> gpu_backend = create_gpu_backend_from_env();
 
     Mandelbrot direct64(width, height, max_iterations, threads);
     configure_direct(direct64, zoom, center_x_double, center_y_double, false);
@@ -231,6 +274,26 @@ auto run_performance(int argc, char** argv) -> int {
     print_row("direct float64", f64);
     print_row("direct float32", f32);
     print_row("perturbation f64", perturbation);
+    const bool gpu_perturbation_ready =
+        gpu_backend != nullptr && gpu_backend->supports_perturbation() &&
+        std::strncmp(perturbed.perturbation_kernel_name(), "bla", 3) == 0;
+    if (gpu_backend != nullptr && !gpu_perturbation_ready) {
+        std::printf("  warning: GPU perturbation requires MB_PERTURBATION_KERNEL=bla and a "
+                    "backend with perturbation support; skipping GPU row\n");
+    }
+    if (gpu_perturbation_ready) {
+        Mandelbrot gpu_perturbed(width, height, max_iterations, threads);
+        configure_perturbation(gpu_perturbed, orbit, zoom, center_x_double, center_y_double,
+                               false);
+        gpu_perturbed.set_backend(gpu_backend.get());
+        gpu_perturbed.set_gpu_perturbation_enabled(true);
+        const Measurement gpu_perturbation = measure(gpu_perturbed, reps);
+        if (gpu_perturbed.perturbation_backend_failed()) {
+            std::printf("  warning: GPU perturbation failed (%s); CPU fallback was measured\n",
+                        gpu_perturbed.backend_error());
+        }
+        print_row("GPU perturbation f64", gpu_perturbation);
+    }
     return 0;
 }
 
@@ -271,6 +334,7 @@ auto run_accuracy(int argc, char** argv) -> int {
     render_once(direct32, f32.iterations);
 
     const auto orbit = make_reference_orbit(center_x, center_y, max_iterations, zoom);
+    const std::unique_ptr<RenderBackend> gpu_backend = create_gpu_backend_from_env();
     Mandelbrot perturbed(width, height, max_iterations, 0);
     configure_perturbation(perturbed, orbit, zoom, center_x_double, center_y_double);
     std::printf("perturbation kernel: %s\n", perturbed.perturbation_kernel_name());
@@ -278,6 +342,30 @@ auto run_accuracy(int argc, char** argv) -> int {
     perturbation.storage_width = perturbed.storage_width();
     perturbation.iterations.resize(static_cast<std::size_t>(perturbation.storage_width) * height);
     render_once(perturbed, perturbation.iterations);
+
+    const bool gpu_perturbation_ready =
+        gpu_backend != nullptr && gpu_backend->supports_perturbation() &&
+        std::strncmp(perturbed.perturbation_kernel_name(), "bla", 3) == 0;
+    if (gpu_backend != nullptr && !gpu_perturbation_ready) {
+        std::printf("  warning: GPU perturbation requires MB_PERTURBATION_KERNEL=bla and a "
+                    "backend with perturbation support; skipping GPU row\n");
+    }
+    Measurement gpu_perturbation;
+    if (gpu_perturbation_ready) {
+        Mandelbrot gpu_perturbed(width, height, max_iterations, 0);
+        configure_perturbation(gpu_perturbed, orbit, zoom, center_x_double, center_y_double,
+                               false);
+        gpu_perturbed.set_backend(gpu_backend.get());
+        gpu_perturbed.set_gpu_perturbation_enabled(true);
+        gpu_perturbation.storage_width = gpu_perturbed.storage_width();
+        gpu_perturbation.iterations.resize(
+            static_cast<std::size_t>(gpu_perturbation.storage_width) * height);
+        render_once(gpu_perturbed, gpu_perturbation.iterations);
+        if (gpu_perturbed.perturbation_backend_failed()) {
+            std::printf("  warning: GPU perturbation failed (%s); CPU fallback was measured\n",
+                        gpu_perturbed.backend_error());
+        }
+    }
 
     const double delta = 4.0 / std::max(width, height) / zoom;
     std::vector<std::int32_t> reference(static_cast<std::size_t>(width) * height, 0);
@@ -314,6 +402,12 @@ auto run_accuracy(int argc, char** argv) -> int {
     print_accuracy("direct float64", f64_accuracy);
     print_accuracy("direct float32", f32_accuracy);
     print_accuracy("perturbation f64", perturbation_accuracy);
+    if (gpu_perturbation_ready) {
+        const Accuracy gpu_accuracy = compare_accuracy(
+            gpu_perturbation.iterations, gpu_perturbation.storage_width, reference, width, height,
+            max_iterations);
+        print_accuracy("GPU perturbation f64", gpu_accuracy);
+    }
     return 0;
 }
 

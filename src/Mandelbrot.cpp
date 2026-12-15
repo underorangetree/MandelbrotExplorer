@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include "GpuPolicy.h"
 #include "MandelbrotLimits.h"
 
 namespace {
@@ -275,6 +276,23 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
     iteration_output_ = reinterpret_cast<uint8_t*>(targets.iterations);
     iteration_step_ = targets.iterations_stride;
     const bool use_perturbation = perturbation_enabled_ && has_reference_orbit();
+    if (use_perturbation && auto_series_approximation_ && bla_table_ != nullptr &&
+        std::string_view(perturbation_kernel_name_).starts_with("bla") &&
+        !reference_orbit_->escaped &&
+        reference_orbit_->size() > static_cast<std::size_t>(max_iterations) &&
+        !bla_table_->entries.empty() && zoom > 0.0) {
+        const double c_max = 3.0 / zoom;
+        const bool needs_build =
+            series_approximation_ == nullptr || series_approximation_->radius < c_max;
+        if (needs_build &&
+            (!auto_series_attempted_ || auto_series_c_max_ != c_max)) {
+            series_approximation_ = mandelbrot::build_auto_series_approximation(
+                *reference_orbit_, c_max, series_min_terms_, series_max_terms_,
+                series_epsilon_);
+            auto_series_attempted_ = true;
+            auto_series_c_max_ = c_max;
+        }
+    }
     if (!use_perturbation && backend_ != nullptr && !backend_failed_) {
         const bool single = precision_ == Precision::Float32;
         const void* const i_base = single ? static_cast<const void*>(i_data_f.get())
@@ -324,8 +342,15 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
             backend_error_ = "GPU backend failed; falling back to the CPU";
         }
     }
-    if (use_perturbation && gpu_perturbation_enabled_ && backend_ != nullptr &&
-        !perturbation_backend_failed_ && series_approximation_ == nullptr &&
+    bool use_gpu_perturbation = gpu_perturbation_enabled_;
+    if (use_perturbation && !use_gpu_perturbation && gpu_perturbation_auto_ &&
+        backend_ != nullptr && backend_->supports_perturbation() &&
+        backend_->supports_fp64()) {
+        use_gpu_perturbation = auto_gpu_perturbation_preferred(
+            backend_->measure_fp64_ratio(), requested_width, height);
+    }
+    if (use_perturbation && use_gpu_perturbation && backend_ != nullptr &&
+        !perturbation_backend_failed_ &&
         backend_->supports_perturbation() && bla_table_ != nullptr &&
         std::string_view(perturbation_kernel_name_).starts_with("bla") &&
         !reference_orbit_->escaped &&
@@ -348,6 +373,7 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
                 .entries = bla_table_->entries.data(),
                 .entry_count = static_cast<int>(bla_table_->entries.size()),
                 .entry_offsets = bla_table_->offsets.data(),
+                .sa = series_approximation_.get(),
                 .center_low_real = reference_orbit_->center_low_real,
                 .center_low_imag = reference_orbit_->center_low_imag,
                 .delta = delta,

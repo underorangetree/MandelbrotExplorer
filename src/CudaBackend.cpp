@@ -12,6 +12,7 @@
 #include <vector>
 #include <cuda.h>
 #include "CudaPtxData.h"
+#include "SeriesApproximationGpu.h"
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -244,6 +245,7 @@ struct CudaBackend::Impl {
     CUdeviceptr bla_color = 0;
     CUdeviceptr bla_iteration = 0;
     CUdeviceptr bla_color_map = 0;
+    CUdeviceptr bla_sa = 0;
     void* bla_download = nullptr;
     std::size_t bla_download_size = 0;
     std::size_t bla_orbit_real_size = 0;
@@ -253,6 +255,7 @@ struct CudaBackend::Impl {
     std::size_t bla_color_map_size = 0;
     std::size_t bla_entries_size = 0;
     std::size_t bla_offsets_size = 0;
+    std::size_t bla_sa_size = 0;
     std::vector<std::uint8_t> bla_readback;
     bool bla_resources_ready = false;
     int bla_width = 0;
@@ -417,6 +420,7 @@ struct CudaBackend::Impl {
         release(bla_color);
         release(bla_iteration);
         release(bla_color_map);
+        release(bla_sa);
         if (bla_download != nullptr && api.mem_free_host != nullptr) {
             api.mem_free_host(bla_download);
         }
@@ -429,6 +433,7 @@ struct CudaBackend::Impl {
         bla_color_map_size = 0;
         bla_entries_size = 0;
         bla_offsets_size = 0;
+        bla_sa_size = 0;
         bla_resources_ready = false;
     }
 
@@ -611,13 +616,15 @@ struct CudaBackend::Impl {
         bla_entries_size = static_cast<std::size_t>(job.entry_count) * sizeof(mandelbrot::BlaEntry);
         bla_offsets_size =
             (static_cast<std::size_t>(job.reference_points) + 1) * sizeof(std::int32_t);
+        bla_sa_size = sizeof(mandelbrot::SeriesApproximationGpu);
         if (!allocate(bla_orbit_real, bla_orbit_real_size, "cuMemAlloc(BLA orbit real)") ||
             !allocate(bla_orbit_imag, bla_orbit_imag_size, "cuMemAlloc(BLA orbit imag)") ||
             !allocate(bla_entries, bla_entries_size, "cuMemAlloc(BLA entries)") ||
             !allocate(bla_offsets, bla_offsets_size, "cuMemAlloc(BLA offsets)") ||
             !allocate(bla_color, bla_color_size, "cuMemAlloc(BLA colors)") ||
             !allocate(bla_iteration, bla_iteration_size, "cuMemAlloc(BLA iterations)") ||
-            !allocate(bla_color_map, bla_color_map_size, "cuMemAlloc(BLA color map)")) {
+            !allocate(bla_color_map, bla_color_map_size, "cuMemAlloc(BLA color map)") ||
+            !allocate(bla_sa, bla_sa_size, "cuMemAlloc(BLA series approximation)")) {
             destroy_bla_resources();
             return false;
         }
@@ -653,9 +660,22 @@ struct CudaBackend::Impl {
                 (static_cast<std::uint32_t>(color[1]) << 8) |
                 (static_cast<std::uint32_t>(color[2]) << 16);
         }
+        mandelbrot::SeriesApproximationGpu sa{};
+        if (job.sa != nullptr && job.sa->skip_iterations >= 1 && job.sa->term_count > 0) {
+            sa.skip_iterations = job.sa->skip_iterations;
+            sa.term_count = std::min(job.sa->term_count, mandelbrot::gpu_series_max_terms);
+            for (int index = 0; index < sa.term_count; ++index) {
+                sa.coeff_real[index] =
+                    job.sa->coefficients[static_cast<std::size_t>(index)].real();
+                sa.coeff_imag[index] =
+                    job.sa->coefficients[static_cast<std::size_t>(index)].imag();
+            }
+        }
         return check(api.memcpy_h_to_d(bla_color_map, packed_color_map.data(),
                                        bla_color_map_size),
-                     "cuMemcpyHtoD(BLA color map)");
+                     "cuMemcpyHtoD(BLA color map)") &&
+               check(api.memcpy_h_to_d(bla_sa, &sa, bla_sa_size),
+                     "cuMemcpyHtoD(BLA series approximation)");
     }
 
     auto copy_bla_outputs(const PerturbationFrameJob& job) -> bool {
@@ -740,11 +760,12 @@ struct CudaBackend::Impl {
         double center_low_imag = job.center_low_imag;
         double delta = job.delta;
         double glitch_g = 1e-8;
+        CUdeviceptr sa = bla_sa;
         int write_mask = (job.iterations != nullptr ? 1 : 0) | (job.color != nullptr ? 2 : 0);
         void* arguments[] = {
             &z_real, &z_imag, &entries, &entry_offsets, &color_map, &colors, &iterations,
             &width, &height, &frame_height, &first_row, &max_iterations, &reference_points,
-            &center_low_real, &center_low_imag, &delta, &glitch_g, &write_mask
+            &center_low_real, &center_low_imag, &delta, &glitch_g, &sa, &write_mask
         };
         const unsigned int grid_x =
             (static_cast<unsigned int>(job.width) + workgroup_size - 1) / workgroup_size;

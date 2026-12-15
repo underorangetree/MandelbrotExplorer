@@ -15,20 +15,28 @@ auto finite_complex(std::complex<double> value) -> bool {
 
 } // namespace
 
-auto build_series_approximation(const ReferenceOrbit& orbit, double c_max,
-                                int max_terms, double epsilon)
+namespace {
+
+auto build_series_impl(const ReferenceOrbit& orbit, double c_max, int min_terms,
+                       int max_terms, double epsilon)
     -> std::shared_ptr<SeriesApproximation> {
     const int points = static_cast<int>(orbit.size());
-    const int terms = std::clamp(max_terms, 1, max_series_terms);
+    const int low_terms = std::clamp(min_terms, 1, max_series_terms);
+    const int high_terms = std::clamp(max_terms, low_terms, max_series_terms);
     if (points < 6 || !(c_max > 0.0) || !(epsilon > 0.0)) {
         return nullptr;
     }
     // Compute two extra terms for a simple tail-error estimate.
-    const int orders = terms + 2;
+    const int orders = high_terms + 2;
     std::vector<std::complex<double>> coefficients(static_cast<std::size_t>(orders),
                                                    std::complex<double>{});
     std::vector<std::complex<double>> next(static_cast<std::size_t>(orders),
                                           std::complex<double>{});
+    std::vector<double> c_powers(static_cast<std::size_t>(orders) + 1, 1.0);
+    for (int order = 1; order <= orders; ++order) {
+        c_powers[static_cast<std::size_t>(order)] =
+            c_powers[static_cast<std::size_t>(order - 1)] * c_max;
+    }
 
     std::shared_ptr<SeriesApproximation> best;
     const int max_skip = points - 2;
@@ -52,41 +60,63 @@ auto build_series_approximation(const ReferenceOrbit& orbit, double c_max,
             continue;
         }
         bool finite = true;
-        for (int k = 0; k < terms; ++k) {
+        for (int k = 0; k < orders; ++k) {
             finite = finite && finite_complex(coefficients[static_cast<std::size_t>(k)]);
         }
         if (!finite) {
             break;
         }
 
-        // Tail terms K+1 and K+2 at the largest |dc|.
-        std::complex<double> tail{};
-        double radius_power = c_max;
-        for (int order = 1; order <= orders; ++order) {
-            if (order > terms) {
-                tail += coefficients[static_cast<std::size_t>(order - 1)] * radius_power;
+        // Pick the fewest terms whose tail K+1/K+2 is within tolerance at the
+        // largest |delta c|.
+        int chosen_terms = 0;
+        double chosen_error = 0.0;
+        for (int terms = low_terms; terms <= high_terms; ++terms) {
+            const std::complex<double> tail =
+                coefficients[static_cast<std::size_t>(terms)] *
+                    c_powers[static_cast<std::size_t>(terms + 1)] +
+                coefficients[static_cast<std::size_t>(terms + 1)] *
+                    c_powers[static_cast<std::size_t>(terms + 2)];
+            const double error_bound = std::abs(tail);
+            if (error_bound <= epsilon) {
+                chosen_terms = terms;
+                chosen_error = error_bound;
+                break;
             }
-            radius_power *= c_max;
         }
-        const double error_bound = std::abs(tail);
-        if (!(error_bound <= epsilon)) {
-            // Once the tail exceeds the tolerance it can still come back, so
-            // keep scanning; the last valid n wins.
+        if (chosen_terms == 0) {
+            // A later n can reduce the tail again, so keep scanning; the last
+            // valid n wins.
             continue;
         }
 
         auto candidate = std::make_shared<SeriesApproximation>();
         candidate->skip_iterations = n;
-        candidate->term_count = terms;
+        candidate->term_count = chosen_terms;
         candidate->radius = c_max;
-        candidate->error_bound = error_bound;
-        for (int k = 0; k < terms; ++k) {
+        candidate->error_bound = chosen_error;
+        for (int k = 0; k < chosen_terms; ++k) {
             candidate->coefficients[static_cast<std::size_t>(k)] =
                 coefficients[static_cast<std::size_t>(k)];
         }
         best = std::move(candidate);
     }
     return best;
+}
+
+} // namespace
+
+auto build_series_approximation(const ReferenceOrbit& orbit, double c_max,
+                                int max_terms, double epsilon)
+    -> std::shared_ptr<SeriesApproximation> {
+    const int terms = std::clamp(max_terms, 1, max_series_terms);
+    return build_series_impl(orbit, c_max, terms, terms, epsilon);
+}
+
+auto build_auto_series_approximation(const ReferenceOrbit& orbit, double c_max,
+                                     int min_terms, int max_terms, double epsilon)
+    -> std::shared_ptr<SeriesApproximation> {
+    return build_series_impl(orbit, c_max, min_terms, max_terms, epsilon);
 }
 
 auto evaluate_series_approximation(const SeriesApproximation& approximation,
@@ -96,13 +126,22 @@ auto evaluate_series_approximation(const SeriesApproximation& approximation,
     if (terms == 0) {
         return {};
     }
-    const std::complex<double> delta{delta_real, delta_imag};
-    std::complex<double> value = approximation.coefficients[static_cast<std::size_t>(terms - 1)];
+    const std::complex<double>& highest =
+        approximation.coefficients[static_cast<std::size_t>(terms - 1)];
+    double value_real = highest.real();
+    double value_imag = highest.imag();
     for (int index = terms - 2; index >= 0; --index) {
-        value = (value * delta) +
-                approximation.coefficients[static_cast<std::size_t>(index)];
+        const std::complex<double>& coefficient =
+            approximation.coefficients[static_cast<std::size_t>(index)];
+        const double next_real =
+            (value_real * delta_real - value_imag * delta_imag) + coefficient.real();
+        const double next_imag =
+            (value_real * delta_imag + value_imag * delta_real) + coefficient.imag();
+        value_real = next_real;
+        value_imag = next_imag;
     }
-    return value * delta;
+    return {(value_real * delta_real) - (value_imag * delta_imag),
+            (value_real * delta_imag) + (value_imag * delta_real)};
 }
 
 } // namespace mandelbrot

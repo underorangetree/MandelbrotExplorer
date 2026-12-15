@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include "BlaTable.h"
+#include "SeriesApproximation.h"
 
 // Everything a non-CPU render backend needs for one frame. The core framework
 // keeps ownership of the view (coordinates and color map); the backend only
@@ -39,6 +40,7 @@ struct PerturbationFrameJob {
     const mandelbrot::BlaEntry* entries = nullptr;
     int entry_count = 0;
     const std::int32_t* entry_offsets = nullptr; // length reference_points + 1
+    const mandelbrot::SeriesApproximation* sa = nullptr;
     double center_low_real = 0.0;
     double center_low_imag = 0.0;
     double delta = 0.0;

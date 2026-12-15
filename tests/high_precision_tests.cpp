@@ -351,16 +351,21 @@ void test_perturbation_bla_neon_matches_scalar() {
         "bla-neon", "-0.10109636384562", "0.95628651080914", 1e16, 128);
 }
 
-void test_series_approximation_matches_scalar() {
+void check_series_approximation_matches_reference(const char* kernel,
+                                                  const char* center_x_text,
+                                                  const char* center_y_text,
+                                                  double zoom, int max_iterations) {
+    if (find_perturbation_kernel(kernel).function == nullptr) {
+        return; // CPU/build has no such BLA kernel.
+    }
     constexpr int width = 64;
     constexpr int height = 64;
-    constexpr int max_iterations = 256;
-    constexpr double zoom = 1e16;
-    constexpr double center_x = 0.0;
-    constexpr double center_y = 1.0;
-
+    const double center_x = std::stod(center_x_text);
+    const double center_y = std::stod(center_y_text);
+    const auto bits = mandelbrot::high_precision_bits(
+        zoom, std::max(std::fabs(center_x), std::fabs(center_y)));
     auto orbit = std::make_shared<mandelbrot::ReferenceOrbit>(
-        mandelbrot::compute_reference_orbit({"0", "1"}, max_iterations, 118));
+        mandelbrot::compute_reference_orbit({center_x_text, center_y_text}, max_iterations, bits));
     CHECK(!orbit->escaped);
     CHECK(orbit->size() > static_cast<std::size_t>(max_iterations));
     auto table = mandelbrot::build_bla_table(*orbit, 3.0 / zoom, 1e-4);
@@ -370,6 +375,12 @@ void test_series_approximation_matches_scalar() {
     CHECK(approximation != nullptr);
     CHECK(approximation->skip_iterations >= 32);
     CHECK(approximation->skip_iterations < max_iterations);
+    const auto auto_approximation = mandelbrot::build_auto_series_approximation(
+        *orbit, 3.0 / zoom, 4, mandelbrot::max_series_terms, 1e-8);
+    CHECK(auto_approximation != nullptr);
+    CHECK(auto_approximation->skip_iterations >= approximation->skip_iterations);
+    CHECK(auto_approximation->term_count >= 4);
+    CHECK(auto_approximation->term_count <= mandelbrot::max_series_terms);
 
     Mandelbrot reference(width, height, max_iterations, 1);
     reference.set_reference_orbit(orbit);
@@ -383,7 +394,7 @@ void test_series_approximation_matches_scalar() {
     approximated.set_bla_table(table);
     approximated.set_series_approximation(approximation);
     approximated.set_perturbation_enabled(true);
-    CHECK(approximated.set_perturbation_kernel("bla"));
+    CHECK(approximated.set_perturbation_kernel(kernel));
     approximated.setView(zoom, center_x, center_y);
     const auto actual = render_iterations(approximated, height);
 
@@ -393,9 +404,74 @@ void test_series_approximation_matches_scalar() {
         differences += expected[index] != actual[index] ? 1 : 0;
     }
     if (differences != 0) {
-        std::fprintf(stderr, "series approximation/scalar differences: %d\n", differences);
+        std::fprintf(stderr, "series approximation %s/scalar differences: %d\n", kernel,
+                     differences);
     }
     CHECK(differences == 0);
+}
+
+void test_series_approximation_matches_scalar() {
+    for (const char* kernel : {"bla", "bla-scalar", "bla-avx2", "bla-avx512", "bla-neon"}) {
+        // Boundary view: exercises both accepted skips and from-zero restarts.
+        check_series_approximation_matches_reference(kernel, "0", "1", 1e16, 256);
+        // Interior view: large skip, almost every pixel uses the full polynomial.
+        check_series_approximation_matches_reference(
+            kernel, "-0.743643887037158704752191506114774",
+            "0.131825904205311970493132056385139", 1e16, 256);
+    }
+}
+
+void test_auto_series_approximation() {
+    constexpr int width = 64;
+    constexpr int height = 64;
+    constexpr int max_iterations = 256;
+    constexpr double zoom = 1e16;
+    auto orbit = std::make_shared<mandelbrot::ReferenceOrbit>(
+        mandelbrot::compute_reference_orbit({"0", "1"}, max_iterations, 118));
+    auto table = mandelbrot::build_bla_table(*orbit, 3.0 / zoom, 1e-4);
+    CHECK(table != nullptr);
+
+    Mandelbrot reference(width, height, max_iterations, 1);
+    reference.set_reference_orbit(orbit);
+    reference.set_perturbation_enabled(true);
+    CHECK(reference.set_perturbation_kernel("scalar"));
+    reference.setView(zoom, 0.0, 1.0);
+    const auto expected = render_iterations(reference, height);
+
+    Mandelbrot approximated(width, height, max_iterations, 1);
+    approximated.set_auto_series_approximation(true);
+    approximated.set_reference_orbit(orbit);
+    approximated.set_bla_table(table);
+    approximated.set_perturbation_enabled(true);
+    CHECK(approximated.set_perturbation_kernel("bla"));
+    approximated.setView(zoom, 0.0, 1.0);
+    const auto actual = render_iterations(approximated, height);
+    const auto* const first = approximated.series_approximation();
+    CHECK(first != nullptr);
+    CHECK(first->skip_iterations >= 32);
+    CHECK(first->skip_iterations < max_iterations);
+    CHECK(first->radius == 3.0 / zoom);
+
+    int differences = 0;
+    for (std::size_t index = 0; index < expected.size(); ++index) {
+        differences += expected[index] != actual[index] ? 1 : 0;
+    }
+    if (differences != 0) {
+        std::fprintf(stderr, "auto series approximation/scalar differences: %d\n", differences);
+    }
+    CHECK(differences == 0);
+
+    // Repeated renders of the same view reuse the cached approximation.
+    (void)render_iterations(approximated, height);
+    CHECK(approximated.series_approximation() == first);
+
+    // Zooming out enlarges c_max past the stored radius, forcing a rebuild.
+    approximated.setView(1e15, 0.0, 1.0);
+    (void)render_iterations(approximated, height);
+    const auto* const rebuilt = approximated.series_approximation();
+    CHECK(rebuilt != nullptr);
+    CHECK(rebuilt != first);
+    CHECK(rebuilt->radius == 3.0 / 1e15);
 }
 
 void test_float64_ulp_diagnostic() {
@@ -420,6 +496,7 @@ auto main() -> int {
     test_perturbation_bla_avx512_matches_scalar();
     test_perturbation_bla_neon_matches_scalar();
     test_series_approximation_matches_scalar();
+    test_auto_series_approximation();
     test_float64_ulp_diagnostic();
     std::puts("high precision tests passed");
     return 0;
