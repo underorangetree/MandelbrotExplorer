@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <string>
@@ -81,17 +82,46 @@ auto make_reference_orbit(const std::string& center_x, const std::string& center
 }
 
 auto configure_direct(Mandelbrot& mandelbrot, double zoom, double center_x, double center_y,
-                      bool float32) -> void {
+                      Mandelbrot::Precision precision) -> void {
     if (const char* kernel = std::getenv("MB_KERNEL")) {
         if (!mandelbrot.set_kernel(kernel)) {
             std::fprintf(stderr, "Unknown kernel: %s\n", kernel);
             std::exit(1);
         }
     }
-    if (float32) {
-        mandelbrot.set_precision(Mandelbrot::Precision::Float32);
-    }
+    mandelbrot.set_precision(precision);
     mandelbrot.setView(zoom, center_x, center_y);
+}
+
+auto configure_direct(Mandelbrot& mandelbrot, double zoom, double center_x, double center_y,
+                      bool float32) -> void {
+    configure_direct(mandelbrot, zoom, center_x, center_y,
+                     float32 ? Mandelbrot::Precision::Float32
+                             : Mandelbrot::Precision::Float64);
+}
+
+// Optional GPU direct rows: FP32, FP64 and the float-float double-single
+// (~48-bit) path. They use the same view and measurands as the CPU rows so
+// the consumer-GPU FP64/FP32 gap and the double-single tradeoff are visible.
+auto measure_gpu_direct_row(RenderBackend& backend, const char* name, int width, int height,
+                            int max_iterations, int threads, int reps, double zoom,
+                            double center_x, double center_y,
+                            Mandelbrot::Precision precision, bool requires_fp64,
+                            const std::function<void(const char*, const Measurement&)>& print_row)
+    -> void {
+    if (requires_fp64 && !backend.supports_fp64()) {
+        std::printf("  skipping %s: device has no FP64 support\n", name);
+        return;
+    }
+    Mandelbrot mandelbrot(width, height, max_iterations, threads);
+    configure_direct(mandelbrot, zoom, center_x, center_y, precision);
+    mandelbrot.set_backend(&backend);
+    const Measurement measurement = measure(mandelbrot, reps);
+    if (mandelbrot.backend_failed()) {
+        std::printf("  warning: %s failed (%s); CPU fallback was measured\n", name,
+                    mandelbrot.backend_error());
+    }
+    print_row(name, measurement);
 }
 
 auto create_gpu_backend_from_env() -> std::unique_ptr<RenderBackend> {
@@ -274,6 +304,18 @@ auto run_performance(int argc, char** argv) -> int {
     print_row("direct float64", f64);
     print_row("direct float32", f32);
     print_row("perturbation f64", perturbation);
+    if (gpu_backend != nullptr) {
+        measure_gpu_direct_row(*gpu_backend, "GPU double-single", width, height,
+                               max_iterations, threads, reps, zoom, center_x_double,
+                               center_y_double, Mandelbrot::Precision::DoubleSingle, false,
+                               print_row);
+        measure_gpu_direct_row(*gpu_backend, "GPU direct float32", width, height, max_iterations,
+                               threads, reps, zoom, center_x_double, center_y_double,
+                               Mandelbrot::Precision::Float32, false, print_row);
+        measure_gpu_direct_row(*gpu_backend, "GPU direct float64", width, height, max_iterations,
+                               threads, reps, zoom, center_x_double, center_y_double,
+                               Mandelbrot::Precision::Float64, true, print_row);
+    }
     const bool gpu_perturbation_ready =
         gpu_backend != nullptr && gpu_backend->supports_perturbation() &&
         std::strncmp(perturbed.perturbation_kernel_name(), "bla", 3) == 0;
@@ -335,6 +377,41 @@ auto run_accuracy(int argc, char** argv) -> int {
 
     const auto orbit = make_reference_orbit(center_x, center_y, max_iterations, zoom);
     const std::unique_ptr<RenderBackend> gpu_backend = create_gpu_backend_from_env();
+
+    Measurement gpu_ds;
+    Measurement gpu_f32;
+    Measurement gpu_f64;
+    bool gpu_ds_ready = false;
+    bool gpu_f32_ready = false;
+    bool gpu_f64_ready = false;
+    if (gpu_backend != nullptr) {
+        const auto render_gpu_direct = [&](Mandelbrot::Precision precision, bool requires_fp64,
+                                           Measurement& out, bool& ready, const char* name) {
+            if (requires_fp64 && !gpu_backend->supports_fp64()) {
+                std::printf("  skipping %s: device has no FP64 support\n", name);
+                return;
+            }
+            Mandelbrot mandelbrot(width, height, max_iterations, 0);
+            configure_direct(mandelbrot, zoom, center_x_double, center_y_double, precision);
+            mandelbrot.set_backend(gpu_backend.get());
+            out.storage_width = mandelbrot.storage_width();
+            out.iterations.resize(static_cast<std::size_t>(out.storage_width) * height);
+            render_once(mandelbrot, out.iterations);
+            if (mandelbrot.backend_failed()) {
+                std::printf("  warning: %s failed (%s); skipping row\n", name,
+                            mandelbrot.backend_error());
+                return;
+            }
+            ready = true;
+        };
+        render_gpu_direct(Mandelbrot::Precision::DoubleSingle, false, gpu_ds, gpu_ds_ready,
+                          "GPU double-single");
+        render_gpu_direct(Mandelbrot::Precision::Float32, false, gpu_f32, gpu_f32_ready,
+                          "GPU direct float32");
+        render_gpu_direct(Mandelbrot::Precision::Float64, true, gpu_f64, gpu_f64_ready,
+                          "GPU direct float64");
+    }
+
     Mandelbrot perturbed(width, height, max_iterations, 0);
     configure_perturbation(perturbed, orbit, zoom, center_x_double, center_y_double);
     std::printf("perturbation kernel: %s\n", perturbed.perturbation_kernel_name());
@@ -411,6 +488,17 @@ auto run_accuracy(int argc, char** argv) -> int {
     print_accuracy("direct float64", f64_accuracy);
     print_accuracy("direct float32", f32_accuracy);
     print_accuracy("perturbation f64", perturbation_accuracy);
+    const auto print_gpu_accuracy = [&](const char* name, bool ready, const Measurement& measurement) {
+        if (!ready) {
+            return;
+        }
+        const Accuracy accuracy = compare_accuracy(measurement.iterations, measurement.storage_width,
+                                                   reference, width, height, max_iterations);
+        print_accuracy(name, accuracy);
+    };
+    print_gpu_accuracy("GPU double-single", gpu_ds_ready, gpu_ds);
+    print_gpu_accuracy("GPU direct float32", gpu_f32_ready, gpu_f32);
+    print_gpu_accuracy("GPU direct float64", gpu_f64_ready, gpu_f64);
     if (gpu_perturbation_ready) {
         const Accuracy gpu_accuracy = compare_accuracy(
             gpu_perturbation.iterations, gpu_perturbation.storage_width, reference, width, height,

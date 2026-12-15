@@ -1,0 +1,84 @@
+# 预览窗口（可选 GUI）
+
+`MandelbrotExplorerPreview` 是 v0.8 的可选实时预览窗口：在 GLFW + Dear ImGui（OpenGL3 后端）
+窗口中复用核心渲染框架、SIMD 内核与可选 GPU 后端，提供渐进细化、CPU 动画预览与 GPU 实时
+平移/缩放。它默认不构建，核心库、C ABI、Python wheel 与 headless 构建不依赖 GLFW/ImGui/OpenGL。
+
+## 构建
+
+需要 vcpkg 提供 `glfw3`、`glad` 以及带 GLFW/OpenGL3 绑定的 Dear ImGui：
+
+```bash
+vcpkg install "imgui[glfw-binding,opengl3-binding]:x64-windows" glfw3 glad
+cmake --preset windows-msvc-vs2026 -DMANDELBROT_EXPLORER_WITH_GUI=ON
+cmake --build --preset windows-msvc-vs2026-release --target MandelbrotExplorerPreview
+```
+
+Linux/macOS 可使用系统或 vcpkg 提供的同名 CMake 包（`glfw3`、`glad`、`imgui` 需带
+`imgui_impl_glfw.h`/`imgui_impl_opengl3.h`）；构建目标同上。GPU 后端仍通过
+`-DMANDELBROT_EXPLORER_WITH_GPU=ON` / `-DMANDELBROT_EXPLORER_WITH_CUDA=ON` 单独开启，
+高精度深缩放通过 `-DMANDELBROT_EXPLORER_WITH_HP=ON` 开启；预览窗口会自动链接已启用的后端。
+`MANDELBROT_EXPLORER_WITH_GUI=OFF`（默认）不会查找或依赖这些 GUI 库。
+
+无窗口冒烟测试（可放进 CI）：
+
+```bash
+./build/.../MandelbrotExplorerPreview --selftest
+ctest --test-dir build/... -R "preview|preview_selftest"
+```
+
+## 操作
+
+- **平移**：在图像区域按住左键拖动。
+- **缩放**：滚轮以鼠标位置为中心缩放；双击或 `R` 重置视角。
+- **CPU 动画预览**：`Space` 播放/暂停，左右方向键逐帧，时间轴可拖动跳转；左侧面板可改
+  起始/结束缩放、时长与 FPS。
+- **HUD**：`H` 开关；显示 FPS、最近一帧/草稿耗时、阶段进度、后端与设备、缩放与状态；
+  精度受限时以黄色文字警告，左侧面板同时显示状态文本与丢弃帧数。
+- **即时调整**：左侧面板可切换后端（`auto|cpu|gpu|vulkan|cuda`）、精度
+  （`double-single|float32|float64`，预览默认 `double-single`）、调色板、CPU 内核、
+  max iterations、线程数、多参考 rebasing、强制 GPU BLA，以及重试已失败的 GPU 后端。
+
+## 渲染流程与精度策略
+
+UI 线程只负责 GLFW/ImGui 输入、OpenGL 纹理上传与显示；渲染工作线程由
+`ProgressiveRenderer` 管理，复用 `Mandelbrot`/`RenderBackend`/缓存缓冲，输出 RGB 帧。
+窗口不直接与 Vulkan swapchain 互操作，因此 Vulkan/CUDA 后端与 CPU 预览使用同一显示路径。
+
+- **CPU 渐进细化**：按 1/4 → 1/2 → 全分辨率发布阶段帧（`stage i/n`），交互或播放期间只保留
+  1/4 草稿；停止交互后约 0.12 秒自动细化到全分辨率。每次请求带 revision，新请求取消当前
+  非草稿渲染、丢弃过期帧；连续草稿之间不互相取消，避免慢速 CPU 上交互/播放饿死工作线程。
+- **GPU 实时路径**：浅层/中等深度直接由 GPU 整帧渲染（`GPU realtime`）；交互时跳过构建
+  高精度轨道，保持低延迟；停止后按精度策略决定是否转入 CPU 高精度路径。
+- **深度/精度判定**（`compute_view_precision`）：按实际坐标数组计算相邻像素的 double/float
+  ULP 间距。`float64` 低于 `perturbation_threshold_ulps`（默认 4）、`float32` 低于阈值
+  或小于 2 ULP、`double-single` 低于 256 个 double ULP 时视为需要高精度深路径：
+  - 非交互请求且 HP 已构建：计算/复用主参考 + 4 辅参考高精度轨道（按最深缩放选择位数，
+    `orbit_max_zoom` 使动画播放期间轨道只构建一次），CPU 渐进帧使用 BLA/SA 与多参考
+    glitch/提前逃逸回退；状态显示 `CPU HP/BLA+SA` 或 `CPU HP perturbation`。
+  - HP 未构建或不可用：继续直接渲染但在 HUD/状态标记 `precision limited`。
+  - 预览中勾选 **Force GPU BLA** 且参考轨道/BLA 可用时，会强制走 GPU BLA/SA；失败时禁用
+    GPU 扰动并回退 CPU BLA，同时提示原因。
+  - GPU 后端在直接渲染或扰动失败后会被禁用并回退 CPU，点击 **Retry GPU backend** 重新尝试。
+- **默认精度**：预览默认 `double-single`（GPU 约 48 位、CPU 自动回退 float64），在消费级
+  FP64 很慢的显卡上也能实时平移/缩放；深度超过 double-single 能力后按上述策略由 CPU HP
+  接管或给出精度警告。
+
+## 模块与测试
+
+- `src/ProgressiveRenderer.{h,cpp}`：与 UI 无关的渐进渲染/取消/最新帧管线。
+- `src/PreviewController.{h,cpp}`：交互、动画与设置状态机，可无显示单元测试。
+- `src/PreviewApp.cpp`：GLFW/ImGui/OpenGL 前端与 `--selftest`。
+- `src/PreviewSelftest.{h,cpp}`：headless 冒烟测试，覆盖 CPU 渐进、交互、动画、调色板、
+  GPU/回退与深层精度路径。
+- `tests/preview_tests.cpp`（ctest `preview`）：覆盖渐进阶段、取消/最新帧优先、控制器与
+  selftest；GUI 开启时 ctest `preview_selftest` 运行 `MandelbrotExplorerPreview --selftest`。
+
+## 手动验收记录
+
+RTX 5060 Laptop（Windows，CUDA 构建，HP 未启用）1280×800 窗口：
+
+- 默认 `double-single` + `auto`（CUDA）在 zoom 0.8 为 `GPU realtime`，vsync 约 120 FPS，
+  帧耗时约 2.4–2.7 ms；
+- 动画播放（`Space`）推进时间轴与缩放，HUD 显示 `stage 1/1`、`cuda` 设备与约 2.4 ms；
+- 暂停后拖动平移并滚轮缩放至约 223×，中心坐标更新，GPU 帧耗时约 6.5 ms，画面即时刷新。

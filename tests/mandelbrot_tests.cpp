@@ -862,6 +862,49 @@ void test_multi_reference_glitch_rebase() {
     CHECK(iterations[1] == max_iterations);
 }
 
+void test_early_escape_secondary_reference() {
+    constexpr int max_iterations = 4;
+    // Primary orbit ends before max_iterations; without a usable secondary the
+    // scalar perturbation row finishes with direct double iteration (4 here).
+    std::vector<double> primary_real = {0.0, 1.0, 1.0, 1.0};
+    std::vector<double> primary_imag(primary_real.size(), 0.0);
+    mandelbrot::SecondaryReferenceOrbit secondary;
+    secondary.offset_real = -1.0;
+    secondary.real.assign(static_cast<std::size_t>(max_iterations) + 1, 2.0);
+    secondary.imag.assign(static_cast<std::size_t>(max_iterations) + 1, 0.0);
+    secondary.real[0] = 0.0;
+
+    PerturbationRowContext context{
+        .reference_real = primary_real.data(),
+        .reference_imag = primary_imag.data(),
+        .reference_points = static_cast<int>(primary_real.size()),
+        .max_iterations = max_iterations,
+        .width = 2,
+        .height = 1,
+        .row = 0,
+        .delta = 1.0,
+        .row_ptr = nullptr,
+        .iterations = nullptr,
+        .color_map = nullptr,
+        .x_begin = 0,
+        .x_end = 2,
+        .bla = nullptr,
+        .sa = nullptr,
+    };
+    std::array<std::int32_t, 2> iterations{};
+    context.iterations = iterations.data();
+    render_row_perturbation_scalar(context);
+    CHECK(iterations[0] == max_iterations);
+    CHECK(iterations[1] == max_iterations);
+
+    // The secondary reference is tried from iter=0 and resolves both pixels.
+    context.secondary_orbits = &secondary;
+    context.secondary_orbit_count = 1;
+    render_row_perturbation_scalar(context);
+    CHECK(iterations[0] == 1);
+    CHECK(iterations[1] == 1);
+}
+
 void test_auto_gpu_perturbation_policy() {
     CHECK(!auto_gpu_perturbation_preferred(0.05, 3840, 2160));
     CHECK(!auto_gpu_perturbation_preferred(0.05, 7680, 4320));
@@ -1254,6 +1297,7 @@ auto main() -> int {
     test_gpu_float64_policy();
     test_auto_gpu_perturbation_policy();
     test_multi_reference_glitch_rebase();
+    test_early_escape_secondary_reference();
     test_generate_into();
     test_iterations_and_pixel_order();
     test_palettes_and_cpu_double_single();

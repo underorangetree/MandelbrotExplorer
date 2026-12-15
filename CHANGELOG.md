@@ -15,7 +15,8 @@
 - `--perturbation-threshold <ulps>`：控制 float64/float32 坐标间距低于多少 ULP 时切换到扰动路径
   （默认 4，范围 1..1e9），便于按精度/性能要求调优。
 - `strategy_benchmark`：在 HP 构建中比较 direct float64、direct float32 与扰动路径的
-  准确性和性能（以 MPFR 直接迭代为参考）。
+  准确性和性能（以 MPFR 直接迭代为参考）；设置 `MB_BACKEND` 时额外输出 GPU direct
+  float64/float32/double-single 行，便于在消费级 GPU 上对比 FP64/FP32/double-single。
 - 扰动内核新增 AVX2 四路 double 实现（无 AVX2 时回退标量），标量实现作为逐位参考；
   首轮测试中 AVX2 相对标量扰动快约 4.5–4.9 倍。
 - 新增 BLA（bivariate linear approximation）表与 CPU BLA 行内核（`bla-scalar` 保留标量参考）：
@@ -52,13 +53,48 @@
   Vulkan/CUDA GPU BLA（绑定 8/9 扁平点/元数据缓冲或 CUDA 设备缓冲）对 glitch 像素按辅参考
   从 `iter=0` 重算，全部失败才回退直接 double；AVX2/AVX-512/NEON 组回退标量处理。
   CLI 默认启用（`MB_MULTI_REFERENCE=0` 关闭）；GPU 多参考 glitch 测试在 lavapipe/RTX 5060
-  逐像素通过。参考轨道提前逃逸回退与 double-single GPU 路径仍待实现。
+  逐像素通过。参考轨道提前逃逸时，标量扰动先尝试辅参考从 `iter=0` 重算，全部失败才
+  回退直接 double；GPU 提前逃逸路径回退 CPU 处理。
+- double-single GPU 直接路径：Vulkan（`shaders/mandelbrot_ds.comp`，使用 `precise` 与
+  Dekker two-product，不要求 `shaderFloat64`）与 CUDA（`mandelbrot_ds`，`float2`）用两份
+  FP32 表示约 48 位坐标精度；CLI `--precision double-single|ds`（CPU 自动回退 float64）。
+  `gpu_tests` 在 `1e6`/`1e9` 与 CPU float64（及 float32 对照）比较，Vulkan/CUDA 均通过；
+  RTX 5060 Laptop 上 1080p `maxiter=1000` `1e6` 实测：GPU float32 4.50 ms、GPU
+  double-single 20.98 ms、CPU float64 52.00 ms、GPU float64 121.94 ms；`64×64`
+  `maxiter=512` 相对 MPFR 的 exact 比例：GPU double-single 99.68%（serious=3），
+  GPU float32 53.03%（serious=328），GPU float64 99.93%（serious=1）。
+- 配色选项：`--palette blackbody|grayscale|classic` 与 `Mandelbrot::set_palette()`，
+  CLI、核心库与预览窗口共用；预览默认使用 double-single 以在消费级 GPU 上获得实时帧率。
+- 共享配置结构 `src/RenderSettings.h`：CLI 的 `RenderConfig` 继承 `RenderSettings`，预览
+  `ProgressiveRenderer`/`PreviewController` 直接使用同一结构，避免 CLI/GUI 行为漂移。
+- 渐进细化渲染路径（`src/ProgressiveRenderer.{h,cpp}`）：CPU 路径按 1/4 → 1/2 → 全分辨率
+  依次发布草稿与最终帧，GPU direct 路径整帧单次渲染；请求带 revision，取消当前非草稿帧、
+  草稿间不互相取消以避免连续交互饿死工作线程，过期帧不发布；支持 deep/float32/
+  double-single 精度判定、HP 参考轨道缓存、提前逃逸、多参考、SA 与可选强制 GPU BLA；
+  失败 GPU 后端被禁用并回退 CPU，`reset_backend()` 可重试。
+- 交互式预览核心（`src/PreviewController.{h,cpp}`）：平移/以光标为中心缩放、交互结束
+  自动细化、动画播放/暂停/跳帧/拖动时间轴、即时调整 maxiter/后端/精度/调色板/内核/
+  线程/多参考/GPU BLA、HUD 帧率/耗时/阶段/后端/设备/状态/精度警告；无显示环境可运行
+  `run_preview_selftest()`。
+- 可选预览窗口 `MandelbrotExplorerPreview`（`-DMANDELBROT_EXPLORER_WITH_GUI=ON`，默认关）：
+  GLFW + Dear ImGui（OpenGL3 后端）+ glad/OpenGL；UI 线程 + 渲染工作线程，只上传 RGB
+  纹理，不直接依赖 Vulkan swapchain；左侧控制面板 + 图像画布 + HUD；鼠标拖动平移、滚轮
+  以光标为中心缩放、双击/`R` 重置视角、`Space` 播放/暂停、左右方向键逐帧、`H` 开关 HUD；
+  `--selftest` 无窗口冒烟测试。vcpkg 依赖：`imgui[glfw-binding,opengl3-binding]`、`glfw3`、
+  `glad`；核心库、C ABI、Python wheel 与 headless 构建不受影响。
+- 测试：新增 `preview_tests`（`preview` ctest，覆盖渐进阶段、取消/最新帧优先、控制器交互/
+  动画/调色板/深度精度策略与 selftest）、GUI 构建的 `preview_selftest`、`cli_double_single`、
+  `cli_palette`、HP 提前逃逸辅参考回退测试（`high_precision_tests`）、GPU double-single
+  精度测试和 `strategy_benchmark` GPU direct 行。
 - `--end-zoom` 上限提高到 `1e300`；极深缩放时 `animation_zoom` 使用 log 空间回退，避免
   `end_zoom / start_zoom` 溢出。
 
 ### 变更
 
 - C ABI/Python 的高精度字符串中心 API 尚未提供；库调用者仍使用 `double` 中心。
+- 预览窗口的手动验收在 RTX 5060 Laptop（CUDA，Windows）完成：1280×800 窗口默认
+  double-single GPU realtime 约 120 FPS（vsync，帧耗时约 2.4–6.5 ms），动画播放、暂停、
+  拖动平移与滚轮缩放均正常。
 
 ## [0.7.0] - 2026-12-14
 

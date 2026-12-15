@@ -11,11 +11,13 @@ wheel 与现有 CI 不受影响。
   CLI、C ABI 共享库、视频 API、Python 绑定、CMake 包与 CPack 均已就绪。
 - 里程碑 A（GPU 后端）已完成，细节见下节；0.7 的 wheel 带 Vulkan（Linux/Windows，macOS wheel
   仍为 CPU-only），release 应用包带 Vulkan（macOS 经 MoltenVK）。
-- 下一步进入里程碑 B（0.8）：double-single、扰动理论/系列近似、渐进细化、CPU 预览与 GPU
-  实时渲染。高精度中心、`mpfr_float` 完整中心参考轨道（高精度偏移突破 1e30）、AVX2/标量
-  扰动、BLA 跳块、glitch 检测、CPU+GPU 多参考 rebasing、独立多项式 SA（AVX2/AVX-512/NEON
-  与 Vulkan/CUDA GPU）及 GPU BLA/SA 自动策略已落地，下一步是提前逃逸回退、
-  double-single GPU 路径和预览/实时渲染。
+- 里程碑 B（0.8）功能已在 main 落地（版本仍为 0.7.0，尚未打 v0.8.0 tag/发布）：高精度中心、
+  `mpfr_float` 完整中心参考轨道（高精度偏移突破 1e30）、AVX2/标量扰动、BLA 跳块、glitch
+  检测、CPU+GPU 多参考 rebasing、独立多项式 SA（AVX2/AVX-512/NEON 与 Vulkan/CUDA GPU）、
+  GPU BLA/SA 自动策略、提前逃逸辅参考回退、Vulkan/CUDA double-single GPU 直接路径、共享
+  `RenderSettings`、渐进细化渲染器、CPU 动画预览与 GPU 实时平移/缩放的可选
+  `MandelbrotExplorerPreview` 窗口（GLFW + Dear ImGui/OpenGL3 + glad）。RTX 5060 Laptop
+  上已完成真实 GPU 手动验收；FP64 较快 GPU 的 8K 基准仍需相应硬件。
 - CPU 提供 float32 内层计算选项（`--precision float32`），全部架构内核都有 float32 入口；
   CLI 默认 `--backend auto`（优先 CUDA/Vulkan，失败或 FP64 过慢时回退 CPU），C ABI/Python
   默认仍为 `cpu`。
@@ -51,7 +53,12 @@ wheel 与现有 CI 不受影响。
 
 ## 里程碑 B：预览、实时渲染与深缩放精度（0.8）
 
-- [ ] double-single 仿真（两个 FP32，约 48 位）GPU 精度路径（CPU 参考轨道已改为围绕完整高精度中心计算并存储 double，不再需要 double-double 轨道来突破 1e30）
+- [x] double-single 仿真（两份 FP32，约 48 位）GPU 精度路径：Vulkan `mandelbrot_ds.comp`
+      （`precise` + Dekker two-product，不依赖 FP64）与 CUDA `mandelbrot_ds`（`float2`）；
+      CLI `--precision double-single|ds`，CPU 自动回退 float64；`gpu_tests` 在 `1e6`/`1e9`
+      与 CPU float64/float32 对比（Vulkan lavapipe/CUDA RTX 5060 均通过）；`strategy_benchmark`
+      输出 GPU direct f64/f32/double-single 行。CPU 参考轨道已围绕完整高精度中心计算并存储
+      double，不再需要 double-double 轨道来突破 1e30
 - [x] 高精度中心输入 + 参考轨道：CLI `--center` 十进制字符串，Boost.Multiprecision `mpfr_float`
       （MPFR/GMP）按最深视角自动选位数；可选 `MANDELBROT_EXPLORER_WITH_HP=ON`，核心库/C ABI 零依赖
 - [x] 扰动路径：参考轨道 \(Z_0=0\)，每像素 `double` 偏移迭代；按 f64/f32 ULP 自动切换，
@@ -70,7 +77,9 @@ wheel 与现有 CI 不受影响。
       重建/缓存，CLI 默认启用（`MB_SERIES_APPROX=0` 关闭）；默认中心 `1e16`、
       `maxiter=2000` 时比 AVX2 BLA 快约 2×，周期 3 `maxiter=10000` 自动 4 项约 0.52 ms
 - [x] SA 的 SIMD/GPU/自动策略与 GPU BLA/SA 自动选择（`GpuPolicy.h` / `MB_GPU_BLA`）
-- [ ] 提前逃逸回退、独立多项式后续完善
+- [x] 提前逃逸回退：主参考提前逃逸时标量扰动先尝试 4 个辅参考从 `iter=0` 重算，全部失败
+      才回退直接 double；`high_precision_tests` 覆盖 `c=0.26` 提前逃逸视角；独立多项式后续
+      扩展保留为可选项（当前自动 4..8 项 SA 已满足基准）
 - [x] Vulkan GPU BLA：参考轨道/BLA 表上传、`mandelbrot_bla.comp`、`render_perturbation()`；
       lavapipe 下与 CPU 标量 BLA 逐像素一致（含行带）
 - [x] CUDA GPU BLA：`mandelbrot_bla_f64`、PTX 嵌入、驱动 API 缓冲；RTX 5060 下与 CPU
@@ -80,13 +89,21 @@ wheel 与现有 CI 不受影响。
 - [x] 高精度偏移：参考轨道围绕完整高精度中心计算并存储 double，像素只加视口偏移；
       `high_precision_tests` 覆盖 `1e35` Misiurewicz 边界逐像素 MPFR 对比（`strategy_benchmark`
       在 `1e45` 边界同样一致），突破原 `1e30` 中心残余限制
-- [ ] 扰动完善：提前逃逸回退；FP64 较快 GPU 上的更多视角/8K 基准
-- [ ] 渐进细化渲染路径：低分辨率草稿 → 逐级细化，支持随时取消/更换视角（复用现有取消机制）
-- [ ] CPU 预览：窗口内观看缩放动画，可暂停/继续/跳转
-- [ ] GPU 实时渲染：交互帧率下的平移/缩放（受精度限制的深度上限；超出时提示或切 CPU 精细渲染）
-- [ ] 交互：拖动平移、滚轮缩放、即时调整 maxiter/后端/配色
-- [ ] 性能 HUD：帧率、单帧耗时、后端与设备信息
-- [ ] GUI / CLI / 库共用同一份配置结构（单一来源，避免行为漂移）
+- [x] 扰动完善：提前逃逸回退（见上）；RTX 5060 Laptop 上完成慢 FP64 消费卡相关验证
+- [ ] FP64 较快 GPU 上的更多视角/8K 基准（本机无 FP64 较快 GPU，需额外硬件验证自动策略）
+- [x] 渐进细化渲染路径：`ProgressiveRenderer` CPU 按 1/4 → 1/2 → 全分辨率逐级发布草稿/最终帧，
+      GPU direct 单阶段；revision/latest-frame-wins；新非草稿请求取消当前渲染，连续草稿不
+      互相取消避免饿死；过期帧不发布；`preview_tests` 覆盖阶段、取消/最新帧优先
+- [x] CPU 预览：`MandelbrotExplorerPreview` 窗口内观看缩放动画，支持播放/暂停/逐帧/时间轴跳转，
+      交互/播放期间以 1/4 草稿保持响应，停止后细化
+- [x] GPU 实时渲染：交互帧率下的平移/缩放；浅/中层 GPU direct（含 double-single/float32/
+      float64），交互时跳过 HP 轨道；停止后按坐标 ULP 深度阈值转 CPU HP/BLA/SA 精细化或
+      标记 `precision limited`；GPU 失败禁用并回退 CPU，可重试
+- [x] 交互：拖动平移、滚轮以光标为中心缩放、双击/R 重置、即时调整 maxiter/后端/精度/调色板/
+      内核/线程/多参考/GPU BLA
+- [x] 性能 HUD：帧率、单帧/草稿耗时、阶段进度、后端与设备、缩放/状态与精度警告
+- [x] GUI / CLI / 库共用同一份配置结构：`src/RenderSettings.h`（CLI `RenderConfig` 继承它，
+      `ProgressiveRenderer`/`PreviewController` 直接使用）
 
 ## 里程碑 C：GUI（0.9）
 
@@ -120,8 +137,11 @@ wheel 与现有 CI 不受影响。
 - [x] BLA 表与 glitch 检测接入（默认长迭代视角），相对 MPFR 边界视角 serious=0
 - [x] 独立多项式 SA（SIMD/GPU/自动项数与 skip）、GPU BLA/SA 自动策略
 - [x] CPU+GPU 多参考 rebasing（主参考 + 4 辅参考；Vulkan/CUDA 上传并在内核重算）
-- [ ] double-single GPU 一致性/精度测试
-- [ ] 渐进细化、CPU 预览与 GPU 实时渲染可取消/切换视角，并在真实 GPU 上完成人工验收
+- [x] double-single GPU 一致性/精度测试（`gpu_tests` Vulkan lavapipe + CUDA RTX 5060；
+      `strategy_benchmark` GPU direct 行与 MPFR 精度对比）
+- [x] 渐进细化、CPU 预览与 GPU 实时渲染可取消/切换视角，并在真实 GPU 上完成人工验收
+      （RTX 5060 Laptop CUDA：1280×800 窗口 double-single GPU realtime ~120 FPS，
+      动画、暂停、拖动平移、滚轮缩放验证；验证记录见 `docs/preview.md`）
 - [ ] 全平台 CI 绿灯后打 `v0.8.0` tag，复用现有 wheel + GPU 应用包 + Release/PyPI 流程
 
 ## 其他 1.0 前可做（加性）

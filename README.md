@@ -13,10 +13,12 @@
 ## 特性
 - 🚀 运行时分派的 SIMD 加速 – 启动时按运行 CPU 自动选择标量 / AVX2 / AVX-512（x86）/ NEON（ARM）内核，每次迭代同时处理多个像素点。
 - ⚡ 可选 float32 内层计算 – `--precision float32` 让每个 SIMD 向量容纳两倍像素（吞吐通常提升 1.3–2×），适合浅层缩放；默认 float64。
-- 🎮 可选 Vulkan/CUDA GPU 后端 – `--backend gpu|vulkan|cuda|auto` 用计算着色器/内核渲染，CPU 内核作为回退；Vulkan/CUDA 均支持 direct 帧与 GPU BLA/SA，CLI 默认自动选择（FP64 较快的 GPU 在 4K/8K 大帧上使用 GPU，慢 FP64 消费卡保持 CPU BLA；`--gpu-bla` 可强制 GPU，`MB_GPU_BLA=auto|on|off` 可覆盖）；支持 `--device` 多 GPU 选择与显存受限时的行带分块；消费级显卡的 FP64 很慢时会自动警告/回退。
+- 🎯 可选 double-single GPU 精度路径 – `--precision double-single`（`ds`）在 Vulkan/CUDA 上用两份 FP32 提供约 48 位坐标精度（不依赖 FP64），在消费级 GPU 上兼顾速度与中等深度精度；CPU 无 GPU 时自动回退 float64。
+- 🎮 可选 Vulkan/CUDA GPU 后端 – `--backend gpu|vulkan|cuda|auto` 用计算着色器/内核渲染，CPU 内核作为回退；Vulkan/CUDA 均支持 direct（float32/float64/double-single）帧与 GPU BLA/SA，CLI 默认自动选择（FP64 较快的 GPU 在 4K/8K 大帧上使用 GPU，慢 FP64 消费卡保持 CPU BLA；`--gpu-bla` 可强制 GPU，`MB_GPU_BLA=auto|on|off` 可覆盖）；支持 `--device` 多 GPU 选择与显存受限时的行带分块；消费级显卡的 FP64 很慢时会自动警告/回退。
 - 🔬 可选高精度深缩放 – 超过 `double` 坐标分辨率时，用 Boost.Multiprecision `mpfr_float` 计算参考轨道，再以 `double` 偏移量做扰动迭代；长迭代视角自动使用 BLA 跳块和多项式级数近似（SA），x86 用 AVX2、ARM 用 NEON、AVX-512 可显式启用，SA 自动选择 4–8 项系数与最大有效 skip（`-DMANDELBROT_EXPLORER_WITH_HP=ON`；见 [docs/high-precision.md](docs/high-precision.md)）。
 - 🧵 多线程渲染 – 线程池配合按行的原子任务窃取，动态均衡各行的负载。
-- 🎨 彩色可视化 – 采用近似 <6000K 黑体辐射颜色映射。
+- 🎨 彩色可视化 – 内置 `blackbody|grayscale|classic` 调色板（CLI `--palette` 与预览共享）。
+- 🖥️ 可选实时预览窗口 – `-DMANDELBROT_EXPLORER_WITH_GUI=ON` 构建 `MandelbrotExplorerPreview`（GLFW + Dear ImGui/OpenGL3）：CPU 渐进细化、动画播放/暂停/跳转、GPU 实时平移/缩放、HUD 与即时参数调整；默认关闭，不影响核心/C ABI/wheel（见 [docs/preview.md](docs/preview.md)）。
 - 🎥 视频导出 – 生成 MP4 视频，支持平滑缩放动画。
 
 ## 下载与安装
@@ -60,6 +62,7 @@ PyPI 提供 Linux x86_64、Windows x64 与 macOS 15+ arm64 wheel；Linux/Windows
 - CMake 3.23 或更高版本
 - OpenCV 4.x（需包含开发文件）
 - （可选）vcpkg，用于在 Windows 上获取 OpenCV
+- （可选，仅预览窗口）GLFW、glad/OpenGL 与带 GLFW/OpenGL3 绑定的 Dear ImGui
 
 使用预编译发布包或 PyPI wheel 时不需要编译环境。
 
@@ -174,7 +177,31 @@ GPU BLA/SA 默认自动选择：`--gpu-bla` 强制 GPU，`MB_GPU_BLA=auto|on|off
 C ABI/Python 的高精度字符串中心 API 尚未提供。设计、限制和测试见
 [docs/high-precision.md](docs/high-precision.md)。
 启用 HP 后还会构建 `strategy_benchmark`，用于比较 float64、float32、扰动与 BLA/SA 路径的
-准确性和性能；设置 `MB_BACKEND=cpu|gpu|vulkan|cuda|auto` 会额外输出 GPU 扰动一行。
+准确性和性能；设置 `MB_BACKEND=cpu|gpu|vulkan|cuda|auto` 会额外输出 GPU direct
+float64/float32/double-single 与 GPU 扰动行。
+
+### 启用预览窗口（可选）
+
+预览窗口 `MandelbrotExplorerPreview` 使用 GLFW、Dear ImGui（OpenGL3 后端）和 glad/OpenGL，
+默认关闭；核心库、C ABI、Python wheel 与 headless 构建不依赖这些库：
+
+```bash
+# Windows（vcpkg）
+vcpkg install "imgui[glfw-binding,opengl3-binding]:x64-windows" glfw3 glad
+cmake --preset windows-msvc-vs2026 -DMANDELBROT_EXPLORER_WITH_GUI=ON
+cmake --build --preset windows-msvc-vs2026-release --target MandelbrotExplorerPreview
+
+# Linux/macOS：需提供 glfw3、glad 和带 imgui_impl_glfw.h / imgui_impl_opengl3.h 的 imgui 包
+cmake --preset linux-gcc -DMANDELBROT_EXPLORER_WITH_GUI=ON
+cmake --build --preset linux-gcc-release --target MandelbrotExplorerPreview
+```
+
+运行 `MandelbrotExplorerPreview`；无窗口冒烟测试：`MandelbrotExplorerPreview --selftest`
+（ctest 名 `preview` / `preview_selftest`）。操作：拖动平移、滚轮以光标为中心缩放、双击/R
+重置、Space 播放/暂停、左右方向键逐帧、H 开关 HUD；左侧面板可即时调整后端/精度/调色板/
+内核/maxiter/线程/多参考/GPU BLA 与动画参数。预览默认使用 `double-single` 与渐进细化，
+深层自动转 CPU HP 路径或提示精度受限；架构、精度策略和 RTX 5060 验收记录见
+[docs/preview.md](docs/preview.md)。
 
 ## 从源码安装
 
@@ -218,7 +245,7 @@ Windows 上用 vcpkg 预设构建时，OpenCV 运行库（含其第三方依赖�
 --duration <value>    时长，单位秒（默认 10）
 --threads <value>     渲染线程数，0 = 自动（默认 0）
 --kernel <name>       强制使用指定内核：auto|scalar|avx2|avx512|neon（默认 auto）
---precision <name>    CPU 计算精度：float64|float32（默认 float64；float32 更快，仅适合浅层缩放）
+--precision <name>    算术精度：float64|float32|double-single（ds）（默认 float64；float32 更快，仅适合浅层；double-single 为 GPU float-float 直接路径，CPU 自动回退 float64）
 --backend <name>      渲染后端：cpu|gpu|vulkan|cuda|auto（默认 auto；优先 CUDA 再 Vulkan，无可用 GPU 或 FP64 过慢时回退 CPU）
 --device <index>      GPU 设备索引（默认 -1 = MB_GPU_DEVICE/MB_CUDA_DEVICE 或自动选择）
 --codec <name>        输出编码器：mp4v|h264|h265|vp9|av1|mjpg（默认 mp4v）
@@ -231,6 +258,7 @@ Windows 上用 vcpkg 预设构建时，OpenCV 运行库（含其第三方依赖�
                       高精度轨道可用时，坐标间距低于该值时切换到扰动（默认 4）
 --force-direct        禁用高精度/扰动，强制 direct（仅计时/调试）
 --gpu-bla             强制 GPU BLA/SA（默认 auto：FP64 较快的 GPU 且 4K/8K 大帧时自动选择，否则 CPU）
+--palette <name>      调色板：blackbody|grayscale|classic（默认 blackbody）
 ```
 
 示例：
@@ -276,7 +304,8 @@ python tools/maxiter_summary.py \
 `--duration` `[0.001, 86400]`、`--threads` `[0, 1024]`、`--quality` `[0, 100]`、`--device` `[-1, 255]`、`--center` 坐标
 `[-10, 10]`、`--start-zoom`/`--end-zoom` `[1e-12, 1e300]`（高精度中心字符串需提供足够位数）、`--perturbation-threshold`
 `[1, 1e9]`，`--codec` 限
-`mp4v|h264|h265|vp9|av1|mjpg`，`--precision` 限 `float64|float32`，`--backend` 限
+`mp4v|h264|h265|vp9|av1|mjpg`，`--precision` 限 `float64|float32|double-single|ds`，
+`--palette` 限 `blackbody|grayscale|classic`，`--backend` 限
 `cpu|gpu|vulkan|cuda|auto`，且 `FPS × 时长 ≥ 1` 帧；非法输入会打印错误并退出。
 编码器是否可用取决于 OpenCV 的构建（FFmpeg 后端）；打不开时会报错退出，
 `--quality` 不被某编码器支持时打印警告并继续。
@@ -315,6 +344,11 @@ MandelbrotExplorer --backend vulkan --precision float32 -o vulkan.mp4
   普通分辨率通常仍是一次整帧提交。
 - float64 会先实测 GPU 的 FP64/FP32 吞吐比，低于 1/8 时 `auto` 走 CPU；显式
   `gpu`/`cuda`/`vulkan` 会打印比例和警告但仍继续。
+- `--precision double-single`（`ds`）用两条 FP32（约 48 位）在 Vulkan/CUDA 上直接渲染
+  坐标，不要求 GPU FP64；CPU 路径自动按 float64 渲染并打印提示。RTX 5060 Laptop
+  （CUDA）1080p `maxiter=1000` `1e6` 基准：GPU float32 4.50 ms、GPU double-single
+  20.98 ms、CPU float64 52.00 ms、GPU float64 121.94 ms；相对 MPFR 的 exact 比例：
+  double-single 99.68%、float32 53.03%、float64 99.93%。
 - `MB_CUDA_DEVICE=<index>` 选择 CUDA 设备；`MB_GPU_DEVICE=<index>` 选择 Vulkan 物理设备
   （序号见 `vulkaninfo --summary`）；`--device` 优先于这两个环境变量。
 - GPU 扰动路径（BLA/SA）默认 `auto`：仅当后端 FP64/FP32 吞吐比 >= 1/4 且帧达到 4K
@@ -404,8 +438,11 @@ cmake -S . -B build -DBUILD_TESTING=ON
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
-包含单元测试（已知点渲染、裁剪、线程池、CLI 解析、调度一致性）与 CLI 冒烟测试；
-需要视频后端才能录制视频的用例，在没有可用编码器时会被标记为 skipped。
+包含单元测试（已知点渲染、裁剪、线程池、CLI 解析、调度一致性、调色板与 double-single
+CPU 回退）、渐细预览核心测试（`preview`：阶段发布、取消/最新帧优先、交互/动画/精度策略、
+selftest）、HP 提前逃逸辅参考回退与 GPU double-single 精度测试，以及 CLI 冒烟测试；
+需要视频后端才能录制视频的用例，在没有可用编码器时会被标记为 skipped。开启 GUI 时
+ctest 还会运行 `MandelbrotExplorerPreview --selftest`（`preview_selftest`，无窗口）。
 
 另附带一个基准程序：
 ```bash
@@ -455,10 +492,11 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
   1080p/4K/8K 内部与边界视角均慢于 CPU，因此自动模式仍选 CPU；`--gpu-bla` 可强制 GPU，
   失败则回退 CPU。高精度深缩放默认启用多参考 rebasing：主参考 + 4 个视口四角辅参考，
   CPU 标量 BLA 与 Vulkan/CUDA GPU BLA 都对 glitch 像素用辅参考重算，全部失败才回退直接
-  double；`MB_MULTI_REFERENCE=0` 可关闭辅参考。参考轨道提前逃逸回退与 double-single GPU
-  路径尚未完全实现。
-  C ABI/Python 也还没有高精度字符串中心 API。细节见
-  [docs/high-precision.md](docs/high-precision.md)。
+  double；`MB_MULTI_REFERENCE=0` 可关闭辅参考。主参考提前逃逸时标量扰动会先遍历辅参考
+  从 `iter=0` 重算，全部失败才回退直接 double。中等深度可使用 GPU double-single 直接路径
+  （`--precision double-single`，约 48 位）；深于其精度阈值时预览会转 CPU HP 或提示精度
+  受限。C ABI/Python 仍没有高精度字符串中心 API。细节见
+  [docs/high-precision.md](docs/high-precision.md) 与 [docs/preview.md](docs/preview.md)。
 - Vulkan/CUDA 后端当前是 GPU-only + CPU 回退，没有 CPU+GPU 混合调度；对低迭代/浅缩放场景，
   GPU 传输与回读开销可能使其不如 CPU。
 - 消费级 GPU 的 FP64 吞吐通常远低于 FP32（实测比例因卡而异）；`--backend auto` 会在比例低于
@@ -480,8 +518,11 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 - `MandelbrotPerturbation.cpp` + `MandelbrotPerturbation_{avx2,avx512,neon}.cpp` – 扰动行内核：标量参考实现/回退、标量 BLA 行内核，以及 AVX2 四路、AVX-512 八路、NEON 两路 double 内核（普通扰动与 BLA）。
 - `BlaTable.{h,cpp}` – BLA 表构建（bivariate linear approximation），按参考轨道合并线性块，并生成供 GPU 使用的扁平 entries/offsets。
 - `SeriesApproximation.{h,cpp}` + `SeriesApproximationGpu.h` – 多项式级数近似（SA）的固定/自动项数与 skip 选择、Horner 求值，以及 GPU 共享的 8 项系数布局。
-- `src/VulkanBackend.cpp` + `shaders/` – 可选 Vulkan 计算后端：设备/内存管理、命令缓冲、direct f32/f64 与 BLA+SA 扰动管线、SPIR-V 与回读；`src/RenderBackend.h` 是 CPU/GPU 共用的一帧接口（含 `render_perturbation`）。
-- `src/CudaBackend.cpp` + `src/CudaKernel.cu` – 可选 CUDA 后端：Driver API 动态加载、PTX 内核嵌入、设备缓冲与 pinned 回读；支持 direct 与 BLA+SA 扰动帧。
+- `src/VulkanBackend.cpp` + `shaders/` – 可选 Vulkan 计算后端：设备/内存管理、命令缓冲、direct f32/f64/`mandelbrot_ds.comp`（double-single，Dekker two-product）与 BLA+SA 扰动管线、SPIR-V 与回读；`src/RenderBackend.h` 是 CPU/GPU 共用的一帧接口（含 `render_perturbation`）。
+- `src/CudaBackend.cpp` + `src/CudaKernel.cu` – 可选 CUDA 后端：Driver API 动态加载、PTX 内核嵌入、设备缓冲与 pinned 回读；支持 direct f32/f64/double-single（`mandelbrot_ds`）与 BLA+SA 扰动帧。
+- `src/RenderSettings.h` – CLI/预览共用的渲染配置结构（`RenderConfig` 在此基础上追加视频编码字段）。
+- `src/ProgressiveRenderer.{h,cpp}` + `src/PreviewController.{h,cpp}` + `src/PreviewSelftest.{h,cpp}` – 与 UI 解耦的渐进细化渲染器、交互/动画控制器和 headless selftest。
+- `src/PreviewApp.cpp` – 可选 GLFW + Dear ImGui/OpenGL3 预览窗口（`MandelbrotExplorerPreview`），通过 OpenGL 纹理显示工作线程输出的 RGB 帧。
 - `MandelbrotKernel.cpp` – 运行时 CPU 探测与内核选择（`__cpuid`/`_xgetbv` 或 `__builtin_cpu_supports`）。
 - `ThreadPool.cpp` / `CommandLine.cpp` – 线程池与命令行解析。
 
@@ -492,6 +533,8 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 第三方依赖：[OpenCV](https://opencv.org/)（Apache-2.0 许可证），发布二进制时请一并保留其许可声明。
 可选 GPU 后端使用 Vulkan Headers/Loader（Apache-2.0）；`glslang` 仅在重新生成 SPIR-V 时需要。
 CUDA 后端构建时需要 NVIDIA CUDA Toolkit（遵循 NVIDIA 的许可），运行期只需要 NVIDIA 驱动。
+可选预览窗口使用 GLFW（zlib/libpng 许可证）、Dear ImGui（MIT）与 glad（MIT，生成代码）；这些依赖
+仅在 `MANDELBROT_EXPLORER_WITH_GUI=ON` 时链接，不影响核心库、C ABI 与 wheel。
 可选高精度深缩放使用 MPFR/GMP（LGPL-3.0-or-later）；应用发布包会在
 `THIRD_PARTY_NOTICES.txt` 中附带说明和项目链接。
 Python wheel 内含 `THIRD_PARTY_NOTICES.txt`（Vulkan loader 的 Apache-2.0 文本）。

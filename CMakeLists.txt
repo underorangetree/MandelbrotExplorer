@@ -19,6 +19,7 @@ option(MANDELBROT_EXPLORER_WITH_VIDEO "Build the OpenCV-based video API and the 
 option(MANDELBROT_EXPLORER_WITH_GPU "Build the optional Vulkan compute backend" OFF)
 option(MANDELBROT_EXPLORER_WITH_CUDA "Build the optional CUDA compute backend" OFF)
 option(MANDELBROT_EXPLORER_WITH_HP "Build high-precision center/reference orbit support (Boost.Multiprecision mpfr_float + MPFR/GMP)" OFF)
+option(MANDELBROT_EXPLORER_WITH_GUI "Build the optional GLFW + Dear ImGui preview window (MandelbrotExplorerPreview)" OFF)
 
 if(MANDELBROT_EXPLORER_WITH_VIDEO)
     find_package(OpenCV REQUIRED COMPONENTS core videoio)
@@ -246,6 +247,31 @@ if(MANDELBROT_EXPLORER_WITH_HP)
     endif()
 endif()
 
+# UI-independent progressive preview renderer and controller. It is a
+# separate static library (not part of the dependency-free core/C ABI) so
+# headless tests and the optional preview window can share it without pulling
+# GLFW/OpenGL/ImGui into the core targets.
+add_library(mandelbrot_explorer_preview_core STATIC
+    src/ProgressiveRenderer.cpp
+    src/ProgressiveRenderer.h
+    src/PreviewController.cpp
+    src/PreviewController.h
+    src/PreviewSelftest.cpp
+    src/PreviewSelftest.h)
+target_link_libraries(mandelbrot_explorer_preview_core PUBLIC mandelbrot_explorer_core)
+if(MANDELBROT_EXPLORER_WITH_GPU)
+    target_link_libraries(mandelbrot_explorer_preview_core PUBLIC mandelbrot_explorer_gpu)
+    target_compile_definitions(mandelbrot_explorer_preview_core PRIVATE MANDELBROT_EXPLORER_WITH_GPU=1)
+endif()
+if(MANDELBROT_EXPLORER_WITH_CUDA)
+    target_link_libraries(mandelbrot_explorer_preview_core PUBLIC mandelbrot_explorer_cuda)
+    target_compile_definitions(mandelbrot_explorer_preview_core PRIVATE MANDELBROT_EXPLORER_WITH_CUDA=1)
+endif()
+if(MANDELBROT_EXPLORER_WITH_HP)
+    target_link_libraries(mandelbrot_explorer_preview_core PUBLIC mandelbrot_explorer_hp)
+endif()
+set_target_properties(mandelbrot_explorer_preview_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 # Shared library with a C ABI, callable from other languages through FFI.
 add_library(mandelbrot_explorer SHARED
     src/MandelbrotC.cpp
@@ -331,6 +357,35 @@ if(MANDELBROT_EXPLORER_WITH_VIDEO)
     # directory on PATH.
 endif()
 
+# Optional preview window: GLFW + Dear ImGui (OpenGL3) + glad/OpenGL. The
+# window only uploads RGB frames produced by PreviewController; the rendering
+# worker and GPU backends stay independent of the GUI libraries.
+if(MANDELBROT_EXPLORER_WITH_GUI)
+    find_package(glfw3 CONFIG REQUIRED)
+    find_package(glad CONFIG REQUIRED)
+    find_package(imgui CONFIG REQUIRED)
+    find_package(OpenGL REQUIRED)
+    find_path(MANDELBROT_IMGUI_BACKEND_INCLUDE_DIR imgui_impl_glfw.h)
+    find_path(MANDELBROT_IMGUI_OPENGL3_INCLUDE_DIR imgui_impl_opengl3.h)
+    if(NOT MANDELBROT_IMGUI_BACKEND_INCLUDE_DIR OR NOT MANDELBROT_IMGUI_OPENGL3_INCLUDE_DIR)
+        message(FATAL_ERROR
+            "MANDELBROT_EXPLORER_WITH_GUI requires Dear ImGui with the GLFW and OpenGL3 "
+            "backends (vcpkg: imgui[glfw-binding,opengl3-binding]). Also install "
+            "glfw3 and glad.")
+    endif()
+    add_executable(MandelbrotExplorerPreview src/PreviewApp.cpp)
+    target_link_libraries(MandelbrotExplorerPreview PRIVATE
+        mandelbrot_explorer_preview_core
+        imgui::imgui
+        glfw
+        glad::glad
+        OpenGL::GL)
+    if(MSVC)
+        target_compile_definitions(MandelbrotExplorerPreview PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+    install(TARGETS MandelbrotExplorerPreview RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
+
 # CMake package: consumers install this project and use
 #   find_package(MandelbrotExplorer CONFIG REQUIRED)
 #   target_link_libraries(app PRIVATE MandelbrotExplorer::mandelbrot_explorer)
@@ -351,7 +406,10 @@ install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/MandelbrotExplorerConfigVersion.cmake
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/MandelbrotExplorer)
 
-set(_mandelbrot_targets mandelbrot_explorer_core mandelbrot_explorer)
+set(_mandelbrot_targets mandelbrot_explorer_core mandelbrot_explorer mandelbrot_explorer_preview_core)
+if(MANDELBROT_EXPLORER_WITH_GUI)
+    list(APPEND _mandelbrot_targets MandelbrotExplorerPreview)
+endif()
 if(MANDELBROT_EXPLORER_WITH_GPU)
     list(APPEND _mandelbrot_targets mandelbrot_explorer_gpu)
 endif()
@@ -400,6 +458,14 @@ if(BUILD_TESTING)
             mandelbrot_explorer_core
             mandelbrot_explorer_hp)
         add_test(NAME high_precision COMMAND high_precision_tests)
+    endif()
+
+    add_executable(preview_tests tests/preview_tests.cpp)
+    target_link_libraries(preview_tests PRIVATE mandelbrot_explorer_preview_core)
+    add_test(NAME preview COMMAND preview_tests)
+
+    if(MANDELBROT_EXPLORER_WITH_GUI)
+        add_test(NAME preview_selftest COMMAND MandelbrotExplorerPreview --selftest)
     endif()
 
     # Python binding self-test (skipped with exit code 3 when numpy is absent or

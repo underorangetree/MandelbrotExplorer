@@ -74,8 +74,9 @@ MPFR/GMP，Windows 复制 vcpkg DLL，macOS 使用 Homebrew 的 `mpfr`/`gmp`。�
   MPFR 位数和参考轨道长度。参考轨道围绕完整高精度中心计算，像素偏移仍是 `double`；
   在提供足够十进制位数并使用 MPFR 参考时，高精度测试覆盖 `1e35`（`high_precision_tests`
   的 Misiurewicz 边界视角），`strategy_benchmark` 在 `1e30`/`1e45` 等边界视角与 MPFR
-  逐像素一致。中心字符串需保留约 `log10(zoom)` 位以上有效数字；若参考轨道提前逃逸或
-  全部辅参考仍 glitch 而回退直接 double，仍受直接 double 精度限制。
+  逐像素一致。中心字符串需保留约 `log10(zoom)` 位以上有效数字；若主参考提前逃逸，
+  标量扰动会先尝试 4 个四角辅参考从 `iter=0` 重算，全部失败才回退直接 double，仍受
+  直接 double 精度限制。
 - 精度位数按最深视角自动选择：
   \[
   \text{bits}=\lceil\log_2(\text{zoom})\rceil+
@@ -112,17 +113,45 @@ MPFR/GMP，Windows 复制 vcpkg DLL，macOS 使用 Homebrew 的 `mpfr`/`gmp`。�
   （4..8 项、最大有效 skip，误差 `epsilon` 默认 1e-8）；标量、AVX2、AVX-512、NEON
   以及 Vulkan/CUDA GPU BLA 均已接入；CLI 默认自动启用（`MB_SERIES_APPROX=0` 关闭，
   `MB_SERIES_APPROX_EPS`/`_TERMS` 调参）；
+- 提前逃逸回退：主参考轨道未覆盖 `max_iterations` 时，标量扰动先遍历辅参考从 `iter=0`
+  重算；只要求辅参考覆盖全部迭代，任一辅参考无 glitch 即返回结果，全部失败才直接 double；
+  AVX2/BLA SIMD 入口在参考轨道提前逃逸时原本就回退标量路径。`high_precision_tests` 中
+  `c=0.26` 逃离、四角辅参考覆盖的视角与 MPFR 逐像素一致；
 - 高精度测试：中心字符串解析、参考轨道数值与逃逸行为、扰动/AVX2/BLA 与直接 f64 渲染对比，
-  以及 AVX2/AVX-512/NEON BLA、SA+BLA（含自动 SA）与标量 BLA 的逐像素迭代数一致性。
+  提前逃逸辅参考回退，以及 AVX2/AVX-512/NEON BLA、SA+BLA（含自动 SA）与标量 BLA 的
+  逐像素迭代数一致性。
 
 尚未实现：
 
-- **参考轨道提前逃逸/全部辅参考失败**：仍回退直接 double；极深边界视角可能仍受限制；
 - **C ABI / Python 的高精度字符串中心 API**：目前只有 CLI 和 C++ 核心接口；库调用者仍使用
   `double` 中心；
 - **逐像素变精度**：不打算实现，精度按序列固定，必要时按帧切换；
-- **double-single GPU 路径**：后续用于消费级 GPU 的精度/性能折中；CPU 参考轨道已改为围绕完整
-  高精度中心计算并存储 double，不再需要 double-double 轨道来突破 1e30。
+- **提前逃逸且全部辅参考失败**：仍回退直接 double；极深边界视角可能仍受限制。
+
+## double-single GPU 直接路径
+
+Vulkan 与 CUDA 都提供不依赖 FP64 的双 float（double-single，约 48 位）直接渲染路径，
+用于消费级 GPU 在 `float32` 精度不足、CPU 又偏慢的中等深度视角实现实时交互：
+
+- 坐标在 CPU 拆成 `hi + lo` 两份 float 后上传；Vulkan `shaders/mandelbrot_ds.comp` 用
+  结构化 DS 运算，`precise` 限定防止重排，乘法采用 Dekker/Veltkamp two-product（不依赖
+  驱动对 `fma()` 的 lowering；lavapipe 上普通 `fma` 会导致明显精度退化），不要求
+  `shaderFloat64`；CUDA `mandelbrot_ds` 使用 `float2` 与 `__fmaf_rn`。
+- `Mandelbrot::Precision::DoubleSingle` 走 GPU direct `FrameJob.double_single`；没有 GPU
+  或 `--backend cpu` 时 CPU 路径自动按 `float64` 渲染，CLI 打印提示。
+- 精度上限：double-single 的舍入误差约为几十个 double ULP；当每像素坐标间距低于
+  `double_single_precision_threshold_ulps = 256` 个 double ULP 时，预览将其视为精度受限并
+  在停止交互后转 CPU HP 扰动（未构建 HP 时继续 GPU 渲染但标出 `precision limited`）。
+- 测试：`gpu_tests` 在 64×64、`maxiter=1024`、zoom `1e6`/`1e9` 与 CPU float64 对比，
+  Vulkan（lavapipe + 7 行行带）与 CUDA（RTX 5060 + 7 行行带）均通过；`1e6` 下 DS 与
+  float64 分别相差 59/53 像素，而同视角 GPU float32 相差 2259 像素；`1e9` 下 DS 0 差异、
+  float32 1270 差异。
+- RTX 5060 Laptop（CUDA，FP64/FP32≈0.056）`strategy_benchmark perf 1920 1080 1000 3 1e6`
+  （默认中心）：GPU direct float32 4.50 ms，GPU double-single 20.98 ms，CPU direct float64
+  52.00 ms，GPU direct float64 121.94 ms；`accuracy 64 64 512 1e6` 相对 MPFR：exact
+  比例 GPU double-single 99.68%（serious=3）、GPU float32 53.03%（serious=328）、
+  GPU float64 99.93%（serious=1）、CPU 扰动 100%。在 1080p `maxiter=1000` 下 DS 约为
+  GPU FP32 的 4.7× 耗时，但仍比 CPU float64 快约 2.5×，适合作为预览默认精度。
 
 ## GPU BLA/SA（Vulkan/CUDA 已实现，自动选择）
 
@@ -260,7 +289,9 @@ GPU SA 在 RTX 5060 Laptop 上慢于 CPU（见上节），主要受限于消费�
 - 浅层帧走 double 内核，深层帧走扰动；这是“按帧切换路径”，不是“按像素变精度”。
 
 不推荐在同一帧内按像素改变精度：分支会破坏 SIMD，且不同精度的结果难以保持一致。
-交互式预览可以在跨过深度阈值时切换精度层并重算参考轨道，但这属于后续的预览/实时渲染工作。
+交互式预览（`ProgressiveRenderer`/`PreviewController`）按同一规则工作：平移/缩放交互时
+跳过轨道重建保持低延迟；停止后若超过所选精度的深度阈值，则切换/构建高精度参考轨道并
+以 CPU HP/BLA/SA 渐进细化，否则使用 GPU/CPU 直接路径，详见 [preview.md](preview.md)。
 
 ## 性能预期
 
@@ -269,13 +300,14 @@ GPU SA 在 RTX 5060 Laptop 上慢于 CPU（见上节），主要受限于消费�
   当前 AVX2 实现相对标量扰动快约 4.5–4.9 倍，相对 SIMD f64 仍慢约 2.3–3.5 倍。
 - BLA 路径在长参考轨道、长期迭代的内部视角可以跳过大量迭代：`1e16` 默认中心、
   `maxiter=1000` 时 AVX2 BLA 比 direct f64 快一个数量级；边界视角可能因回退而变慢。
-- 浅层帧仍走原有 SIMD/GPU 路径，不会被高精度库拖慢。
-- 性能提升已来自 AVX-512/NEON BLA/扰动、级数近似与 CPU/GPU glitch 多参考；后续主要是
-  double-single GPU 路径。
+- 浅层/中等深度帧走原有 SIMD/GPU 路径（含 GPU double-single），不会被高精度库拖慢。
+- 性能提升来自 AVX-512/NEON BLA/扰动、级数近似、CPU/GPU glitch 多参考、提前逃逸辅参考
+  回退与 GPU double-single 直接路径；FP64 较快的 GPU 上仍需更多视角/8K 基准验证自动策略。
 
 ## 策略基准
 
-启用 HP 后还会构建 `strategy_benchmark`，用于比较直接 float64、直接 float32 和扰动路径：
+启用 HP 后还会构建 `strategy_benchmark`，用于比较直接 float64、直接 float32 和扰动路径；
+设置 `MB_BACKEND` 时还会输出 GPU direct float64/float32/double-single 与 GPU 扰动行：
 
 ```bash
 # 性能：同一视角、同一分辨率，重复取最小值
@@ -455,7 +487,7 @@ scalar direct 4.18 ms，AVX2 扰动 3.84 ms。也就是说，SIMD 扰动已经�
   会回退到标量路径。因此按 `maxiter/reference` 自动选择，而不是全局替换。
 - 相对标量直接路径，SIMD 扰动在 `1e16` 已基本持平/略快；BLA 在适合的视角更快。
 - glitch 检测已经接入 BLA 路径，并接入 CPU 与 GPU 多参考 rebasing（主参考 + 4 辅参考重算）；
-  参考轨道提前逃逸时的回退与 double-single GPU 路径是下一步。
+  主参考提前逃逸时标量扰动先尝试辅参考回退，double-single GPU 路径与预览渐进细化也已接入。
 - float32 快 1.3–2.8 倍，但在 `1e9` 的边界视角已经基本不可用；只适合预览。
 - float64 的 serious 误差在坐标 ULP 塌缩之前就会出现：`1e14` 时 32×32 的坐标间距
   仍有 11 ULP，但已有 1.8% serious 像素；因此只按 4 ULP 切换偏晚。若要求低误差导出，
@@ -467,9 +499,11 @@ scalar direct 4.18 ms，AVX2 扰动 3.84 ms。也就是说，SIMD 扰动已经�
 - 多参考 rebasing（CPU + GPU）：`compute_reference_orbit_set` 生成主参考 + 4 个辅参考，
   `ReferenceOrbitSet`/`Mandelbrot::set_reference_orbits` 接入，标量 BLA 与 Vulkan/CUDA
   GPU BLA 在 glitch 时用辅参考重算；合成 glitch 测试与深缩放 BLA+多参考 MPFR 对比测试覆盖。
-- 下一步优先级：参考轨道提前逃逸回退、double-single GPU 路径、FP64 较快 GPU 上的
-  GPU BLA/SA 验证与更多真实视角/8K 基准，以及在不同中心/分辨率上扫描阈值；SA 的
-  CPU SIMD/GPU 化与自动 skip/epsilon、GPU BLA 自动策略、GPU 多参考已完成。
+- 下一步优先级：FP64 较快 GPU 上的 GPU BLA/SA 与 GPU double-single 更多真实视角/8K 基准
+  （当前硬件只有 RTX 5060 Laptop 慢 FP64 消费卡）、不同中心/分辨率上的阈值扫描、
+  C ABI/Python 高精度字符串中心 API 与 0.9 GUI 功能；SA 的 CPU SIMD/GPU 化与自动
+  skip/epsilon、GPU BLA 自动策略、GPU 多参考、提前逃逸回退、double-single GPU 与
+  0.8 预览窗口已完成。
 
 ## 复现与测试
 
@@ -495,7 +529,12 @@ ctest --test-dir build/linux-gcc --output-on-failure -R high_precision
 - SA+BLA（含 4..8 项自动选择、当前视角半径重建/缓存）与标量扰动逐像素一致；
 - 多参考集合生成、合成主参考 glitch 的辅参考 rebase（与直接 double 回退区分），以及
   `1e35` 深缩放 BLA+多参考与 MPFR 逐像素一致；
+- 提前逃逸回退：主参考 `c=0.26` 提前逃逸、四角辅参考覆盖时，标量扰动与 MPFR 逐像素一致；
+- double-single GPU：`gpu_tests` 在 `1e6`/`1e9` 与 CPU float64/float32 对比（含行带）；
+  `strategy_benchmark accuracy` 与 MPFR 比较 exact/serious/meanabs；
+- `preview_tests` 覆盖渐进阶段、取消/最新帧优先、控制器交互/动画/精度策略与 headless
+  selftest；开启 GUI 时 `preview_selftest` 额外运行 `MandelbrotExplorerPreview --selftest`；
 - `gpu_tests` 在 Vulkan/CUDA 可用时比较 GPU BLA/BLA+SA/多参考 glitch 重算与 CPU 标量 BLA
   （包括小行带）；lavapipe 与 RTX 5060 下均逐像素一致；
-- `strategy_benchmark` 设置 `MB_BACKEND=cuda|vulkan|gpu|auto` 会额外比较 GPU 扰动帧，
-  包括真实 GPU 内部/边界/8K 基准。
+- `strategy_benchmark` 设置 `MB_BACKEND=cuda|vulkan|gpu|auto` 会额外比较 GPU direct
+  float64/float32/double-single 与 GPU 扰动帧，包括真实 GPU 内部/边界/8K 基准。
