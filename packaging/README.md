@@ -12,8 +12,9 @@ is used automatically and CPU fallback works everywhere.
    jobs and attached to the GitHub Release together with the wheels:
    - `package-linux-x86_64`: `MandelbrotExplorer-0.7.0-linux-x86_64.tar.gz`
      (Vulkan + bundled loader/OpenCV/FFmpeg/MPFR/GMP + optional GUI preview)
-   - `package-windows-x64`: `...-windows-x64.zip` / `.tar.gz`
-     (Vulkan + `vulkan-1.dll` + bundled MPFR/GMP/GLFW; CUDA is not included)
+   - `package-windows-x64`: `...-windows-x64.zip` / `.tar.gz` plus
+     `...-windows-x64-setup.exe` (NSIS installer)
+     (Vulkan + `vulkan-1.dll` + bundled MPFR/GMP/GLFW/OpenCV/VC++ runtime; CUDA is not included)
    - `package-macos-arm64`: `...-macos-arm64.tar.gz` / `.zip`
      (macOS 15+ arm64; Vulkan via MoltenVK; high-precision via Homebrew MPFR/GMP;
      requires `brew install opencv vulkan-loader molten-vk mpfr gmp`)
@@ -24,8 +25,18 @@ Each package contains `RUNNING.txt`, `LICENSE`, `README.md`, `CHANGELOG.md`,
 (the GUI dependencies GLFW/ImGui/glad come from vcpkg; Linux/macOS link them
 statically and Windows ships `glfw3.dll`). The package jobs smoke-test both the
 CLI and `MandelbrotExplorerPreview --selftest` in a temporary directory.
+Windows packaging also installs NSIS (`choco install nsis -y`) and builds the
+optional `-setup.exe` installer with `tools/build_windows_installer.ps1` and
+`packaging/windows/installer.nsi`. The installer defaults to a per-user install
+under `%LOCALAPPDATA%\Programs\MandelbrotExplorer` (no administrator prompt),
+creates Start Menu and optional desktop shortcuts, offers optional C ABI
+development files, registers an uninstaller in Apps & Features, and supports
+silent `/S` install/uninstall. A separate smoke step runs the installer
+silently, launches the installed CLI and preview `--selftest`, then tests the
+silent uninstaller and verifies cleanup. The installer is currently unsigned,
+so downloaded copies may trigger SmartScreen's unknown-publisher warning.
 Each platform also uploads a separate `SHA256SUMS-*.txt` release asset next to
-the archives.
+the archives; the Windows checksum file includes the installer.
 
 ## Tag release flow
 
@@ -67,6 +78,9 @@ the HP/GUI integration; the next tag builds include both.
 ## Manual upload
 
 If a release asset upload needs to be repeated manually:
+
+For releases that include the optional Windows installer, upload its
+`MandelbrotExplorer-<version>-windows-x64-setup.exe` alongside the archives.
 
 ```bash
 gh release upload v0.7.0 \

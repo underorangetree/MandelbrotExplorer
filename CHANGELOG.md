@@ -160,6 +160,15 @@
   动画/调色板/深度精度策略与 selftest）、GUI 构建的 `preview_selftest`、`cli_double_single`、
   `cli_palette`、HP 提前逃逸辅参考回退测试（`high_precision_tests`）、GPU double-single
   精度测试和 `strategy_benchmark` GPU direct 行。
+- 可选 Windows NSIS 安装器（`MandelbrotExplorer-<version>-windows-x64-setup.exe`）：
+  `packaging/windows/installer.nsi` + `tools/build_windows_installer.ps1`（需 NSIS 3，
+  `/INPUTCHARSET UTF8` 支持中英文安装界面），默认按用户安装到
+  `%LOCALAPPDATA%\Programs\MandelbrotExplorer`（无需管理员权限/UAC）、创建开始菜单快捷方式、
+  可选桌面快捷方式和 C ABI 开发文件（头文件/库/CMake 包）、在 HKCU 注册“应用和功能”卸载项，
+  支持 `/S` 静默安装与卸载，卸载保留 `%APPDATA%\MandelbrotExplorer` 用户配置。Windows 打包
+  workflow 安装 NSIS 并将安装器与 zip/tar.gz 一起校验、上传与发布；新增
+  `tools/smoke_test_windows_installer.ps1` 在静默安装后运行 CLI 与预览 `--selftest`，再静默
+  卸载并验证目录/注册表/快捷方式清理。安装器当前未签名，下载后仍可能触发 SmartScreen。
 - `--end-zoom` 上限提高到 `1e300`；极深缩放时 `animation_zoom` 使用 log 空间回退，避免
   `end_zoom / start_zoom` 溢出。
 

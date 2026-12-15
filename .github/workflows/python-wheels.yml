@@ -140,6 +140,9 @@ jobs:
         & "$vcpkg\vcpkg.exe" install vulkan-loader:x64-windows boost-multiprecision:x64-windows mpfr:x64-windows "imgui[glfw-binding,opengl3-binding]:x64-windows" glfw3:x64-windows glad:x64-windows --clean-after-build
         if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed" }
 
+    - name: Install NSIS
+      run: choco install nsis -y --no-progress
+
     - name: Configure CMake (GPU + HP + GUI)
       run: >
         cmake -S . -B build/windows-msvc-vs2022-gpu-hp-gui-package
@@ -196,11 +199,23 @@ jobs:
         Remove-Item -Recurse -Force "dist\smoke"
         $env:PATH = $savedPath
         New-Item -ItemType Directory dist -Force | Out-Null
+        $version = ($name -split '-')[1]
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/build_windows_installer.ps1 `
+          -StageDir $stage -OutputFile "dist/$name-setup.exe" -Version $version
+        if ($LASTEXITCODE -ne 0) { throw "windows installer build failed" }
         Compress-Archive -Path $stage -DestinationPath "dist/$name.zip" -CompressionLevel Optimal
         tar -czf "dist/$name.tar.gz" -C dist/stage $name
-        Get-FileHash "dist/$name.zip", "dist/$name.tar.gz" -Algorithm SHA256 |
+        Get-FileHash "dist/$name.zip", "dist/$name.tar.gz", "dist/$name-setup.exe" -Algorithm SHA256 |
           ForEach-Object { "$($_.Hash.ToLower())  $([IO.Path]::GetFileName($_.Path))" } |
           Set-Content -Encoding ascii "dist/SHA256SUMS-windows.txt"
+
+    - name: Smoke-test Windows installer
+      shell: pwsh
+      run: |
+        $name = "MandelbrotExplorer-0.7.0-windows-x64"
+        powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/smoke_test_windows_installer.ps1 `
+          -Installer "dist/$name-setup.exe"
+        if ($LASTEXITCODE -ne 0) { throw "windows installer smoke test failed" }
 
     - uses: actions/upload-artifact@v4
       with:
@@ -208,6 +223,7 @@ jobs:
         path: |
           dist/MandelbrotExplorer-0.7.0-windows-x64.zip
           dist/MandelbrotExplorer-0.7.0-windows-x64.tar.gz
+          dist/MandelbrotExplorer-0.7.0-windows-x64-setup.exe
           dist/SHA256SUMS-windows.txt
 
   package-macos:

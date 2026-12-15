@@ -43,6 +43,12 @@ Homebrew 的 OpenCV 与 MoltenVK；Linux 包的 glibc 符号下限记录在包�
 「启用高精度中心与参考轨道」从源码构建。后续发布包会启用并捆绑/依赖 MPFR/GMP。
 解压后运行 `bin/MandelbrotExplorer`（Windows 为 `bin\MandelbrotExplorer.exe`）。
 
+Windows 的后续发布包与 CI 还会附带 NSIS 安装器
+`MandelbrotExplorer-<version>-windows-x64-setup.exe`（当前代码的打包流程已支持）：
+默认按用户安装到 `%LOCALAPPDATA%\Programs\MandelbrotExplorer`，无需管理员权限，创建开始
+菜单及可选桌面快捷方式、可选 C ABI 开发文件，并在“应用和功能”中注册卸载程序；支持
+`/S` 静默安装/卸载。当前未签名，下载后首次运行可能出现 SmartScreen“未知发布者”提示。
+
 ### Python
 
 ```bash
@@ -237,6 +243,20 @@ Windows 上用 vcpkg 预设构建时，OpenCV 运行库（含其第三方依赖�
 分发；Linux/macOS 需要系统安装 OpenCV。
 
 也可以直接在构建目录里打包整个安装树：`cpack -C Release`（Windows 生成 ZIP，其他平台生成 TGZ）。
+
+Windows 可选 NSIS 安装器（需要安装 NSIS 3，使 `makensis.exe` 在 `PATH` 或默认安装目录；CI 使用
+`choco install nsis -y`）：先把带运行时 DLL 与文档的完整安装树暂存到某目录，再执行：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools/build_windows_installer.ps1 `
+  -StageDir dist/stage/MandelbrotExplorer-0.7.0-windows-x64 `
+  -OutputFile dist/MandelbrotExplorer-0.7.0-windows-x64-setup.exe `
+  -Version 0.7.0
+powershell -ExecutionPolicy Bypass -File tools/smoke_test_windows_installer.ps1 `
+  -Installer dist/MandelbrotExplorer-0.7.0-windows-x64-setup.exe
+```
+
+安装器脚本在 `packaging/windows/installer.nsi`。
 
 ## 运行
 

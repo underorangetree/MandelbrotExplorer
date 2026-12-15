@@ -11,6 +11,21 @@ The optional preview window (MandelbrotExplorerPreview.exe) needs a desktop
 OpenGL context and CJK system fonts for the Chinese interface (English is the
 fallback when no system language is detected).
 
+Windows installer:
+    When shipped alongside the archive, run
+    MandelbrotExplorer-<version>-windows-x64-setup.exe. It installs per-user
+    under %LOCALAPPDATA%\Programs\MandelbrotExplorer (no administrator rights
+    required), creates a Start Menu shortcut (with optional desktop shortcut)
+    and provides an uninstaller in Settings > Apps. Optional C ABI development
+    files (headers, import libraries and CMake package) are available as an
+    optional component. Silent install: setup.exe /S (add /D=<absolute path>
+    as the last argument to choose a directory); silent uninstall:
+    "%LOCALAPPDATA%\Programs\MandelbrotExplorer\Uninstall.exe" /S.
+    The installer and binaries are currently unsigned, so Windows SmartScreen
+    may show an "unknown publisher" warning on first launch of a downloaded
+    file; choose More info > Run anyway if you trust the download. Preview
+    settings in %APPDATA%\MandelbrotExplorer are kept when uninstalling.
+
 The CLI defaults to --backend auto: it tries CUDA (if built), then Vulkan, and
 falls back to the CPU. This release package includes the Vulkan backend,
 vulkan-1.dll, and the high-precision deep-zoom path (bundled MPFR/GMP); CUDA is

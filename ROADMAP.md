@@ -127,9 +127,14 @@ wheel 与现有 CI 不受影响。
       可修改导出分辨率（默认 1920×1080，图片与视频导出共用；预览贴合窗口）；Windows 非文本
       输入时解除 IME 关联以兼容中文输入法单键快捷键；构建目录统一 `build/平台-构建方式-模块`
 - [x] 打包：GUI 作为可选组件（不影响 core/wheel/headless）；CPack/应用包 workflow 启用
-      `WITH_GUI=ON`，Windows 随包 `glfw3.dll`，Linux `package_linux_app.sh` 处理预览可执行文件，
-      Linux/macOS 通过 vcpkg 静态链接 GUI 依赖
-- [ ] （可选）Windows 安装器（NSIS/WiX）
+      `WITH_GUI=ON`，Windows 随包 `glfw3.dll` 与可选 NSIS 安装器，Linux `package_linux_app.sh`
+      处理预览可执行文件，Linux/macOS 通过 vcpkg 静态链接 GUI 依赖
+- [x] 可选 Windows 安装器（NSIS 3）：`packaging/windows/installer.nsi` +
+      `tools/build_windows_installer.ps1`，默认按用户安装到
+      `%LOCALAPPDATA%\Programs\MandelbrotExplorer`（无需管理员/UAC）、中英文界面、开始菜单与可选
+      桌面快捷方式、可选 C ABI 开发文件、HKCU 卸载项、`/S` 静默安装/卸载；Windows workflow 打包
+      并上传 `-setup.exe`（与 zip/tar.gz 同一 SHA256SUMS），`tools/smoke_test_windows_installer.ps1`
+      静默安装/冒烟/卸载验证。当前未签名，下载后仍可能触发 SmartScreen
 - [ ] 测试：CI 编译 GUI + headless 冒烟（三平台 workflow 已补齐，待推送后在 GitHub 验证；
       本地 `preview_selftest`/`preview_tests` 已覆盖），人工验收清单
 - [x] 中英双语界面：界面/渲染/预设书签/动画/图片与视频导出/叠加显示、侧边栏状态与常见状态/错误提示
@@ -162,7 +167,8 @@ wheel 与现有 CI 不受影响。
       （RTX 5060 Laptop CUDA：1280×800 窗口 double-single GPU realtime ~120 FPS，
       动画、暂停、拖动平移、滚轮缩放验证；验证记录见 `docs/preview.md`）
 - [ ] GUI 发布工程：CI 编译 GUI + `preview_selftest`，CPack/应用包启用 `WITH_GUI`（Windows 随包
-      `glfw3.dll`），确认 Linux/macOS GUI 依赖可用（workflow 已补齐，待推送后在 GitHub 验证）
+      `glfw3.dll` 与可选 NSIS `-setup.exe` 安装器并做静默安装/卸载 smoke test），确认 Linux/macOS
+      GUI 依赖可用（workflow 已补齐，待推送后在 GitHub 验证）
 - [ ] 全平台 CI 绿灯后打 `v0.8.0` tag，复用现有 wheel + GPU 应用包 + Release/PyPI 流程
 
 ## 其他 1.0 前可做（加性）
