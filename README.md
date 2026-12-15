@@ -198,16 +198,17 @@ cmake --build --preset linux-gcc-release --target MandelbrotExplorerPreview
 
 运行 `MandelbrotExplorerPreview`；无窗口冒烟测试：`MandelbrotExplorerPreview --selftest`
 （ctest 名 `preview` / `preview_selftest`）。操作：拖动平移、滚轮以光标为中心缩放、双击/R
-重置、Space 播放/暂停、左右方向键逐帧、H 开关 HUD；左侧面板可即时调整后端/精度/调色板/
-内核/maxiter/线程/多参考/GPU BLA 与动画参数。平移使用子像素累积与 MPFR 高精度中心更新，
+重置、Space 播放/暂停、左右方向键逐帧、H 显示/隐藏侧边栏、F11 切换全屏；左侧面板可即时调整
+后端/精度/调色板/内核/分辨率（默认 1920×1080）/maxiter/线程/多参考/GPU BLA 与动画参数，
+不再在画布左上角叠加 HUD 小字。平移使用子像素累积与 MPFR 高精度中心更新，
 慢速/深缩放拖动不丢失；仅平移时复用缓存帧并只渲染新暴露条带（旧区域不重算，GPU/CPU/HP
 均支持），缩放时用显示变换复用上一帧直到新图到达；深层缩放在停止交互后自动转 CPU HP
 路径或提示精度受限。预设/书签区域可应用内置著名坐标或保存当前视角；Frame export 可把
 当前最终帧导出为 PNG/BMP；Video export 区域可填写输出路径、编码器与质量并点击
-**Generate video**，进度条与标题栏显示进度，支持取消；导出使用当前动画参数、视口分辨率和
+**Generate video**，进度条与标题栏显示进度，支持取消；导出使用当前动画参数、所选分辨率和
 渲染设置。界面支持中英双语（顶部的 Language / 语言可切自动/English/中文，默认跟随系统）。
-退出时自动保存设置、视图、语言选择与书签，下次启动恢复。预览默认使用 `double-single`
-与渐进细化；架构、精度策略和 RTX 5060 验收记录见 [docs/preview.md](docs/preview.md)。
+退出时自动保存设置、视图、分辨率、侧边栏/语言选择与书签，下次启动恢复。预览默认使用
+`double-single` 与渐进细化；架构、精度策略和 RTX 5060 验收记录见 [docs/preview.md](docs/preview.md)。
 
 ## 从源码安装
 

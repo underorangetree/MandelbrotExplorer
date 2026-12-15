@@ -289,7 +289,7 @@ void apply_bookmark(PreviewController& controller, const PreviewBookmark& bookma
 }
 
 void apply_preview_config(PreviewController& controller, const PreviewConfig& config,
-                          PreviewExportUi& export_ui, bool& show_hud) {
+                          PreviewExportUi& export_ui, bool& show_sidebar) {
     const RenderSettings settings = config.settings;
     controller.apply_settings(settings);
     controller.set_animation(settings.animation, config.animation_duration,
@@ -304,18 +304,18 @@ void apply_preview_config(PreviewController& controller, const PreviewConfig& co
     export_ui.bookmarks = config.bookmarks;
     export_ui.bookmark_index = 0;
     export_ui.language = config.language;
-    show_hud = config.show_hud;
+    show_sidebar = config.show_sidebar;
 }
 
 void collect_preview_config(const PreviewController& controller,
-                            const PreviewExportUi& export_ui, bool show_hud,
+                            const PreviewExportUi& export_ui, bool show_sidebar,
                             PreviewConfig& config) {
     config = PreviewConfig{};
     config.settings = controller.settings();
     config.zoom = controller.zoom();
     config.animation_duration = controller.animation_duration();
     config.animation_fps = controller.animation_fps();
-    config.show_hud = show_hud;
+    config.show_sidebar = show_sidebar;
     config.language = export_ui.language;
     config.export_settings.video_output = export_ui.output_path.data();
     config.export_settings.frame_output = export_ui.frame_output_path.data();
@@ -435,32 +435,7 @@ auto string_combo(const char* label, const std::string& current, const char* con
     return -1;
 }
 
-void wrap_text(const std::string& text, float max_width, std::vector<std::string>& lines) {
-    std::string current;
-    std::size_t start = 0;
-    while (start < text.size()) {
-        std::size_t end = text.find(' ', start);
-        if (end == std::string::npos) {
-            end = text.size();
-        }
-        const std::string word = text.substr(start, end - start);
-        if (!word.empty()) {
-            const std::string candidate = current.empty() ? word : current + " " + word;
-            if (!current.empty() && ImGui::CalcTextSize(candidate.c_str()).x > max_width) {
-                lines.push_back(current);
-                current = word;
-            } else {
-                current = candidate;
-            }
-        }
-        start = end + 1;
-    }
-    if (!current.empty()) {
-        lines.push_back(current);
-    }
-}
-
-void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& export_ui) {
+void draw_panel(PreviewController& controller, bool& show_sidebar, PreviewExportUi& export_ui) {
     constexpr const char* backends[] = {"auto", "cpu", "gpu", "vulkan", "cuda"};
     constexpr const char* precisions[] = {"double-single", "float32", "float64"};
     constexpr const char* palettes[] = {"blackbody", "grayscale", "classic"};
@@ -517,6 +492,18 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
                                               static_cast<int>(std::size(kernels)));
         if (kernel_index >= 0) {
             controller.set_kernel(kernels[kernel_index]);
+        }
+        int resolution_width = controller.viewport_width();
+        int resolution_height = controller.viewport_height();
+        if (ImGui::InputInt(tr(chinese, "Width", "宽度"), &resolution_width, 16, 16)) {
+            if (resolution_width > 0 && resolution_width != controller.viewport_width()) {
+                controller.set_viewport(resolution_width, controller.viewport_height());
+            }
+        }
+        if (ImGui::InputInt(tr(chinese, "Height", "高度"), &resolution_height, 16, 16)) {
+            if (resolution_height > 0 && resolution_height != controller.viewport_height()) {
+                controller.set_viewport(controller.viewport_width(), resolution_height);
+            }
         }
         int max_iterations = controller.settings().max_iterations;
         if (ImGui::SliderInt(tr(chinese, "Max iterations", "最大迭代次数"), &max_iterations,
@@ -777,8 +764,8 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
         } else {
             ImGui::TextDisabled(
                 tr(chinese,
-                   "Exports the current view as a PNG/BMP using the current viewport and settings.",
-                   "按当前视口和设置将当前视角导出为 PNG/BMP。"));
+                   "Exports the current view as a PNG/BMP at the selected resolution.",
+                   "按所选分辨率将当前视角导出为 PNG/BMP。"));
         }
     }
 
@@ -806,8 +793,8 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
         }
         const int export_width = controller.viewport_width() & ~1;
         const int export_height = controller.viewport_height() & ~1;
-        ImGui::Text(tr(chinese, "Resolution: %dx%d (current viewport)",
-                       "分辨率：%dx%d（当前视口）"),
+        ImGui::Text(tr(chinese, "Export resolution: %dx%d (even dimensions)",
+                       "导出分辨率：%dx%d（宽高取偶数）"),
                     export_width, export_height);
         if (ImGui::Button(tr(chinese, "Generate video", "生成视频"))) {
             export_ui.start_error.clear();
@@ -857,8 +844,8 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
         } else {
             ImGui::TextDisabled(
                 tr(chinese,
-                   "Exports the current animation using the current viewport and render settings.",
-                   "使用当前视口与渲染设置导出当前动画。"));
+                   "Exports the current animation at the selected resolution using the render settings.",
+                   "按所选分辨率与渲染设置导出当前动画。"));
         }
     }
 #else
@@ -870,7 +857,7 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
 #endif
 
     ImGui::SeparatorText(tr(chinese, "Overlay", "叠加显示"));
-    ImGui::Checkbox(tr(chinese, "Show HUD (H)", "显示 HUD (H)"), &show_hud);
+    ImGui::Checkbox(tr(chinese, "Show sidebar (H)", "显示侧边栏 (H)"), &show_sidebar);
     const PreviewHud hud = controller.hud();
     ImGui::Text(tr(chinese, "Backend: %s", "后端：%s"), hud.backend_name.c_str());
     if (!hud.device_name.empty()) {
@@ -899,8 +886,57 @@ struct CanvasDragState {
     double accum_y = 0.0;
 };
 
+auto monitor_for_window(GLFWwindow* window) -> GLFWmonitor* {
+    int window_x = 0;
+    int window_y = 0;
+    int window_width = 0;
+    int window_height = 0;
+    glfwGetWindowPos(window, &window_x, &window_y);
+    glfwGetWindowSize(window, &window_width, &window_height);
+    const int center_x = window_x + window_width / 2;
+    const int center_y = window_y + window_height / 2;
+    int monitor_count = 0;
+    if (GLFWmonitor** monitors = glfwGetMonitors(&monitor_count); monitors != nullptr) {
+        for (int index = 0; index < monitor_count; ++index) {
+            int monitor_x = 0;
+            int monitor_y = 0;
+            glfwGetMonitorPos(monitors[index], &monitor_x, &monitor_y);
+            if (const GLFWvidmode* mode = glfwGetVideoMode(monitors[index]);
+                mode != nullptr && center_x >= monitor_x &&
+                center_x < monitor_x + mode->width && center_y >= monitor_y &&
+                center_y < monitor_y + mode->height) {
+                return monitors[index];
+            }
+        }
+    }
+    return glfwGetPrimaryMonitor();
+}
+
+void toggle_fullscreen(GLFWwindow* window, bool& fullscreen, int& windowed_x,
+                       int& windowed_y, int& windowed_width, int& windowed_height) {
+    if (!fullscreen) {
+        GLFWmonitor* const monitor = monitor_for_window(window);
+        if (monitor == nullptr) {
+            return;
+        }
+        const GLFWvidmode* const mode = glfwGetVideoMode(monitor);
+        if (mode == nullptr) {
+            return;
+        }
+        glfwGetWindowPos(window, &windowed_x, &windowed_y);
+        glfwGetWindowSize(window, &windowed_width, &windowed_height);
+        glfwSetWindowMonitor(window, monitor, 0, 0, mode->width, mode->height,
+                             mode->refreshRate);
+        fullscreen = true;
+    } else {
+        glfwSetWindowMonitor(window, nullptr, windowed_x, windowed_y, windowed_width,
+                             windowed_height, 0);
+        fullscreen = false;
+    }
+}
+
 void draw_canvas(PreviewController& controller, TextureState& texture, const ImVec2& position,
-                 const ImVec2& size, bool show_hud, bool chinese, CanvasDragState& drag) {
+                 const ImVec2& size, bool chinese, CanvasDragState& drag) {
     ImGui::SetNextWindowPos(position);
     ImGui::SetNextWindowSize(size);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
@@ -917,10 +953,32 @@ void draw_canvas(PreviewController& controller, TextureState& texture, const ImV
     avail.y = std::max(avail.y, 1.0f);
     ImGui::InvisibleButton("##preview_surface", avail,
                            ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
-    const bool hovered = ImGui::IsItemHovered();
-    const bool active = ImGui::IsItemActive();
+    const bool item_hovered = ImGui::IsItemHovered();
+    const bool item_active = ImGui::IsItemActive();
     ImDrawList* const draw_list = ImGui::GetWindowDrawList();
-    const ImVec2 end(origin.x + avail.x, origin.y + avail.y);
+    const ImGuiIO& io = ImGui::GetIO();
+
+    // Fit the configured render resolution into the canvas with its aspect
+    // ratio preserved (letterboxed when the window aspect differs).
+    const double view_width =
+        static_cast<double>(std::max(1, controller.viewport_width()));
+    const double view_height =
+        static_cast<double>(std::max(1, controller.viewport_height()));
+    const double view_aspect = view_width / view_height;
+    const double avail_aspect =
+        static_cast<double>(avail.x) / static_cast<double>(avail.y);
+    float content_width = avail.x;
+    float content_height = avail.y;
+    if (avail_aspect > view_aspect) {
+        content_width = static_cast<float>(static_cast<double>(avail.y) * view_aspect);
+    } else if (avail_aspect < view_aspect) {
+        content_height = static_cast<float>(static_cast<double>(avail.x) / view_aspect);
+    }
+    const ImVec2 content_origin(origin.x + ((avail.x - content_width) * 0.5f),
+                                origin.y + ((avail.y - content_height) * 0.5f));
+    const ImVec2 content_end(content_origin.x + content_width,
+                             content_origin.y + content_height);
+
     if (texture.texture != 0) {
         const PreviewDisplayTransform transform = controller.display_transform();
         if (transform.valid && transform.scale_x > 0.0 && transform.scale_y > 0.0 &&
@@ -928,12 +986,8 @@ void draw_canvas(PreviewController& controller, TextureState& texture, const ImV
             // Map the cached frame texture into the current view using its
             // pixel-space affine transform; uncovered areas stay dark until
             // the new/incremental frame arrives.
-            const double view_width =
-                static_cast<double>(std::max(1, controller.viewport_width()));
-            const double view_height =
-                static_cast<double>(std::max(1, controller.viewport_height()));
-            const double to_screen_x = static_cast<double>(avail.x) / view_width;
-            const double to_screen_y = static_cast<double>(avail.y) / view_height;
+            const double to_screen_x = static_cast<double>(content_width) / view_width;
+            const double to_screen_y = static_cast<double>(content_height) / view_height;
             const double px0 = (0.0 - transform.offset_x) / transform.scale_x;
             const double py0 = (0.0 - transform.offset_y) / transform.scale_y;
             const double px1 =
@@ -943,28 +997,36 @@ void draw_canvas(PreviewController& controller, TextureState& texture, const ImV
                 (static_cast<double>(transform.frame_height) - transform.offset_y) /
                 transform.scale_y;
             const ImVec2 image_min(
-                origin.x + static_cast<float>(px0 * to_screen_x),
-                origin.y + static_cast<float>(py0 * to_screen_y));
+                content_origin.x + static_cast<float>(px0 * to_screen_x),
+                content_origin.y + static_cast<float>(py0 * to_screen_y));
             const ImVec2 image_max(
-                origin.x + static_cast<float>(px1 * to_screen_x),
-                origin.y + static_cast<float>(py1 * to_screen_y));
-            draw_list->PushClipRect(origin, end, true);
+                content_origin.x + static_cast<float>(px1 * to_screen_x),
+                content_origin.y + static_cast<float>(py1 * to_screen_y));
+            draw_list->PushClipRect(content_origin, content_end, true);
             draw_list->AddImage(
                 ImTextureRef(static_cast<ImTextureID>(texture.texture)), image_min, image_max);
             draw_list->PopClipRect();
         } else {
             draw_list->AddImage(
-                ImTextureRef(static_cast<ImTextureID>(texture.texture)), origin, end);
+                ImTextureRef(static_cast<ImTextureID>(texture.texture)), content_origin,
+                content_end);
         }
     } else {
-        draw_list->AddText(ImVec2(origin.x + 16.0f, origin.y + 16.0f),
-                           IM_COL32(200, 200, 210, 255),
-                           tr(chinese, "Rendering preview...", "正在渲染预览…"));
+        const char* const loading = tr(chinese, "Rendering preview...", "正在渲染预览…");
+        const ImVec2 text_size = ImGui::CalcTextSize(loading);
+        draw_list->AddText(
+            ImVec2(content_origin.x + ((content_width - text_size.x) * 0.5f),
+                   content_origin.y + ((content_height - text_size.y) * 0.5f)),
+            IM_COL32(200, 200, 210, 255), loading);
     }
 
-    const float scale_x = static_cast<float>(controller.viewport_width()) / avail.x;
-    const float scale_y = static_cast<float>(controller.viewport_height()) / avail.y;
-    const ImGuiIO& io = ImGui::GetIO();
+    const bool inside_content =
+        io.MousePos.x >= content_origin.x && io.MousePos.x <= content_end.x &&
+        io.MousePos.y >= content_origin.y && io.MousePos.y <= content_end.y;
+    const bool hovered = item_hovered && inside_content;
+    const bool active = item_active && (drag.active || inside_content);
+    const float scale_x = static_cast<float>(view_width) / content_width;
+    const float scale_y = static_cast<float>(view_height) / content_height;
     if (active) {
         if (!drag.active) {
             drag.active = true;
@@ -997,61 +1059,14 @@ void draw_canvas(PreviewController& controller, TextureState& texture, const ImV
     }
     if (hovered && io.MouseWheel != 0.0f) {
         const double factor = std::pow(1.25, static_cast<double>(io.MouseWheel));
-        const double local_x = static_cast<double>(io.MousePos.x - origin.x) * scale_x;
-        const double local_y = static_cast<double>(io.MousePos.y - origin.y) * scale_y;
+        const double local_x =
+            static_cast<double>(io.MousePos.x - content_origin.x) * scale_x;
+        const double local_y =
+            static_cast<double>(io.MousePos.y - content_origin.y) * scale_y;
         controller.zoom_at(local_x, local_y, factor);
     }
     if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         controller.reset_view();
-    }
-
-    if (show_hud) {
-        const PreviewHud hud = controller.hud();
-        std::string backend = hud.backend_name;
-        if (!hud.device_name.empty()) {
-            backend += " (" + hud.device_name + ")";
-        }
-        const std::string line1 =
-            chinese ? std::format("帧率 {:.1f}   单帧 {:.2f} 毫秒   草稿 {:.2f} 毫秒",
-                                  hud.fps, hud.frame_ms, hud.draft_ms)
-                    : std::format("FPS {:.1f}   frame {:.2f} ms   draft {:.2f} ms",
-                                  hud.fps, hud.frame_ms, hud.draft_ms);
-        const std::string line2 =
-            chinese ? std::format("阶段 {}/{}   {}   缩放 {:.6g}", hud.stage_index + 1,
-                                  hud.stage_count, backend, controller.zoom())
-                    : std::format("stage {}/{}   {}   zoom {:.6g}", hud.stage_index + 1,
-                                  hud.stage_count, backend, controller.zoom());
-        std::vector<std::string> lines = {line1, line2};
-        if (!hud.status.empty()) {
-            const std::string status = localize_status_text(hud.status, chinese);
-            wrap_text(status, std::max(120.0f, std::min(avail.x - 40.0f, 520.0f)), lines);
-        }
-        if (hud.precision_limited) {
-            lines.emplace_back(
-                tr(chinese, "Precision limited: settle renders on CPU HP when available",
-                   "精度受限：停止交互后尝试 CPU HP 细化"));
-        }
-        float max_width = 0.0f;
-        for (const std::string& line : lines) {
-            max_width = std::max(max_width, ImGui::CalcTextSize(line.c_str()).x);
-        }
-        const float line_height = ImGui::GetFontSize() + 3.0f;
-        const float padding = 8.0f;
-        const ImVec2 hud_start(origin.x + 12.0f, origin.y + 12.0f);
-        draw_list->AddRectFilled(ImVec2(hud_start.x - padding, hud_start.y - padding),
-                                 ImVec2(hud_start.x + max_width + padding,
-                                        hud_start.y + line_height * static_cast<float>(lines.size()) +
-                                            padding),
-                                 IM_COL32(0, 0, 0, 165), 5.0f);
-        float y = hud_start.y;
-        for (std::size_t index = 0; index < lines.size(); ++index) {
-            const ImU32 color =
-                (hud.precision_limited && index == lines.size() - 1)
-                    ? IM_COL32(255, 205, 70, 255)
-                    : IM_COL32(232, 232, 238, 255);
-            draw_list->AddText(ImVec2(hud_start.x, y), color, lines[index].c_str());
-            y += line_height;
-        }
     }
     ImGui::End();
     ImGui::PopStyleColor();
@@ -1152,22 +1167,34 @@ auto run_gui() -> int {
     PreviewController controller;
     TextureState texture;
     PreviewExportUi export_ui;
-    bool show_hud = true;
+    bool show_sidebar = true;
     CanvasDragState drag;
     const std::string config_path = default_preview_config_path();
+    bool config_loaded = false;
     {
         std::error_code exists_error;
         if (std::filesystem::exists(config_path, exists_error)) {
             PreviewConfig config;
             std::string config_error;
             if (load_preview_config(config_path, config, config_error)) {
-                apply_preview_config(controller, config, export_ui, show_hud);
+                apply_preview_config(controller, config, export_ui, show_sidebar);
+                config_loaded = true;
             } else {
                 std::fprintf(stderr, "Could not load preview config %s: %s\n",
                              config_path.c_str(), config_error.c_str());
             }
         }
     }
+    if (!config_loaded) {
+        controller.request_final();
+    }
+    bool fullscreen = false;
+    int windowed_x = 0;
+    int windowed_y = 0;
+    int windowed_width = 1280;
+    int windowed_height = 800;
+    glfwGetWindowPos(window, &windowed_x, &windowed_y);
+    glfwGetWindowSize(window, &windowed_width, &windowed_height);
     std::string last_window_title;
     double last_time = glfwGetTime();
 
@@ -1190,12 +1217,10 @@ auto run_gui() -> int {
         ImGui::NewFrame();
 
         const ImVec2 display = io.DisplaySize;
-        const float panel_width =
-            std::clamp(display.x * 0.31f, 320.0f, 420.0f);
-        const float canvas_width = std::max(1.0f, display.x - panel_width);
+        const float sidebar_width =
+            show_sidebar ? std::clamp(display.x * 0.31f, 320.0f, 420.0f) : 0.0f;
+        const float canvas_width = std::max(1.0f, display.x - sidebar_width);
         const float canvas_height = std::max(1.0f, display.y);
-        controller.set_viewport(static_cast<int>(canvas_width),
-                                static_cast<int>(canvas_height));
         controller.tick(delta);
         const bool chinese_before_panel = effective_chinese(export_ui.language);
         if (export_ui.pending_frame_export &&
@@ -1235,6 +1260,10 @@ auto run_gui() -> int {
                 }
             }
         }
+        if (ImGui::IsKeyPressed(ImGuiKey_F11, false)) {
+            toggle_fullscreen(window, fullscreen, windowed_x, windowed_y, windowed_width,
+                              windowed_height);
+        }
         if (!io.WantTextInput) {
             if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
                 controller.toggle_play();
@@ -1249,24 +1278,27 @@ auto run_gui() -> int {
                 controller.reset_view();
             }
             if (ImGui::IsKeyPressed(ImGuiKey_H, false)) {
-                show_hud = !show_hud;
+                show_sidebar = !show_sidebar;
             }
         }
 
-        ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
-        ImGui::SetNextWindowSize(ImVec2(panel_width, display.y));
-        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.075f, 0.08f, 0.095f, 1.0f));
-        constexpr ImGuiWindowFlags panel_flags =
-            ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-            ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
-        ImGui::Begin("##preview_panel", nullptr, panel_flags);
-        draw_panel(controller, show_hud, export_ui);
-        ImGui::End();
-        ImGui::PopStyleColor();
+        if (show_sidebar) {
+            ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+            ImGui::SetNextWindowSize(ImVec2(sidebar_width, display.y));
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.075f, 0.08f, 0.095f, 1.0f));
+            constexpr ImGuiWindowFlags panel_flags =
+                ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
+                ImGuiWindowFlags_NoSavedSettings;
+            ImGui::Begin("##preview_panel", nullptr, panel_flags);
+            draw_panel(controller, show_sidebar, export_ui);
+            ImGui::End();
+            ImGui::PopStyleColor();
+        }
 
         const bool chinese = effective_chinese(export_ui.language);
-        draw_canvas(controller, texture, ImVec2(panel_width, 0.0f),
-                    ImVec2(canvas_width, canvas_height), show_hud, chinese, drag);
+        draw_canvas(controller, texture, ImVec2(sidebar_width, 0.0f),
+                    ImVec2(canvas_width, canvas_height), chinese, drag);
 
         std::string window_title =
             tr(chinese, "Mandelbrot Explorer Preview", "Mandelbrot Explorer 预览");
@@ -1308,7 +1340,7 @@ auto run_gui() -> int {
     controller.stop();
     {
         PreviewConfig saved_config;
-        collect_preview_config(controller, export_ui, show_hud, saved_config);
+        collect_preview_config(controller, export_ui, show_sidebar, saved_config);
         std::string save_error;
         if (!save_preview_config(config_path, saved_config, save_error)) {
             std::fprintf(stderr, "Could not save preview config %s: %s\n",

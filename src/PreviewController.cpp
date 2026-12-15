@@ -27,11 +27,11 @@ auto clamp_zoom(double zoom) -> double {
 } // namespace
 
 PreviewController::PreviewController() {
-    settings_.width = 960;
-    settings_.height = 540;
-    // Double-single gives GPU realtime frames at nearly float64 accuracy for
-    // moderate depths and falls back to CPU float64 when no GPU is available;
-    // deeper views settle on the CPU high-precision path.
+    // Render settings keep their shared 1920x1080 default; the canvas scales
+    // the rendered frame to the available window area. Double-single gives GPU
+    // realtime frames at nearly float64 accuracy for moderate depths and falls
+    // back to CPU float64 when no GPU is available; deeper views settle on the
+    // CPU high-precision path.
     settings_.precision = "double-single";
     zoom_ = settings_.animation.start_zoom;
 }

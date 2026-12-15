@@ -333,7 +333,13 @@ auto load_preview_config(const std::string& path, PreviewConfig& config,
         !read_double("current_zoom", loaded.zoom) ||
         !read_double("animation_duration", loaded.animation_duration) ||
         !read_double("animation_fps", loaded.animation_fps) ||
-        !read_bool("show_hud", loaded.show_hud)) {
+        !read_bool("show_sidebar", loaded.show_sidebar)) {
+        return false;
+    }
+    // Older configs used show_hud for the former top-left HUD toggle; keep
+    // reading it as the sidebar visibility flag.
+    if (values.find("show_sidebar") == values.end() &&
+        !read_bool("show_hud", loaded.show_sidebar)) {
         return false;
     }
     read_string("language", loaded.language);
@@ -454,7 +460,7 @@ auto save_preview_config(const std::string& path, const PreviewConfig& config,
     write_double("current_zoom", config.zoom);
     write_double("animation_duration", config.animation_duration);
     write_double("animation_fps", config.animation_fps);
-    write_bool("show_hud", config.show_hud);
+    write_bool("show_sidebar", config.show_sidebar);
     write_string("language", config.language);
     write_string("export_video_output", config.export_settings.video_output);
     write_string("export_frame_output", config.export_settings.frame_output);

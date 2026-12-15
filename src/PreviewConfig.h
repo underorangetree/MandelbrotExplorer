@@ -29,7 +29,7 @@ struct PreviewConfig {
     double zoom = mandelbrot::animation_start_zoom;
     double animation_duration = 10.0;
     double animation_fps = 60.0;
-    bool show_hud = true;
+    bool show_sidebar = true;
     // UI language: "auto" (follow the system locale), "en" or "zh".
     std::string language = "auto";
     PreviewExportSettings export_settings;

@@ -110,6 +110,12 @@
   Windows `glfw3.dll`；`tools/package_linux_app.sh` 处理 `MandelbrotExplorerPreview` 及其
   依赖；三平台应用包新增 `docs/preview.md` 与 `MandelbrotExplorerPreview --selftest` 冒烟；
   平台 workflow 增加 `workflow_dispatch` 便于手动触发验证（wheel job 保持 GUI-free）。
+- 预览界面调整：移除画布左上角 HUD 小字叠加；Overlay/叠加显示 区域改为 **Show sidebar
+  (H)/显示侧边栏 (H)**（H 显示/隐藏整个侧边栏，性能与状态信息保留在侧边栏底部；旧配置
+  `show_hud` 兼容读取为 `show_sidebar`）。渲染分辨率可在左侧面板修改宽度/高度，默认
+  `1920x1080`，预览按配置分辨率渲染并按宽高比居中显示到画布（留黑边），单帧与视频导出共用
+  该分辨率（视频取偶数宽高）；`F11` 切换全屏并恢复原窗口位置/大小。`preview_tests` 增加
+  默认 1920x1080 分辨率与旧侧边栏配置兼容测试。
 - 预览窗口新增中英双语界面：顶部 **Language / 语言** 支持“自动（跟随系统）/English/中文”，
   面板标签/按钮/提示、HUD、常见状态与导出/图片错误信息均有中英文；选择保存到配置
   `language=auto|en|zh`（默认 `auto`，缺失字段兼容）。自动加载系统 CJK 字体（Windows

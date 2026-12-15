@@ -44,36 +44,41 @@ vcpkg 动态 `glfw3.dll` 并随应用包复制；应用包还会在临时目录�
 - **CPU 动画预览**：`Space` 播放/暂停，左右方向键逐帧，时间轴可拖动跳转；左侧面板可改
   起始/结束缩放、时长与 FPS。**Set current as end** 将当前视角（中心与缩放）设为动画终点，
   当前画面保持不变。
-- **HUD**：`H` 开关；显示 FPS、最近一帧/草稿耗时、阶段进度、后端与设备、缩放与状态；
-  精度受限时以黄色文字警告，左侧面板同时显示状态文本与丢弃帧数。
+- **侧边栏与全屏**：不再在画布左上角绘制 HUD 小字；`H`（或 Overlay/叠加显示 区域的
+  **Show sidebar**）显示/隐藏整个左侧边栏。FPS、最近一帧/草稿耗时、阶段、后端与设备、状态与
+  精度警告显示在侧边栏底部。`F11` 切换全屏（记录并恢复窗口位置/大小）。
+- **分辨率**：渲染区域可修改宽度与高度（默认 `1920x1080`），预览帧按该分辨率渲染并按宽高比
+  居中缩放显示到画布（窗口比例不同时留黑边）；单帧与视频导出使用同一分辨率（视频编码要求
+  宽高取偶数，向下取偶）。分辨率、窗口尺寸/位置等退出时随配置保存。
 - **即时调整**：左侧面板可切换后端（`auto|cpu|gpu|vulkan|cuda`）、精度
   （`double-single|float32|float64`，预览默认 `double-single`）、调色板、CPU 内核、
-  max iterations、线程数、多参考 rebasing、强制 GPU BLA，以及重试已失败的 GPU 后端。
+  宽度/高度、max iterations、线程数、多参考 rebasing、强制 GPU BLA，以及重试已失败的 GPU 后端。
 - **预设与书签**：Presets & bookmarks 区域可从内置著名坐标（Seahorse Valley、1e6/1e12
   深缩放、Misiurewicz 1e35、Elephant Valley、Triple Spiral、Scepter Valley 等）选择并
   **Apply preset**；输入名称后 **Save bookmark** 保存当前视角（含完整高精度中心文本），
   可 **Go to bookmark** / **Delete bookmark**。退出时自动保存上次渲染/动画/导出设置、当前
-  视图、HUD 开关与书签；下次启动自动加载。
+  视图、侧边栏开关与书签；下次启动自动加载。
 - **生成单帧图片**：Frame export 区域填写输出路径（默认 `mandelbrot_preview.png`），点击
-  **Export current frame** 等待当前视角最终帧渲染完成后写出；按扩展名选择格式：`.png`
-  默认（内置无依赖 PNG 编码器，使用 stored deflate，不需要 OpenCV）或 `.bmp`（24 位）。
+  **Export current frame** 等待当前视角最终帧渲染完成后按所选分辨率写出；按扩展名选择格式：
+  `.png` 默认（内置无依赖 PNG 编码器，使用 stored deflate，不需要 OpenCV）或 `.bmp`（24 位）。
   导出期间按钮禁用，若视角改变则取消本次导出。
 - **生成视频**：Video export 区域填写输出路径、选择编码器（默认 `mandelbrot_preview.mp4` /
   `mp4v`）与质量（默认使用编码器默认质量，或取消勾选后设置 0–100）；点击
-  **Generate video** 使用当前动画参数（中心、起止缩放、时长、FPS）、当前视口分辨率与渲染
+  **Generate video** 使用当前动画参数（中心、起止缩放、时长、FPS）、所选分辨率与渲染
   设置导出；进度条显示帧数、渲染 FPS、已用时间/预计剩余时间，可 **Cancel export**，窗口
   标题栏同步显示导出百分比。导出在后台线程运行，先写同目录临时文件，成功后才替换目标文件，
   失败/取消不会留下半成品。
 - **中英双语界面**：面板顶部的 **Language / 语言** 可在“自动（跟随系统）/English/中文”间
   切换；默认自动识别系统语言（中文系统显示中文，其它显示英文），切换立即生效并随配置持久化。
-  界面标签、按钮、提示、HUD、常见状态/错误信息均有中英文；会优先加载系统 CJK 字体
+  界面标签、按钮、提示、侧边栏状态、常见状态/错误信息均有中英文；会优先加载系统 CJK 字体
   （Windows 微软雅黑/黑体/宋体，macOS PingFang/Heiti，Linux Noto CJK/文泉驿/DejaVu 回退），
   中文界面建议安装任一 CJK 字体，未找到时回退 ImGui 默认字体。
 - **窗口与配置**：Windows 启用 Per-Monitor V2 DPI 感知，ImGui 按内容缩放调整字体/间距，
-  窗口带程序生成的图标。配置保存在平台默认路径（Windows `%APPDATA%\MandelbrotExplorer\preview.ini`，
+  窗口带程序生成的图标，`F11` 切换全屏。配置保存在平台默认路径（Windows `%APPDATA%\MandelbrotExplorer\preview.ini`，
   Linux `$XDG_CONFIG_HOME/mandelbrot-explorer/preview.ini` 或 `~/.config/...`，macOS
   `~/Library/Application Support/MandelbrotExplorer/preview.ini`）；可用环境变量
-  `MB_PREVIEW_CONFIG` 指定其它路径。配置包含上次的语言选择。
+  `MB_PREVIEW_CONFIG` 指定其它路径。配置包含分辨率、侧边栏开关与语言选择；旧配置的
+  `show_hud` 字段会兼容读取为侧边栏开关。
 
 ## 渲染流程与精度策略
 
@@ -93,16 +98,16 @@ UI 线程只负责 GLFW/ImGui 输入、OpenGL 纹理上传与显示；渲染工�
   后同一视角的最终请求直接发布缓存，`rendered_pixels == 0`。预览测试验证重叠区逐像素
   一致、深层 HP 平移条带与重新完整渲染逐像素一致。
 - **缩放占位与显示变换**：`PreviewDisplayTransform` 把当前视口像素仿射映射到上一帧纹理
-  像素；平移/缩放/改窗口尺寸时 UI 立即变换旧图（未覆盖区域保持背景色），新帧到达后重置。
-  深层缩放时不再用交互式直接草稿（块状）覆盖旧清晰帧，而是保留缩放后的旧帧直到停止交互后
-  CPU HP 细化帧到达。
+  像素；平移/缩放/改窗口尺寸时 UI 立即变换旧图（按配置分辨率保持宽高比居中显示，未覆盖区域
+  保持背景色），新帧到达后重置。深层缩放时不再用交互式直接草稿（块状）覆盖旧清晰帧，而是
+  保留缩放后的旧帧直到停止交互后 CPU HP 细化帧到达。
 - **深度/精度判定**（`compute_view_precision`）：按实际坐标数组计算相邻像素的 double/float
   ULP 间距。`float64` 低于 `perturbation_threshold_ulps`（默认 4）、`float32` 低于阈值
   或小于 2 ULP、`double-single` 低于 256 个 double ULP 时视为需要高精度深路径：
   - 非交互请求且 HP 已构建：计算/复用主参考 + 4 辅参考高精度轨道（按最深缩放选择位数，
     `orbit_max_zoom` 使动画播放期间轨道只构建一次），CPU 渐进帧使用 BLA/SA 与多参考
     glitch/提前逃逸回退；状态显示 `CPU HP/BLA+SA` 或 `CPU HP perturbation`。
-  - HP 未构建或不可用：继续直接渲染但在 HUD/状态标记 `precision limited`。
+  - HP 未构建或不可用：继续直接渲染但在侧边栏状态标记 `precision limited`。
   - 预览中勾选 **Force GPU BLA** 且参考轨道/BLA 可用时，会强制走 GPU BLA/SA；失败时禁用
     GPU 扰动并回退 CPU BLA，同时提示原因。
   - GPU 后端在直接渲染或扰动失败后会被禁用并回退 CPU，点击 **Retry GPU backend** 重新尝试。
@@ -120,8 +125,8 @@ UI 线程只负责 GLFW/ImGui 输入、OpenGL 纹理上传与显示；渲染工�
   BMP），预览核心与 headless 构建同样可用。
 - `src/PreviewVideoExport.{h,cpp}`：OpenCV 视频导出 worker（`-DMANDELBROT_EXPLORER_WITH_VIDEO=ON`
   时构建），支持 HP/BLA/SA、GPU/CPU 后端、编码器质量、进度、取消与原子替换输出文件。
-- `src/PreviewApp.cpp`：GLFW/ImGui/OpenGL 前端、预设/书签/导出 UI、DPI/图标/标题栏进度与
-  `--selftest`。
+- `src/PreviewApp.cpp`：GLFW/ImGui/OpenGL 前端、预设/书签/导出 UI、DPI/图标/标题栏进度、
+  侧边栏开关（H）、全屏（F11）、分辨率输入与 `--selftest`。
 - `src/PreviewSelftest.{h,cpp}`：headless 冒烟测试，覆盖 CPU 渐进、交互、动画、调色板、
   GPU/回退、深层精度路径、预设、PNG 导出与配置往返。
 - `tests/preview_tests.cpp`（ctest `preview`）：覆盖渐进阶段、取消/最新帧优先、增量平移
@@ -140,15 +145,17 @@ RTX 5060 Laptop（Windows，CUDA + HP 构建，MPFR/GMP 已启用）窗口：
 
 - 默认 `double-single` + `auto`（CUDA）在 zoom 0.8 为 `GPU realtime`，vsync 约 120 FPS，
   帧耗时约 2.4–2.7 ms；
-- 动画播放（`Space`）推进时间轴与缩放，HUD 显示 `stage 1/1`、`cuda` 设备与约 2.4 ms；
-- 慢速拖动平移时中心坐标连续更新，重叠区域复用旧帧、仅渲染新条带；松开后 HUD 状态为
+- 动画播放（`Space`）推进时间轴与缩放，侧边栏显示 `stage 1/1`、`cuda` 设备与约 2.4 ms；
+- 慢速拖动平移时中心坐标连续更新，重叠区域复用旧帧、仅渲染新条带；松开后侧边栏状态为
   `cached frame`，帧耗时降到约 1.8 ms；
 - 滚轮缩放以光标为中心，旧帧经显示变换缩放/定位，新帧到达后替换；深缩放（`float64`）
   停止交互后自动切到 `CPU HP/BLA+SA` 并细化为清晰图像。
 
 ## 验收清单（GUI 完善项）
 
-- [ ] 启动后窗口图标、DPI 缩放正常；关闭再启动能恢复上次设置/视图/HUD 与书签。
+- [ ] 启动后窗口图标、DPI 缩放正常；关闭再启动能恢复上次设置/视图/分辨率/侧边栏与书签。
+- [ ] 宽度/高度默认 1920×1080 且可修改；窗口与分辨率比例不同时画面按宽高比居中留黑边；
+      H 显示/隐藏侧边栏且画布无左上角小字；F11 切换全屏并可恢复窗口。
 - [ ] 内置预设可切换视角；保存/跳转/删除书签后重启仍保留。
 - [ ] **Export current frame** 在最终帧到达后写出 `.png`/`.bmp`，图片内容与当前预览一致。
 - [ ] 视频导出可选择默认/自定义质量，标题栏显示进度；取消或失败不留下输出/临时文件；
