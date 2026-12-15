@@ -117,6 +117,8 @@
   `sanitize/coverage/lavapipe/package/wheel` 后缀）。`CMakePresets.json` 预设名与
   `binaryDir` 同步改为包含模块/`-base` 的新名称；CI workflow、manylinux 脚本、README 与
   docs 路径全部更新；根目录不再保留 `build-*` 目录（`.gitignore` 移除 `build-*/`）。
+- 预览 `Max iterations / 最大迭代次数` 改为可直接输入数字的数值输入框（点击全选后输入，
+  输入即应用，范围 1–1,000,000），不再只能拖动滑块或 Ctrl+点击修改。
 - 预览侧边栏改为覆盖在完整窗口画布左侧，不再占用布局宽度：按 `H` 显示/隐藏侧边栏不会改变
   预览渲染分辨率、画面大小、位置或中心，侧边栏区域内的鼠标拖动/滚轮/双击不会透传到画布。
   侧边栏宽度可通过拖动其右边缘拖拽条调整（只能拖动修改，无宽度输入框；悬停显示水平调整

@@ -550,8 +550,8 @@ void draw_panel(PreviewController& controller, bool& show_sidebar, PreviewExport
             controller.set_kernel(kernels[kernel_index]);
         }
         int max_iterations = controller.settings().max_iterations;
-        if (ImGui::SliderInt(tr(chinese, "Max iterations", "最大迭代次数"), &max_iterations,
-                             16, 100000, "%d", ImGuiSliderFlags_Logarithmic)) {
+        if (ImGui::InputInt(tr(chinese, "Max iterations", "最大迭代次数"), &max_iterations,
+                            0, 0)) {
             controller.set_max_iterations(max_iterations);
         }
         int threads = controller.settings().threads;

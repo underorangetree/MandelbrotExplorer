@@ -60,7 +60,8 @@ vcpkg 动态 `glfw3.dll` 并随应用包复制；应用包还会在临时目录�
   窗口尺寸/位置等退出时随配置保存。
 - **即时调整**：左侧面板可切换后端（`auto|cpu|gpu|vulkan|cuda`）、精度
   （`double-single|float32|float64`，预览默认 `double-single`）、调色板、CPU 内核、
-  max iterations、线程数、多参考 rebasing、强制 GPU BLA，以及重试已失败的 GPU 后端。
+  max iterations（数值输入框，点击后可直接输入数字，输入即应用，范围 1–1,000,000）、
+  线程数、多参考 rebasing、强制 GPU BLA，以及重试已失败的 GPU 后端。
 - **中文输入法**：Windows 下无输入框焦点时临时解除窗口 IME 关联，所以中文输入法开启时
   `H`/`R`/`Space`/方向键等单键快捷键不会被当作输入；点击 ImGui 文本框时恢复原 IME 上下文
   以正常输入中文，失去焦点后再次解除关联。

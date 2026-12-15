@@ -27,8 +27,11 @@ auto file_size(const std::string& path) -> long {
 
 auto main() -> int {
     RenderSettings settings;
-    settings.width = 64;
-    settings.height = 36;
+    // Keep both dimensions >= 64 and square: the Windows Media Foundation
+    // backend can open a writer for smaller dimensions but then emit a 0-byte
+    // file when the encoder rejects the frame size.
+    settings.width = 128;
+    settings.height = 128;
     settings.max_iterations = 32;
     settings.threads = 1;
     settings.backend = "cpu";
@@ -106,7 +109,7 @@ auto main() -> int {
     std::remove(cancel_part.c_str());
     RenderSettings long_settings = settings;
     long_settings.width = 128;
-    long_settings.height = 72;
+    long_settings.height = 128;
     long_settings.max_iterations = 128;
     if (!exporter.start(long_settings, 60.0, 60.0, cancel_path, "mp4v", -1, error)) {
         std::fprintf(stderr, "could not start cancel export: %s\n", error.c_str());
