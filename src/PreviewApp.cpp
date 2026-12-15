@@ -1029,7 +1029,8 @@ void toggle_fullscreen(GLFWwindow* window, bool& fullscreen, int& windowed_x,
 }
 
 void draw_canvas(PreviewController& controller, TextureState& texture, const ImVec2& position,
-                 const ImVec2& size, bool chinese, CanvasDragState& drag) {
+                 const ImVec2& size, bool chinese, CanvasDragState& drag,
+                 float sidebar_overlay_width) {
     ImGui::SetNextWindowPos(position);
     ImGui::SetNextWindowSize(size);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
@@ -1116,8 +1117,13 @@ void draw_canvas(PreviewController& controller, TextureState& texture, const ImV
     const bool inside_content =
         io.MousePos.x >= content_origin.x && io.MousePos.x <= content_end.x &&
         io.MousePos.y >= content_origin.y && io.MousePos.y <= content_end.y;
-    const bool hovered = item_hovered && inside_content;
-    const bool active = item_active && (drag.active || inside_content);
+    const bool mouse_over_sidebar =
+        sidebar_overlay_width > 0.0f && io.MousePos.x >= origin.x &&
+        io.MousePos.x < origin.x + sidebar_overlay_width && io.MousePos.y >= origin.y &&
+        io.MousePos.y <= origin.y + size.y;
+    const bool hovered = item_hovered && inside_content && !mouse_over_sidebar;
+    const bool active =
+        item_active && (drag.active || (inside_content && !mouse_over_sidebar));
     const float scale_x = static_cast<float>(view_width) / content_width;
     const float scale_y = static_cast<float>(view_height) / content_height;
     if (active) {
@@ -1311,9 +1317,9 @@ auto run_gui() -> int {
 #endif
 
         const ImVec2 display = io.DisplaySize;
-        const float sidebar_width =
-            show_sidebar ? std::clamp(display.x * 0.31f, 320.0f, 420.0f) : 0.0f;
-        const float canvas_width = std::max(1.0f, display.x - sidebar_width);
+        // The preview always renders for the full window so showing/hiding the
+        // overlaid sidebar never changes the image resolution or scale.
+        const float canvas_width = std::max(1.0f, display.x);
         const float canvas_height = std::max(1.0f, display.y);
         controller.set_viewport(static_cast<int>(canvas_width),
                                 static_cast<int>(canvas_height));
@@ -1346,6 +1352,14 @@ auto run_gui() -> int {
             }
         }
 
+        const bool chinese = effective_chinese(export_ui.language);
+        const float sidebar_width =
+            show_sidebar ? std::clamp(display.x * 0.31f, 320.0f, 420.0f) : 0.0f;
+        draw_canvas(controller, texture, ImVec2(0.0f, 0.0f),
+                    ImVec2(canvas_width, canvas_height), chinese, drag, sidebar_width);
+
+        // The sidebar overlays the left side of the full-window canvas, so
+        // toggling it never moves or rescales the image.
         if (show_sidebar) {
             ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
             ImGui::SetNextWindowSize(ImVec2(sidebar_width, display.y));
@@ -1359,10 +1373,6 @@ auto run_gui() -> int {
             ImGui::End();
             ImGui::PopStyleColor();
         }
-
-        const bool chinese = effective_chinese(export_ui.language);
-        draw_canvas(controller, texture, ImVec2(sidebar_width, 0.0f),
-                    ImVec2(canvas_width, canvas_height), chinese, drag);
 
         std::string window_title =
             tr(chinese, "Mandelbrot Explorer Preview", "Mandelbrot Explorer 预览");

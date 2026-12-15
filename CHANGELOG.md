@@ -117,6 +117,8 @@
   `sanitize/coverage/lavapipe/package/wheel` 后缀）。`CMakePresets.json` 预设名与
   `binaryDir` 同步改为包含模块/`-base` 的新名称；CI workflow、manylinux 脚本、README 与
   docs 路径全部更新；根目录不再保留 `build-*` 目录（`.gitignore` 移除 `build-*/`）。
+- 预览侧边栏改为覆盖在完整窗口画布左侧，不再占用布局宽度：按 `H` 显示/隐藏侧边栏不会改变
+  预览渲染分辨率、画面大小、位置或中心，侧边栏区域内的鼠标拖动/滚轮/双击不会透传到画布。
 - 预览中文输入法兼容：Windows 上无文本输入焦点时临时解除窗口 IME 关联，使 `H` 等单键快捷键
   在中英文输入法开启时仍正常触发；点击 ImGui 输入框（`io.WantTextInput`）时恢复原 IME
   上下文以正常输入中文，退出时恢复（`imm32` 链接）。
