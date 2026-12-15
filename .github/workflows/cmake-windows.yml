@@ -126,11 +126,11 @@ jobs:
         $savedPath = $env:PATH
         $vcpkgBin = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed\x64-windows\bin"
         $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -and $_ -ne $env:OPENCV_BIN -and $_ -ne $vcpkgBin }) -join ';'
-        & "$stage\bin\MandelbrotExplorer.exe" --version
+        & "$stage\bin\MandelbrotExplorerCLI.exe" --version
         if ($LASTEXITCODE -ne 0) { throw "packaged executable failed to start" }
-        & "$stage\bin\MandelbrotExplorer.exe" -s 64x64 --maxiter 8 --fps 2 --duration 1 -o "$env:TEMP\package_test.mp4"
+        & "$stage\bin\MandelbrotExplorerCLI.exe" -s 64x64 --maxiter 8 --fps 2 --duration 1 -o "$env:TEMP\package_test.mp4"
         if ($LASTEXITCODE -ne 0) { throw "packaged executable failed to render" }
-        $preview = (Resolve-Path "$stage\bin\MandelbrotExplorerPreview.exe").Path
+        $preview = (Resolve-Path "$stage\bin\MandelbrotExplorer.exe").Path
         New-Item -ItemType Directory "dist\smoke" -Force | Out-Null
         Push-Location "dist\smoke"
         try {

@@ -54,8 +54,8 @@ try {
     $installed = $true
 
     foreach ($required in @(
+        "bin\MandelbrotExplorerCLI.exe",
         "bin\MandelbrotExplorer.exe",
-        "bin\MandelbrotExplorerPreview.exe",
         "docs\preview.md",
         "Uninstall.exe"
     )) {
@@ -63,7 +63,7 @@ try {
             throw "Installed tree is missing: $required"
         }
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $startMenuDir "Mandelbrot Explorer Preview.lnk"))) {
+    if (-not (Test-Path -LiteralPath (Join-Path $startMenuDir "Mandelbrot Explorer.lnk"))) {
         throw "Start Menu shortcut was not created: $startMenuDir"
     }
     if (-not (Test-Path -LiteralPath $uninstallKey)) {
@@ -72,13 +72,13 @@ try {
 
     Push-Location $runDir
     try {
-        & (Join-Path $installFull "bin\MandelbrotExplorer.exe") --version
+        & (Join-Path $installFull "bin\MandelbrotExplorerCLI.exe") --version
         if ($LASTEXITCODE -ne 0) {
             throw "Installed CLI failed: exit $LASTEXITCODE"
         }
-        & (Join-Path $installFull "bin\MandelbrotExplorerPreview.exe") --selftest
+        & (Join-Path $installFull "bin\MandelbrotExplorer.exe") --selftest
         if ($LASTEXITCODE -ne 0) {
-            throw "Installed preview selftest failed: exit $LASTEXITCODE"
+            throw "Installed GUI selftest failed: exit $LASTEXITCODE"
         }
     } finally {
         Pop-Location

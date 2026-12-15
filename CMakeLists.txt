@@ -19,7 +19,7 @@ option(MANDELBROT_EXPLORER_WITH_VIDEO "Build the OpenCV-based video API and the 
 option(MANDELBROT_EXPLORER_WITH_GPU "Build the optional Vulkan compute backend" OFF)
 option(MANDELBROT_EXPLORER_WITH_CUDA "Build the optional CUDA compute backend" OFF)
 option(MANDELBROT_EXPLORER_WITH_HP "Build high-precision center/reference orbit support (Boost.Multiprecision mpfr_float + MPFR/GMP)" OFF)
-option(MANDELBROT_EXPLORER_WITH_GUI "Build the optional GLFW + Dear ImGui preview window (MandelbrotExplorerPreview)" OFF)
+option(MANDELBROT_EXPLORER_WITH_GUI "Build the optional GLFW + Dear ImGui GUI preview window (MandelbrotExplorer)" OFF)
 
 if(MANDELBROT_EXPLORER_WITH_VIDEO)
     find_package(OpenCV REQUIRED COMPONENTS core videoio)
@@ -354,25 +354,25 @@ if(MANDELBROT_EXPLORER_WITH_VIDEO)
     install(FILES include/mandelbrot_explorer/video.h
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mandelbrot_explorer)
 
-    add_executable(${PROJECT_NAME} src/main.cpp)
-    target_link_libraries(${PROJECT_NAME} PRIVATE mandelbrot_explorer_core ${OpenCV_LIBS})
+    add_executable(MandelbrotExplorerCLI src/main.cpp)
+    target_link_libraries(MandelbrotExplorerCLI PRIVATE mandelbrot_explorer_core ${OpenCV_LIBS})
     if(MANDELBROT_EXPLORER_WITH_GPU)
-        target_link_libraries(${PROJECT_NAME} PRIVATE mandelbrot_explorer_gpu)
-        target_compile_definitions(${PROJECT_NAME} PRIVATE MANDELBROT_EXPLORER_WITH_GPU=1)
+        target_link_libraries(MandelbrotExplorerCLI PRIVATE mandelbrot_explorer_gpu)
+        target_compile_definitions(MandelbrotExplorerCLI PRIVATE MANDELBROT_EXPLORER_WITH_GPU=1)
     endif()
     if(MANDELBROT_EXPLORER_WITH_CUDA)
-        target_link_libraries(${PROJECT_NAME} PRIVATE mandelbrot_explorer_cuda)
-        target_compile_definitions(${PROJECT_NAME} PRIVATE MANDELBROT_EXPLORER_WITH_CUDA=1)
+        target_link_libraries(MandelbrotExplorerCLI PRIVATE mandelbrot_explorer_cuda)
+        target_compile_definitions(MandelbrotExplorerCLI PRIVATE MANDELBROT_EXPLORER_WITH_CUDA=1)
     endif()
     if(MANDELBROT_EXPLORER_WITH_HP)
-        target_link_libraries(${PROJECT_NAME} PRIVATE mandelbrot_explorer_hp)
+        target_link_libraries(MandelbrotExplorerCLI PRIVATE mandelbrot_explorer_hp)
     endif()
-    install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(TARGETS MandelbrotExplorerCLI RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     # On Windows the OpenCV runtime and its own dependencies must sit next to
     # the executable. With the vcpkg toolchain, enabling
     # X_VCPKG_APPLOCAL_DEPS_INSTALL (the Windows presets do) copies the same
     # app-local set the build tree gets during `cmake --install`; other setups
-    # can use $<TARGET_RUNTIME_DLLS:${PROJECT_NAME}> or put OpenCV's bin
+    # can use $<TARGET_RUNTIME_DLLS:MandelbrotExplorerCLI> or put OpenCV's bin
     # directory on PATH.
 endif()
 
@@ -392,26 +392,26 @@ if(MANDELBROT_EXPLORER_WITH_GUI)
             "backends (vcpkg: imgui[glfw-binding,opengl3-binding]). Also install "
             "glfw3 and glad.")
     endif()
-    add_executable(MandelbrotExplorerPreview src/PreviewApp.cpp)
-    target_link_libraries(MandelbrotExplorerPreview PRIVATE
+    add_executable(MandelbrotExplorer src/PreviewApp.cpp)
+    target_link_libraries(MandelbrotExplorer PRIVATE
         mandelbrot_explorer_preview_core
         imgui::imgui
         glfw
         glad::glad
         OpenGL::GL)
     if(TARGET mandelbrot_explorer_preview_video)
-        target_link_libraries(MandelbrotExplorerPreview PRIVATE mandelbrot_explorer_preview_video)
+        target_link_libraries(MandelbrotExplorer PRIVATE mandelbrot_explorer_preview_video)
     endif()
     if(MSVC)
-        target_compile_definitions(MandelbrotExplorerPreview PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+        target_compile_definitions(MandelbrotExplorer PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
         # The interface contains UTF-8 Chinese string literals; /utf-8 makes
         # MSVC use UTF-8 as both the source and execution character set.
-        target_compile_options(MandelbrotExplorerPreview PRIVATE /utf-8)
+        target_compile_options(MandelbrotExplorer PRIVATE /utf-8)
     endif()
     if(WIN32)
-        target_link_libraries(MandelbrotExplorerPreview PRIVATE user32 imm32)
+        target_link_libraries(MandelbrotExplorer PRIVATE user32 imm32)
     endif()
-    install(TARGETS MandelbrotExplorerPreview RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(TARGETS MandelbrotExplorer RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
 # CMake package: consumers install this project and use
@@ -439,7 +439,7 @@ if(MANDELBROT_EXPLORER_WITH_VIDEO)
     list(APPEND _mandelbrot_targets mandelbrot_explorer_preview_video)
 endif()
 if(MANDELBROT_EXPLORER_WITH_GUI)
-    list(APPEND _mandelbrot_targets MandelbrotExplorerPreview)
+    list(APPEND _mandelbrot_targets MandelbrotExplorer)
 endif()
 if(MANDELBROT_EXPLORER_WITH_GPU)
     list(APPEND _mandelbrot_targets mandelbrot_explorer_gpu)
@@ -451,7 +451,7 @@ if(MANDELBROT_EXPLORER_WITH_HP)
     list(APPEND _mandelbrot_targets mandelbrot_explorer_hp strategy_benchmark)
 endif()
 if(MANDELBROT_EXPLORER_WITH_VIDEO)
-    list(APPEND _mandelbrot_targets mandelbrot_explorer_video ${PROJECT_NAME})
+    list(APPEND _mandelbrot_targets mandelbrot_explorer_video MandelbrotExplorerCLI)
 endif()
 
 foreach(target IN LISTS _mandelbrot_targets)
@@ -505,7 +505,7 @@ if(BUILD_TESTING)
     endif()
 
     if(MANDELBROT_EXPLORER_WITH_GUI)
-        add_test(NAME preview_selftest COMMAND MandelbrotExplorerPreview --selftest)
+        add_test(NAME preview_selftest COMMAND MandelbrotExplorer --selftest)
     endif()
 
     # Python binding self-test (skipped with exit code 3 when numpy is absent or
@@ -557,44 +557,44 @@ if(BUILD_TESTING)
         # Exit code 3 = no usable video backend: skipped.
         set_tests_properties(video_api PROPERTIES SKIP_RETURN_CODE 3)
 
-        add_test(NAME cli_help COMMAND ${PROJECT_NAME} --help)
-        add_test(NAME cli_version COMMAND ${PROJECT_NAME} --version)
+        add_test(NAME cli_help COMMAND MandelbrotExplorerCLI --help)
+        add_test(NAME cli_version COMMAND MandelbrotExplorerCLI --version)
 
-        add_test(NAME cli_invalid_size COMMAND ${PROJECT_NAME} -s 0x0)
+        add_test(NAME cli_invalid_size COMMAND MandelbrotExplorerCLI -s 0x0)
         set_tests_properties(cli_invalid_size PROPERTIES WILL_FAIL TRUE)
 
         # On x86 the NEON kernel is not compiled in: run() must reject it before
         # opening the video writer (on aarch64, NEON is the native kernel).
         if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64|AMD64|i.86")
-            add_test(NAME cli_kernel_unavailable COMMAND ${PROJECT_NAME} --kernel neon)
+            add_test(NAME cli_kernel_unavailable COMMAND MandelbrotExplorerCLI --kernel neon)
             set_tests_properties(cli_kernel_unavailable PROPERTIES WILL_FAIL TRUE)
         endif()
 
-        add_test(NAME cli_small_render COMMAND ${PROJECT_NAME} -s 320x240 --maxiter 16 --fps 1 --duration 1 -o ctest_out.mp4)
+        add_test(NAME cli_small_render COMMAND MandelbrotExplorerCLI -s 320x240 --maxiter 16 --fps 1 --duration 1 -o ctest_out.mp4)
         # ExitStatus::VideoWriterError == 3: treated as "skipped" so the test does not
         # fail on OpenCV builds without a usable video writer backend.
         set_tests_properties(cli_small_render PROPERTIES
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
             SKIP_RETURN_CODE 3)
 
-        add_test(NAME cli_custom_view COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --center -0.75,0.1 --start-zoom 2 --end-zoom 4 -o ctest_view.mp4)
+        add_test(NAME cli_custom_view COMMAND MandelbrotExplorerCLI -s 64x64 --maxiter 8 --fps 2 --duration 1 --center -0.75,0.1 --start-zoom 2 --end-zoom 4 -o ctest_view.mp4)
         set_tests_properties(cli_custom_view PROPERTIES
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
             SKIP_RETURN_CODE 3)
 
-        add_test(NAME cli_float32 COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --precision float32 -o ctest_float32.mp4)
+        add_test(NAME cli_float32 COMMAND MandelbrotExplorerCLI -s 64x64 --maxiter 8 --fps 2 --duration 1 --precision float32 -o ctest_float32.mp4)
         set_tests_properties(cli_float32 PROPERTIES
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
             SKIP_RETURN_CODE 3
             ENVIRONMENT "COLUMNS=10")
 
-        add_test(NAME cli_double_single COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --precision double-single -o ctest_double_single.mp4)
+        add_test(NAME cli_double_single COMMAND MandelbrotExplorerCLI -s 64x64 --maxiter 8 --fps 2 --duration 1 --precision double-single -o ctest_double_single.mp4)
         set_tests_properties(cli_double_single PROPERTIES
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
             SKIP_RETURN_CODE 3
             ENVIRONMENT "COLUMNS=10")
 
-        add_test(NAME cli_palette COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --palette grayscale --backend cpu -o ctest_palette.mp4)
+        add_test(NAME cli_palette COMMAND MandelbrotExplorerCLI -s 64x64 --maxiter 8 --fps 2 --duration 1 --palette grayscale --backend cpu -o ctest_palette.mp4)
         set_tests_properties(cli_palette PROPERTIES
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
             SKIP_RETURN_CODE 3
@@ -604,7 +604,7 @@ if(BUILD_TESTING)
         if(UNIX)
             add_test(NAME cli_sigint
                      COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_sigint.sh
-                             $<TARGET_FILE:${PROJECT_NAME}> ctest_sigint.mp4)
+                             $<TARGET_FILE:MandelbrotExplorerCLI> ctest_sigint.mp4)
             set_tests_properties(cli_sigint PROPERTIES
                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
                 TIMEOUT 60)
@@ -617,7 +617,7 @@ if(BUILD_TESTING)
             if(SCRIPT_EXECUTABLE)
                 add_test(NAME cli_tty
                          COMMAND ${SCRIPT_EXECUTABLE} -qec
-                                 "$<TARGET_FILE:${PROJECT_NAME}> -s 32x32 --maxiter 4 --fps 2 --duration 1 -o ctest_tty.mp4"
+                                 "$<TARGET_FILE:MandelbrotExplorerCLI> -s 32x32 --maxiter 4 --fps 2 --duration 1 -o ctest_tty.mp4"
                                  /dev/null)
                 set_tests_properties(cli_tty PROPERTIES
                     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
@@ -626,26 +626,26 @@ if(BUILD_TESTING)
         endif()
 
         # AUTO must fall back to the CPU on builds without a GPU backend.
-        add_test(NAME cli_backend_auto COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --backend auto -o ctest_backend_auto.mp4)
+        add_test(NAME cli_backend_auto COMMAND MandelbrotExplorerCLI -s 64x64 --maxiter 8 --fps 2 --duration 1 --backend auto -o ctest_backend_auto.mp4)
         # The device index is accepted with the CPU backend and validated.
-        add_test(NAME cli_device_cpu COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --backend cpu --device 0 -o ctest_device.mp4)
-        add_test(NAME cli_device_invalid COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --device -2 -o ctest_device_invalid.mp4)
+        add_test(NAME cli_device_cpu COMMAND MandelbrotExplorerCLI -s 64x64 --maxiter 8 --fps 2 --duration 1 --backend cpu --device 0 -o ctest_device.mp4)
+        add_test(NAME cli_device_invalid COMMAND MandelbrotExplorerCLI -s 64x64 --maxiter 8 --fps 2 --duration 1 --device -2 -o ctest_device_invalid.mp4)
 
         # Float32 coordinates are rounded once; at these zooms the warning path
         # in main.cpp reports either quantization (<2 ULP) or collapsed pixels.
-        add_test(NAME cli_float32_quantized COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --precision float32 --center -0.5,0 --start-zoom 1000000 --end-zoom 1000000 -o ctest_float32_quantized.mp4)
-        add_test(NAME cli_float32_collapse COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --precision float32 --center -0.5,0 --start-zoom 100000000 --end-zoom 100000000 -o ctest_float32_collapse.mp4)
+        add_test(NAME cli_float32_quantized COMMAND MandelbrotExplorerCLI -s 64x64 --maxiter 8 --fps 2 --duration 1 --precision float32 --center -0.5,0 --start-zoom 1000000 --end-zoom 1000000 -o ctest_float32_quantized.mp4)
+        add_test(NAME cli_float32_collapse COMMAND MandelbrotExplorerCLI -s 64x64 --maxiter 8 --fps 2 --duration 1 --precision float32 --center -0.5,0 --start-zoom 100000000 --end-zoom 100000000 -o ctest_float32_collapse.mp4)
 
         # Deep zoom with the optional MPFR reference orbit and perturbation path.
         if(MANDELBROT_EXPLORER_WITH_HP)
             add_test(NAME cli_high_precision
-                     COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 64 --fps 1 --duration 1
+                     COMMAND MandelbrotExplorerCLI -s 64x64 --maxiter 64 --fps 1 --duration 1
                              --start-zoom 1e16 --end-zoom 1e16 -o ctest_hp.mp4)
             set_tests_properties(cli_high_precision PROPERTIES
                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
                 SKIP_RETURN_CODE 3)
             add_test(NAME cli_high_precision_bla
-                     COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 256 --fps 1 --duration 1
+                     COMMAND MandelbrotExplorerCLI -s 64x64 --maxiter 256 --fps 1 --duration 1
                              --start-zoom 1e16 --end-zoom 1e16 -o ctest_hp_bla.mp4)
             set_tests_properties(cli_high_precision_bla PROPERTIES
                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
@@ -654,8 +654,8 @@ if(BUILD_TESTING)
 
         # Ask the encoder for a quality it may not support and for an output
         # path that cannot be opened; both must fail gracefully.
-        add_test(NAME cli_codec_quality COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 --codec mjpg --quality 50 -o ctest_quality.avi)
-        add_test(NAME cli_unwritable_output COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 8 --fps 2 --duration 1 -o no_such_directory/ctest_out.mp4)
+        add_test(NAME cli_codec_quality COMMAND MandelbrotExplorerCLI -s 64x64 --maxiter 8 --fps 2 --duration 1 --codec mjpg --quality 50 -o ctest_quality.avi)
+        add_test(NAME cli_unwritable_output COMMAND MandelbrotExplorerCLI -s 64x64 --maxiter 8 --fps 2 --duration 1 -o no_such_directory/ctest_out.mp4)
 
         set_tests_properties(cli_backend_auto cli_float32_quantized cli_float32_collapse cli_codec_quality PROPERTIES
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
@@ -676,7 +676,7 @@ if(BUILD_TESTING)
         if(NOT MANDELBROT_EXPLORER_WITH_GPU AND NOT MANDELBROT_EXPLORER_WITH_CUDA)
             foreach(requested_backend cuda vulkan gpu)
                 add_test(NAME cli_backend_${requested_backend}
-                         COMMAND ${PROJECT_NAME} -s 32x32 --maxiter 4 --fps 1 --duration 1
+                         COMMAND MandelbrotExplorerCLI -s 32x32 --maxiter 4 --fps 1 --duration 1
                                  --backend ${requested_backend} --device 0 -o ctest_backend_${requested_backend}.mp4)
                 set_tests_properties(cli_backend_${requested_backend} PROPERTIES
                     WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
@@ -685,7 +685,7 @@ if(BUILD_TESTING)
         endif()
 
         if(MANDELBROT_EXPLORER_WITH_GPU)
-            add_test(NAME cli_vulkan COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 16 --fps 2 --duration 1 --backend vulkan --device 0 --precision float32 -o ctest_vulkan.mp4)
+            add_test(NAME cli_vulkan COMMAND MandelbrotExplorerCLI -s 64x64 --maxiter 16 --fps 2 --duration 1 --backend vulkan --device 0 --precision float32 -o ctest_vulkan.mp4)
             # Exit code 6 = no usable Vulkan backend: skipped.
             set_tests_properties(cli_vulkan PROPERTIES
                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
@@ -693,7 +693,7 @@ if(BUILD_TESTING)
         endif()
 
         if(MANDELBROT_EXPLORER_WITH_CUDA)
-            add_test(NAME cli_cuda COMMAND ${PROJECT_NAME} -s 64x64 --maxiter 16 --fps 2 --duration 1 --backend cuda --device 0 --precision float32 -o ctest_cuda.mp4)
+            add_test(NAME cli_cuda COMMAND MandelbrotExplorerCLI -s 64x64 --maxiter 16 --fps 2 --duration 1 --backend cuda --device 0 --precision float32 -o ctest_cuda.mp4)
             set_tests_properties(cli_cuda PROPERTIES
                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
                 SKIP_RETURN_CODE 6)

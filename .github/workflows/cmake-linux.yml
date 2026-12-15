@@ -78,11 +78,11 @@ jobs:
         mkdir -p "$stage/docs"
         cp docs/precision.md docs/c-api.md docs/high-precision.md docs/preview.md "$stage/docs/"
         bash tools/package_linux_app.sh "$stage"
-        env -u LD_LIBRARY_PATH "$stage/bin/MandelbrotExplorer" --version
-        env -u LD_LIBRARY_PATH "$stage/bin/MandelbrotExplorer" -s 64x64 --maxiter 8 --fps 2 --duration 1 -o /tmp/package_test.mp4
+        env -u LD_LIBRARY_PATH "$stage/bin/MandelbrotExplorerCLI" --version
+        env -u LD_LIBRARY_PATH "$stage/bin/MandelbrotExplorerCLI" -s 64x64 --maxiter 8 --fps 2 --duration 1 -o /tmp/package_test.mp4
         smoke_dir="$PWD/dist/smoke"
         mkdir -p "$smoke_dir"
-        (cd "$smoke_dir" && env -u LD_LIBRARY_PATH "$GITHUB_WORKSPACE/$stage/bin/MandelbrotExplorerPreview" --selftest)
+        (cd "$smoke_dir" && env -u LD_LIBRARY_PATH "$GITHUB_WORKSPACE/$stage/bin/MandelbrotExplorer" --selftest)
         rm -rf "$smoke_dir"
         mkdir -p dist
         tar -czf "dist/$name.tar.gz" -C dist/stage "$name"

@@ -70,9 +70,9 @@ jobs:
         cp packaging/macos/RUNNING-release.txt "$stage/RUNNING.txt"
         mkdir -p "$stage/docs"
         cp docs/precision.md docs/c-api.md docs/high-precision.md docs/preview.md "$stage/docs/"
-        "$stage/bin/MandelbrotExplorer" --version
-        "$stage/bin/MandelbrotExplorer" -s 64x64 --maxiter 8 --fps 2 --duration 1 -o /tmp/macos_package_test.mp4
-        preview="$(cd "$stage/bin" && pwd)/MandelbrotExplorerPreview"
+        "$stage/bin/MandelbrotExplorerCLI" --version
+        "$stage/bin/MandelbrotExplorerCLI" -s 64x64 --maxiter 8 --fps 2 --duration 1 -o /tmp/macos_package_test.mp4
+        preview="$(cd "$stage/bin" && pwd)/MandelbrotExplorer"
         smoke_dir="$PWD/dist/smoke"
         mkdir -p "$smoke_dir"
         (cd "$smoke_dir" && "$preview" --selftest)

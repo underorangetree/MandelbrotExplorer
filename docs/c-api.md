@@ -20,7 +20,8 @@ MandelbrotExplorer 提供两个 C ABI 共享库，任何支持 FFI 的语言都�
   （`<config>` 如 `Release`）。
 
 头文件在 `include/mandelbrot_explorer/`。也可以 `cmake --install <build> --prefix <dir> --config Release`
-安装：`bin/`（两个共享库与 CLI 应用）、`include/`、`lib/cmake/MandelbrotExplorer/`（CMake 包）。
+安装：`bin/`（两个共享库、CLI 应用 `MandelbrotExplorerCLI` 与可选 GUI `MandelbrotExplorer`）、
+`include/`、`lib/cmake/MandelbrotExplorer/`（CMake 包）。
 Windows 上使用 vcpkg 预设时，OpenCV 运行库及其第三方依赖会一并安装到 `bin/`。
 
 Windows 上核心库没有额外运行期依赖；`mandelbrot_explorer_video` 需要 OpenCV 的 DLL 位于

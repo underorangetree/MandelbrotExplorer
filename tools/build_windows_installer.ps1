@@ -45,8 +45,8 @@ foreach ($required in @(
     "CHANGELOG.md",
     "THIRD_PARTY_NOTICES.txt",
     "RUNNING.txt",
+    "bin\MandelbrotExplorerCLI.exe",
     "bin\MandelbrotExplorer.exe",
-    "bin\MandelbrotExplorerPreview.exe",
     "docs\preview.md",
     "include\mandelbrot_explorer\mandelbrot_explorer.h",
     "lib\cmake\MandelbrotExplorer\MandelbrotExplorerConfig.cmake"

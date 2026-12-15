@@ -333,7 +333,7 @@ auto parse_command_line(std::span<char* const> args, RenderConfig& config) -> st
             }
         }
         else if (arg == "-h" || arg == "--help") {
-            print_usage(args.empty() ? "MandelbrotExplorer" : args[0]);
+            print_usage(args.empty() ? "MandelbrotExplorerCLI" : args[0]);
             return ExitStatus::Success;
         } else if (arg == "--force-direct") {
             config.force_direct = true;

@@ -11,7 +11,7 @@ directory.
 |---|---|---|
 | `package_linux_app.sh` | Make a staged Linux install tree self-contained (copies non-glibc libraries and sets `$ORIGIN` RUNPATHs) | Used by Linux release packaging; requires `ldd`, `objdump`, `patchelf` |
 | `build_windows_installer.ps1` | Build the optional Windows NSIS installer from a staged Windows package tree | Requires NSIS 3 (`makensis.exe`); used by Windows packaging; installer is per-user and unsigned |
-| `smoke_test_windows_installer.ps1` | Silently install, run CLI/`MandelbrotExplorerPreview --selftest`, then silently uninstall and verify cleanup | Used by Windows CI packaging; accepts an installer path |
+| `smoke_test_windows_installer.ps1` | Silently install, run `MandelbrotExplorerCLI --version` and GUI `MandelbrotExplorer --selftest`, then silently uninstall and verify cleanup | Used by Windows CI packaging; accepts an installer path |
 | `precision_table.py` | Generate the FP32/FP64 coordinate-resolution table | Writes `docs/precision.md`; `--check` validates float32 values against `mb_float32_min_step_ulps` |
 | `precision_compare.py` | Compare float32 and float64 CPU renders at several zooms | Manual diagnostic, not a CI gate |
 | `frame_time_chart.py` | Plot a `--frame-times` CSV as a frame-vs-render-time SVG | Python standard library only |
@@ -23,7 +23,7 @@ directory.
 The CLI can record render-only time for every frame:
 
 ```bash
-MandelbrotExplorer ... --frame-times run.csv -o run.mp4
+MandelbrotExplorerCLI ... --frame-times run.csv -o run.mp4
 ```
 
 `run.csv` has `frame,zoom,render_ms` columns. It measures `generate_into`; video
@@ -41,8 +41,8 @@ Pure-direct vs BLA comparison: run once with `--force-direct` (timing/debug only
 and once with the normal automatic path, then merge:
 
 ```bash
-MandelbrotExplorer ... --force-direct --frame-times direct.csv -o direct.mp4
-MandelbrotExplorer ... --frame-times auto.csv -o auto.mp4
+MandelbrotExplorerCLI ... --force-direct --frame-times direct.csv -o direct.mp4
+MandelbrotExplorerCLI ... --frame-times auto.csv -o auto.mp4
 python tools/compare_frame_times.py \
   --direct direct.csv --auto auto.csv --bla-zoom 2.3456e12 \
   --csv compare.csv --svg compare.svg
@@ -52,9 +52,9 @@ Three-way comparison with the series-approximation prototype (pass the SA
 frame-times CSV with `--sa`; `--sa-zoom` defaults to `--bla-zoom`):
 
 ```bash
-MandelbrotExplorer ... --force-direct --frame-times direct.csv -o direct.mp4
-MB_SERIES_APPROX=0 MandelbrotExplorer ... --frame-times bla.csv -o bla.mp4
-MandelbrotExplorer ... --frame-times sa.csv -o sa.mp4
+MandelbrotExplorerCLI ... --force-direct --frame-times direct.csv -o direct.mp4
+MB_SERIES_APPROX=0 MandelbrotExplorerCLI ... --frame-times bla.csv -o bla.mp4
+MandelbrotExplorerCLI ... --frame-times sa.csv -o sa.mp4
 python tools/compare_frame_times.py \
   --direct direct.csv --auto bla.csv --sa sa.csv \
   --bla-zoom 1e14 --csv compare.csv --svg compare.svg

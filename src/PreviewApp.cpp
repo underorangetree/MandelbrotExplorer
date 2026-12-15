@@ -1206,7 +1206,7 @@ auto run_gui() -> int {
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 #endif
     GLFWwindow* const window =
-        glfwCreateWindow(1280, 800, "Mandelbrot Explorer Preview", nullptr, nullptr);
+        glfwCreateWindow(1280, 800, "Mandelbrot Explorer", nullptr, nullptr);
     if (window == nullptr) {
         std::fprintf(stderr, "Could not create the preview window\n");
         glfwTerminate();
@@ -1453,8 +1453,7 @@ auto run_gui() -> int {
             ImGui::PopStyleColor();
         }
 
-        std::string window_title =
-            tr(chinese, "Mandelbrot Explorer Preview", "Mandelbrot Explorer 预览");
+        std::string window_title = "Mandelbrot Explorer";
         if (export_ui.image_exporter.running() ||
             export_ui.image_exporter.progress().state == ImageExportState::Running) {
             window_title += tr(chinese, " - Exporting image...", " - 正在导出图片…");
@@ -1523,7 +1522,7 @@ auto main(int argc, char* argv[]) -> int {
         }
         if (std::strcmp(argv[index], "--help") == 0 ||
             std::strcmp(argv[index], "-h") == 0) {
-            std::puts("MandelbrotExplorerPreview [--selftest] [--help]");
+            std::puts("MandelbrotExplorer [--selftest] [--help]");
             return 0;
         }
     }

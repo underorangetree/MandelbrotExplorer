@@ -64,7 +64,7 @@ MPFR/GMP，Windows 复制 vcpkg DLL，macOS 使用 Homebrew 的 `mpfr`/`gmp`。�
 
 - `--center <X,Y>` 接受十进制字符串，保留完整有效数字，例如：
   ```bash
-  MandelbrotExplorer --center \
+  MandelbrotExplorerCLI --center \
     "-0.743643887037158704752191506114774,0.131825904205311970493132056385139" \
     --start-zoom 1e6 --end-zoom 1e14 -o deep.mp4
   ```
@@ -533,7 +533,7 @@ ctest --test-dir build/linux-gcc-hp --output-on-failure -R high_precision
 - double-single GPU：`gpu_tests` 在 `1e6`/`1e9` 与 CPU float64/float32 对比（含行带）；
   `strategy_benchmark accuracy` 与 MPFR 比较 exact/serious/meanabs；
 - `preview_tests` 覆盖渐进阶段、取消/最新帧优先、控制器交互/动画/精度策略与 headless
-  selftest；开启 GUI 时 `preview_selftest` 额外运行 `MandelbrotExplorerPreview --selftest`；
+  selftest；开启 GUI 时 `preview_selftest` 额外运行 `MandelbrotExplorer --selftest`；
 - `gpu_tests` 在 Vulkan/CUDA 可用时比较 GPU BLA/BLA+SA/多参考 glitch 重算与 CPU 标量 BLA
   （包括小行带）；lavapipe 与 RTX 5060 下均逐像素一致；
 - `strategy_benchmark` 设置 `MB_BACKEND=cuda|vulkan|gpu|auto` 会额外比较 GPU direct

@@ -25,10 +25,10 @@ Unicode true
 !define APP_NAME "Mandelbrot Explorer"
 !define APP_KEY "Software\MandelbrotExplorer"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\MandelbrotExplorer"
-!define PREVIEW_EXE "$INSTDIR\bin\MandelbrotExplorerPreview.exe"
+!define GUI_EXE "$INSTDIR\bin\MandelbrotExplorer.exe"
 !define START_MENU_DIR "$SMPROGRAMS\Mandelbrot Explorer"
-!define PREVIEW_SHORTCUT "$SMPROGRAMS\Mandelbrot Explorer\Mandelbrot Explorer Preview.lnk"
-!define DESKTOP_SHORTCUT "$DESKTOP\Mandelbrot Explorer Preview.lnk"
+!define GUI_SHORTCUT "$SMPROGRAMS\Mandelbrot Explorer\Mandelbrot Explorer.lnk"
+!define DESKTOP_SHORTCUT "$DESKTOP\Mandelbrot Explorer.lnk"
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -47,8 +47,8 @@ BrandingText "${APP_NAME} ${VERSION}"
 
 !define MUI_ABORTWARNING
 !define MUI_COMPONENTSPAGE_SMALLDESC
-!define MUI_FINISHPAGE_RUN "${PREVIEW_EXE}"
-!define MUI_FINISHPAGE_RUN_TEXT "$(LaunchPreview)"
+!define MUI_FINISHPAGE_RUN "${GUI_EXE}"
+!define MUI_FINISHPAGE_RUN_TEXT "$(LaunchApp)"
 !define MUI_FINISHPAGE_LINK "Project homepage"
 !define MUI_FINISHPAGE_LINK_LOCATION "https://github.com/underorangetree/MandelbrotExplorer"
 !define MUI_LANGDLL_REGISTRY_ROOT "HKCU"
@@ -77,22 +77,22 @@ VIAddVersionKey /LANG=${LANG_ENGLISH} "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "Copyright (c) underorangetree"
 
-LangString LaunchPreview ${LANG_ENGLISH} "Launch Mandelbrot Explorer Preview"
-LangString LaunchPreview ${LANG_SIMPCHINESE} "启动 Mandelbrot Explorer 预览"
+LangString LaunchApp ${LANG_ENGLISH} "Launch Mandelbrot Explorer"
+LangString LaunchApp ${LANG_SIMPCHINESE} "启动 Mandelbrot Explorer"
 LangString SecMainName ${LANG_ENGLISH} "Mandelbrot Explorer (required)"
 LangString SecMainName ${LANG_SIMPCHINESE} "Mandelbrot Explorer（必需）"
 LangString SecDesktopName ${LANG_ENGLISH} "Desktop shortcut"
 LangString SecDesktopName ${LANG_SIMPCHINESE} "桌面快捷方式"
 LangString SecDevName ${LANG_ENGLISH} "C ABI development files"
 LangString SecDevName ${LANG_SIMPCHINESE} "C ABI 开发文件"
-LangString SecMainDesc ${LANG_ENGLISH} "Installs the CLI, preview window, runtime DLLs, documentation and Start Menu shortcut."
-LangString SecMainDesc ${LANG_SIMPCHINESE} "安装命令行程序、预览窗口、运行时 DLL、文档和开始菜单快捷方式。"
-LangString SecDesktopDesc ${LANG_ENGLISH} "Create a desktop shortcut for Mandelbrot Explorer Preview."
-LangString SecDesktopDesc ${LANG_SIMPCHINESE} "为 Mandelbrot Explorer 预览创建桌面快捷方式。"
+LangString SecMainDesc ${LANG_ENGLISH} "Installs MandelbrotExplorerCLI.exe, the MandelbrotExplorer.exe GUI, runtime DLLs, documentation and a Start Menu shortcut."
+LangString SecMainDesc ${LANG_SIMPCHINESE} "安装 MandelbrotExplorerCLI.exe、MandelbrotExplorer.exe 图形界面、运行时 DLL、文档和开始菜单快捷方式。"
+LangString SecDesktopDesc ${LANG_ENGLISH} "Create a desktop shortcut for Mandelbrot Explorer."
+LangString SecDesktopDesc ${LANG_SIMPCHINESE} "为 Mandelbrot Explorer 创建桌面快捷方式。"
 LangString SecDevDesc ${LANG_ENGLISH} "Install C ABI headers, import libraries and the CMake package for developers."
 LangString SecDevDesc ${LANG_SIMPCHINESE} "为开发者安装 C ABI 头文件、导入库和 CMake 包。"
-LangString PreviewShortcutDesc ${LANG_ENGLISH} "Mandelbrot Explorer preview window"
-LangString PreviewShortcutDesc ${LANG_SIMPCHINESE} "Mandelbrot Explorer 预览窗口"
+LangString AppShortcutDesc ${LANG_ENGLISH} "Mandelbrot Explorer GUI"
+LangString AppShortcutDesc ${LANG_SIMPCHINESE} "Mandelbrot Explorer 图形界面"
 LangString Need64Bit ${LANG_ENGLISH} "This installer requires 64-bit Windows."
 LangString Need64Bit ${LANG_SIMPCHINESE} "此安装程序需要 64 位 Windows。"
 
@@ -128,8 +128,10 @@ Section "$(SecMainName)" SecMain
 
     SetOutPath "$INSTDIR"
     CreateDirectory "${START_MENU_DIR}"
-    CreateShortCut "${PREVIEW_SHORTCUT}" "${PREVIEW_EXE}" "" "${PREVIEW_EXE}" 0 \
-        SW_SHOWNORMAL "" "$(PreviewShortcutDesc)"
+    Delete "$SMPROGRAMS\Mandelbrot Explorer\Mandelbrot Explorer Preview.lnk"
+    Delete "$DESKTOP\Mandelbrot Explorer Preview.lnk"
+    CreateShortCut "${GUI_SHORTCUT}" "${GUI_EXE}" "" "${GUI_EXE}" 0 \
+        SW_SHOWNORMAL "" "$(AppShortcutDesc)"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
 
     WriteRegStr HKCU "${APP_KEY}" "InstallDir" "$INSTDIR"
@@ -139,7 +141,7 @@ Section "$(SecMainName)" SecMain
     WriteRegStr HKCU "${UNINSTALL_KEY}" "Publisher" "underorangetree"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "URLInfoAbout" "https://github.com/underorangetree/MandelbrotExplorer"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "HelpLink" "https://github.com/underorangetree/MandelbrotExplorer"
-    WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "${PREVIEW_EXE},0"
+    WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayIcon" "${GUI_EXE},0"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "InstallLocation" "$INSTDIR"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
     WriteRegStr HKCU "${UNINSTALL_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
@@ -150,8 +152,8 @@ SectionEnd
 
 Section /o "$(SecDesktopName)" SecDesktop
     SetShellVarContext current
-    CreateShortCut "${DESKTOP_SHORTCUT}" "${PREVIEW_EXE}" "" "${PREVIEW_EXE}" 0 \
-        SW_SHOWNORMAL "" "$(PreviewShortcutDesc)"
+    CreateShortCut "${DESKTOP_SHORTCUT}" "${GUI_EXE}" "" "${GUI_EXE}" 0 \
+        SW_SHOWNORMAL "" "$(AppShortcutDesc)"
 SectionEnd
 
 Section /o "$(SecDevName)" SecDev
@@ -170,9 +172,11 @@ SectionEnd
 
 Section "Uninstall"
     SetShellVarContext current
-    Delete "${PREVIEW_SHORTCUT}"
+    Delete "${GUI_SHORTCUT}"
+    Delete "$SMPROGRAMS\Mandelbrot Explorer\Mandelbrot Explorer Preview.lnk"
     RMDir "${START_MENU_DIR}"
     Delete "${DESKTOP_SHORTCUT}"
+    Delete "$DESKTOP\Mandelbrot Explorer Preview.lnk"
 
     DeleteRegKey HKCU "${UNINSTALL_KEY}"
     DeleteRegKey HKCU "${APP_KEY}"

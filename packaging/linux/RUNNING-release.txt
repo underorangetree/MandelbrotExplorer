@@ -2,10 +2,10 @@ MandelbrotExplorer 0.7.0 — Linux x86_64 (GPU)
 ==============================================
 
 Run:
-    ./bin/MandelbrotExplorer --help
-    ./bin/MandelbrotExplorer -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
-    ./bin/MandelbrotExplorerPreview --selftest
-    ./bin/MandelbrotExplorerPreview
+    ./bin/MandelbrotExplorerCLI --help
+    ./bin/MandelbrotExplorerCLI -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
+    ./bin/MandelbrotExplorer --selftest
+    ./bin/MandelbrotExplorer
 
 The optional preview window requires an X11/OpenGL desktop session; CJK system
 fonts are loaded automatically for the Chinese interface (falling back to the

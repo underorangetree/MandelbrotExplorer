@@ -18,7 +18,7 @@
 - 🔬 可选高精度深缩放 – 超过 `double` 坐标分辨率时，用 Boost.Multiprecision `mpfr_float` 计算参考轨道，再以 `double` 偏移量做扰动迭代；长迭代视角自动使用 BLA 跳块和多项式级数近似（SA），x86 用 AVX2、ARM 用 NEON、AVX-512 可显式启用，SA 自动选择 4–8 项系数与最大有效 skip（`-DMANDELBROT_EXPLORER_WITH_HP=ON`；见 [docs/high-precision.md](docs/high-precision.md)）。
 - 🧵 多线程渲染 – 线程池配合按行的原子任务窃取，动态均衡各行的负载。
 - 🎨 彩色可视化 – 内置 `blackbody|grayscale|classic` 调色板（CLI `--palette` 与预览共享）。
-- 🖥️ 可选实时预览窗口 – `-DMANDELBROT_EXPLORER_WITH_GUI=ON` 构建 `MandelbrotExplorerPreview`（GLFW + Dear ImGui/OpenGL3）：CPU 渐进细化、动画播放/暂停/跳转、GPU 实时平移/缩放、HUD 与即时参数调整；默认关闭，不影响核心/C ABI/wheel（见 [docs/preview.md](docs/preview.md)）。
+- 🖥️ 可选实时预览窗口 – `-DMANDELBROT_EXPLORER_WITH_GUI=ON` 构建 `MandelbrotExplorer`（GLFW + Dear ImGui/OpenGL3）：CPU 渐进细化、动画播放/暂停/跳转、GPU 实时平移/缩放、HUD 与即时参数调整；默认关闭，不影响核心/C ABI/wheel（见 [docs/preview.md](docs/preview.md)）。
 - 🎥 视频导出 – 生成 MP4 视频，支持平滑缩放动画。
 
 ## 下载与安装
@@ -41,7 +41,8 @@
 Homebrew 的 OpenCV 与 MoltenVK；Linux 包的 glibc 符号下限记录在包内 `glibc_requirement.txt`。
 `0.7.0` 发布包尚未包含高精度深缩放（该功能在 0.7.0 tag 之后加入）；需要时按下方
 「启用高精度中心与参考轨道」从源码构建。后续发布包会启用并捆绑/依赖 MPFR/GMP。
-解压后运行 `bin/MandelbrotExplorer`（Windows 为 `bin\MandelbrotExplorer.exe`）。
+解压后 CLI 为 `bin/MandelbrotExplorerCLI`（Windows 为 `bin\MandelbrotExplorerCLI.exe`）；
+可选 GUI 实时预览窗口为 `bin/MandelbrotExplorer`（Windows 为 `bin\MandelbrotExplorer.exe`）。
 
 Windows 的后续发布包与 CI 还会附带 NSIS 安装器
 `MandelbrotExplorer-<version>-windows-x64-setup.exe`（当前代码的打包流程已支持）：
@@ -196,21 +197,21 @@ float64/float32/double-single 与 GPU 扰动行。
 
 ### 启用预览窗口（可选）
 
-预览窗口 `MandelbrotExplorerPreview` 使用 GLFW、Dear ImGui（OpenGL3 后端）和 glad/OpenGL，
+预览窗口 `MandelbrotExplorer` 使用 GLFW、Dear ImGui（OpenGL3 后端）和 glad/OpenGL，
 默认关闭；核心库、C ABI、Python wheel 与 headless 构建不依赖这些库：
 
 ```bash
 # Windows（vcpkg）
 vcpkg install "imgui[glfw-binding,opengl3-binding]:x64-windows" glfw3 glad
 cmake --preset windows-msvc-vs2026-gui
-cmake --build --preset windows-msvc-vs2026-gui-release --target MandelbrotExplorerPreview
+cmake --build --preset windows-msvc-vs2026-gui-release --target MandelbrotExplorer
 
 # Linux/macOS：需提供 glfw3、glad 和带 imgui_impl_glfw.h / imgui_impl_opengl3.h 的 imgui 包
 cmake --preset linux-gcc-gui
-cmake --build --preset linux-gcc-gui-release --target MandelbrotExplorerPreview
+cmake --build --preset linux-gcc-gui-release --target MandelbrotExplorer
 ```
 
-运行 `MandelbrotExplorerPreview`；无窗口冒烟测试：`MandelbrotExplorerPreview --selftest`
+运行 `MandelbrotExplorer`；无窗口冒烟测试：`MandelbrotExplorer --selftest`
 （ctest 名 `preview` / `preview_selftest`）。操作：拖动平移、滚轮以光标为中心缩放、双击/R
 重置、Space 播放/暂停、左右方向键逐帧（长按连续逐帧播放）、H 显示/隐藏侧边栏、F11 切换全屏；左侧面板可即时调整
 后端/精度/调色板/内核/导出分辨率（默认 1920×1080，用于图片和视频）/maxiter/线程/多参考/
@@ -261,9 +262,11 @@ powershell -ExecutionPolicy Bypass -File tools/smoke_test_windows_installer.ps1 
 ## 运行
 
 ```bash
-./build/<平台-构建方式-模块>/MandelbrotExplorer
-# 例如 Windows: build\windows-msvc-vs2026-base\Release\MandelbrotExplorer.exe
+./build/<平台-构建方式-模块>/MandelbrotExplorerCLI
+# 例如 Windows: build\windows-msvc-vs2026-base\Release\MandelbrotExplorerCLI.exe
 ```
+
+可选 GUI 预览窗口的可执行文件名为 `MandelbrotExplorer`（Windows 为 `MandelbrotExplorer.exe`）。
 
 默认行为：
 - 渲染分辨率 1920×1080、时长 10 秒、60 FPS 的缩放动画。
@@ -303,12 +306,12 @@ powershell -ExecutionPolicy Bypass -File tools/smoke_test_windows_installer.ps1 
 
 示例：
 ```bash
-MandelbrotExplorer -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
+MandelbrotExplorerCLI -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
 ```
 
 逐帧耗时与折线图：
 ```bash
-MandelbrotExplorer -s 1920x1080 --maxiter 2000 --fps 60 --duration 10 \
+MandelbrotExplorerCLI -s 1920x1080 --maxiter 2000 --fps 60 --duration 10 \
   --start-zoom 0.5 --end-zoom 1e20 --center 0,1 \
   -o deep.mp4 --frame-times deep_times.csv
 python tools/frame_time_chart.py deep_times.csv deep_times.svg
@@ -320,9 +323,9 @@ CSV 记录的是每帧 `generate_into` 的渲染耗时，不包括视频编码/�
 对比纯 direct、BLA 与 SA+BLA：分别用 `--force-direct`、`MB_SERIES_APPROX=0` 和默认
 （自动 SA）生成三个 CSV，再画在同一张图：
 ```bash
-MandelbrotExplorer ... --force-direct --frame-times direct.csv -o direct.mp4
-MB_SERIES_APPROX=0 MandelbrotExplorer ... --frame-times bla.csv -o bla.mp4
-MandelbrotExplorer ... --frame-times sa.csv -o sa.mp4
+MandelbrotExplorerCLI ... --force-direct --frame-times direct.csv -o direct.mp4
+MB_SERIES_APPROX=0 MandelbrotExplorerCLI ... --frame-times bla.csv -o bla.mp4
+MandelbrotExplorerCLI ... --frame-times sa.csv -o sa.mp4
 python tools/compare_frame_times.py --direct direct.csv --auto bla.csv --sa sa.csv \
   --bla-zoom 2.3456e12 --csv compare.csv --svg compare.svg
 ```
@@ -369,9 +372,9 @@ python tools/maxiter_summary.py \
 ### GPU 后端
 
 ```bash
-MandelbrotExplorer --backend gpu --precision float32 -s 1920x1080 --fps 30 --duration 5 -o gpu.mp4
-MandelbrotExplorer --backend cuda --precision float32 -o cuda.mp4
-MandelbrotExplorer --backend vulkan --precision float32 -o vulkan.mp4
+MandelbrotExplorerCLI --backend gpu --precision float32 -s 1920x1080 --fps 30 --duration 5 -o gpu.mp4
+MandelbrotExplorerCLI --backend cuda --precision float32 -o cuda.mp4
+MandelbrotExplorerCLI --backend vulkan --precision float32 -o vulkan.mp4
 ```
 
 - `--backend gpu`：优先 CUDA（NVIDIA），不可用时尝试 Vulkan；两者都不可用时报错退出。
@@ -482,7 +485,7 @@ ctest --test-dir build --output-on-failure
 CPU 回退）、渐细预览核心测试（`preview`：阶段发布、取消/最新帧优先、交互/动画/精度策略、
 selftest）、HP 提前逃逸辅参考回退与 GPU double-single 精度测试，以及 CLI 冒烟测试；
 需要视频后端才能录制视频的用例，在没有可用编码器时会被标记为 skipped。开启 GUI 时
-ctest 还会运行 `MandelbrotExplorerPreview --selftest`（`preview_selftest`，无窗口）。
+ctest 还会运行 `MandelbrotExplorer --selftest`（`preview_selftest`，无窗口）。
 
 另附带一个基准程序：
 ```bash
@@ -562,7 +565,7 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 - `src/CudaBackend.cpp` + `src/CudaKernel.cu` – 可选 CUDA 后端：Driver API 动态加载、PTX 内核嵌入、设备缓冲与 pinned 回读；支持 direct f32/f64/double-single（`mandelbrot_ds`）与 BLA+SA 扰动帧。
 - `src/RenderSettings.h` – CLI/预览共用的渲染配置结构（`RenderConfig` 在此基础上追加视频编码字段）。
 - `src/ProgressiveRenderer.{h,cpp}` + `src/PreviewController.{h,cpp}` + `src/PreviewConfig.{h,cpp}` + `src/PreviewImageExport.{h,cpp}` + `src/PreviewSelftest.{h,cpp}` – 与 UI 解耦的渐进细化渲染器、交互/动画控制器、配置持久化/预设、无 OpenCV 依赖的 PNG/BMP 帧导出和 headless selftest。
-- `src/PreviewApp.cpp` + `src/PreviewVideoExport.{h,cpp}` – 可选 GLFW + Dear ImGui/OpenGL3 预览窗口（`MandelbrotExplorerPreview`），通过 OpenGL 纹理显示工作线程输出的 RGB 帧；视频导出在 `WITH_VIDEO=ON` 时可用（质量/进度/取消/原子替换），图片导出与预设/配置在无视频库时也可用。
+- `src/PreviewApp.cpp` + `src/PreviewVideoExport.{h,cpp}` – 可选 GLFW + Dear ImGui/OpenGL3 预览窗口（`MandelbrotExplorer`），通过 OpenGL 纹理显示工作线程输出的 RGB 帧；视频导出在 `WITH_VIDEO=ON` 时可用（质量/进度/取消/原子替换），图片导出与预设/配置在无视频库时也可用。
 - `MandelbrotKernel.cpp` – 运行时 CPU 探测与内核选择（`__cpuid`/`_xgetbv` 或 `__builtin_cpu_supports`）。
 - `ThreadPool.cpp` / `CommandLine.cpp` – 线程池与命令行解析。
 

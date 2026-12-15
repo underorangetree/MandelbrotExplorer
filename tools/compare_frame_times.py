@@ -3,9 +3,9 @@
 
 The input CSVs are produced by CLI runs with --frame-times:
 
-    MandelbrotExplorer ... --force-direct --frame-times direct.csv
-    MandelbrotExplorer ... --frame-times auto.csv
-    MB_SERIES_APPROX=1 MandelbrotExplorer ... --frame-times sa.csv
+    MandelbrotExplorerCLI ... --force-direct --frame-times direct.csv
+    MandelbrotExplorerCLI ... --frame-times auto.csv
+    MB_SERIES_APPROX=1 MandelbrotExplorerCLI ... --frame-times sa.csv
 
 `auto.csv` must contain the BLA-enabled run and `sa.csv` (with --sa) the
 series-approximation run. Frames whose zoom is at least --bla-zoom (or

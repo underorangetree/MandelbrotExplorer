@@ -76,7 +76,7 @@
   自动细化、动画播放/暂停/跳帧/拖动时间轴、即时调整 maxiter/后端/精度/调色板/内核/
   线程/多参考/GPU BLA、HUD 帧率/耗时/阶段/后端/设备/状态/精度警告；无显示环境可运行
   `run_preview_selftest()`。
-- 可选预览窗口 `MandelbrotExplorerPreview`（`-DMANDELBROT_EXPLORER_WITH_GUI=ON`，默认关）：
+- 可选预览窗口 `MandelbrotExplorer`（`-DMANDELBROT_EXPLORER_WITH_GUI=ON`，默认关）：
   GLFW + Dear ImGui（OpenGL3 后端）+ glad/OpenGL；UI 线程 + 渲染工作线程，只上传 RGB
   纹理，不直接依赖 Vulkan swapchain；左侧控制面板 + 图像画布 + HUD；鼠标拖动平移、滚轮
   以光标为中心缩放、双击/`R` 重置视角、`Space` 播放/暂停、左右方向键逐帧、`H` 开关 HUD；
@@ -107,8 +107,8 @@
   `MANDELBROT_EXPLORER_WITH_GUI=ON` 并运行 `preview_selftest`；新增 `tools/setup_vcpkg_gui.sh`
   为 Linux/macOS 安装 vcpkg 的 `imgui[glfw-binding,opengl3-binding]`、`glfw3`、`glad`
   （Linux 补充 X11/OpenGL 构建依赖）；`python-wheels.yml` 的三个应用包 job 启用 GUI 并复制
-  Windows `glfw3.dll`；`tools/package_linux_app.sh` 处理 `MandelbrotExplorerPreview` 及其
-  依赖；三平台应用包新增 `docs/preview.md` 与 `MandelbrotExplorerPreview --selftest` 冒烟；
+  Windows `glfw3.dll`；`tools/package_linux_app.sh` 处理 `MandelbrotExplorer` 及其
+  依赖；三平台应用包新增 `docs/preview.md` 与 `MandelbrotExplorer --selftest` 冒烟；
   平台 workflow 增加 `workflow_dispatch` 便于手动触发验证（wheel job 保持 GUI-free）。
 - 构建目录统一与重组：所有构建统一放在 `build/` 下，目录名遵循
   `平台-构建方式-携带模块`（如 `build/windows-msvc-vs2026-cuda-hp-gui`、
@@ -174,6 +174,10 @@
 
 ### 变更
 
+- 可执行文件与 CMake 目标重命名：CLI 为 `MandelbrotExplorerCLI`（Windows
+  `MandelbrotExplorerCLI.exe`，CMake 目标 `MandelbrotExplorerCLI`），GUI 预览窗口为
+  `MandelbrotExplorer`（Windows `MandelbrotExplorer.exe`，CMake 目标 `MandelbrotExplorer`）；
+  安装器开始菜单/桌面快捷方式改为 `Mandelbrot Explorer`，打包脚本、workflow、文档与测试同步更新。
 - `classic` 调色板改为 HSV 彩虹循环：从红色开始（红→黄→绿→青→蓝→品红→红），
   按 `iteration % 360` 循环映射（不再随 `maxiter` 线性变化）；饱和度与亮度均为 0.8，
   避免原先的高饱和/霓虹感。

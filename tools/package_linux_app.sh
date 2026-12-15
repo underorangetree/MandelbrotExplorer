@@ -12,8 +12,8 @@ if [ "$#" -ne 1 ]; then
 fi
 
 ROOT=$1
-BIN="$ROOT/bin/MandelbrotExplorer"
-PREVIEW_BIN="$ROOT/bin/MandelbrotExplorerPreview"
+BIN="$ROOT/bin/MandelbrotExplorerCLI"
+PREVIEW_BIN="$ROOT/bin/MandelbrotExplorer"
 LIB="$ROOT/lib"
 PATCHELF=${PATCHELF:-patchelf}
 

@@ -21,10 +21,12 @@ is used automatically and CPU fallback works everywhere.
 
 Each package contains `RUNNING.txt`, `LICENSE`, `README.md`, `CHANGELOG.md`,
 `THIRD_PARTY_NOTICES.txt` and `docs/`. All application packages enable
-`MANDELBROT_EXPLORER_WITH_GUI=ON` and include `MandelbrotExplorerPreview`
+`MANDELBROT_EXPLORER_WITH_GUI=ON` and include the CLI executable
+`MandelbrotExplorerCLI` and the GUI executable `MandelbrotExplorer`
 (the GUI dependencies GLFW/ImGui/glad come from vcpkg; Linux/macOS link them
 statically and Windows ships `glfw3.dll`). The package jobs smoke-test both the
-CLI and `MandelbrotExplorerPreview --selftest` in a temporary directory.
+CLI (`MandelbrotExplorerCLI --version`) and GUI (`MandelbrotExplorer --selftest`)
+in a temporary directory.
 Windows packaging also installs NSIS (`choco install nsis -y`) and builds the
 optional `-setup.exe` installer with `tools/build_windows_installer.ps1` and
 `packaging/windows/installer.nsi`. The installer defaults to a per-user install
@@ -32,8 +34,9 @@ under `%LOCALAPPDATA%\Programs\MandelbrotExplorer` (no administrator prompt),
 creates Start Menu and optional desktop shortcuts, offers optional C ABI
 development files, registers an uninstaller in Apps & Features, and supports
 silent `/S` install/uninstall. A separate smoke step runs the installer
-silently, launches the installed CLI and preview `--selftest`, then tests the
-silent uninstaller and verifies cleanup. The installer is currently unsigned,
+silently, launches the installed CLI (`MandelbrotExplorerCLI --version`) and
+GUI (`MandelbrotExplorer --selftest`), then tests the silent uninstaller and
+verifies cleanup. The installer is currently unsigned,
 so downloaded copies may trigger SmartScreen's unknown-publisher warning.
 Each platform also uploads a separate `SHA256SUMS-*.txt` release asset next to
 the archives; the Windows checksum file includes the installer.

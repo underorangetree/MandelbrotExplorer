@@ -1,6 +1,7 @@
 # 预览窗口（可选 GUI）
 
-`MandelbrotExplorerPreview` 是 v0.8 的可选实时预览窗口：在 GLFW + Dear ImGui（OpenGL3 后端）
+`MandelbrotExplorer` 是 v0.8 的可选实时预览窗口（命令行程序为
+`MandelbrotExplorerCLI`）：在 GLFW + Dear ImGui（OpenGL3 后端）
 窗口中复用核心渲染框架、SIMD 内核与可选 GPU 后端，提供渐进细化、CPU 动画预览与 GPU 实时
 平移/缩放。它默认不构建，核心库、C ABI、Python wheel 与 headless 构建不依赖 GLFW/ImGui/OpenGL。
 
@@ -11,7 +12,7 @@
 ```bash
 vcpkg install "imgui[glfw-binding,opengl3-binding]:x64-windows" glfw3 glad
 cmake --preset windows-msvc-vs2026-gui
-cmake --build --preset windows-msvc-vs2026-gui-release --target MandelbrotExplorerPreview
+cmake --build --preset windows-msvc-vs2026-gui-release --target MandelbrotExplorer
 ```
 
 对应构建目录为 `build/windows-msvc-vs2026-gui`（命名规则 `平台-构建方式-携带模块`）。
@@ -25,7 +26,7 @@ Linux/macOS 可使用系统或 vcpkg 提供的同名 CMake 包（`glfw3`、`glad
 无窗口冒烟测试（可放进 CI）：
 
 ```bash
-./build/.../MandelbrotExplorerPreview --selftest
+./build/.../MandelbrotExplorer --selftest
 ctest --test-dir build/... -R "preview|preview_selftest"
 ```
 
@@ -34,7 +35,7 @@ GitHub workflow（`cmake-linux.yml` / `cmake-windows.yml` / `cmake-macos.yml` �
 `tools/setup_vcpkg_gui.sh` 安装 vcpkg 的 `imgui[glfw-binding,opengl3-binding]`、`glfw3`、
 `glad`（Linux 额外安装 X11/OpenGL 构建依赖，vcpkg 库在 Linux/macOS 静态链接），Windows 使用
 vcpkg 动态 `glfw3.dll` 并随应用包复制；应用包还会在临时目录运行
-`MandelbrotExplorerPreview --selftest` 做无窗口冒烟。
+`MandelbrotExplorer --selftest` 做无窗口冒烟。
 
 ## 操作
 
@@ -150,7 +151,7 @@ UI 线程只负责 GLFW/ImGui 输入、OpenGL 纹理上传与显示；渲染工�
   （重叠区复用、新条带像素数、深层 HP 平移与新鲜渲染一致）、显示变换（平移/缩放/帧到达
   复位、缩放差超过 4 倍时弃用旧帧）、控制器、配置往返（缺失/损坏文件、书签、导出设置）、
   PNG/BMP 逐像素与 CRC 校验、内置预设与 selftest；GUI 开启时 ctest `preview_selftest` 运行
-  `MandelbrotExplorerPreview --selftest`。`gpu_tests` 比较 GPU 与 CPU 的
+  `MandelbrotExplorer --selftest`。`gpu_tests` 比较 GPU 与 CPU 的
   `generate_region` 输出（float32/double-single/float64 逐字节一致），`mandelbrot_tests`
   验证 region 与整帧裁剪一致，`high_precision_tests` 验证 `shift_center` 深缩放精度。
   `preview_video_tests`（ctest `preview_video_export`）用 128×128、4 帧动画验证后台导出、

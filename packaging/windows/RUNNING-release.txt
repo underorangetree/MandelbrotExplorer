@@ -2,14 +2,15 @@ MandelbrotExplorer 0.7.0 — Windows x64 (GPU)
 ============================================
 
 Run:
-    bin\MandelbrotExplorer.exe --help
-    bin\MandelbrotExplorer.exe -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
-    bin\MandelbrotExplorerPreview.exe --selftest
-    bin\MandelbrotExplorerPreview.exe
+    bin\MandelbrotExplorerCLI.exe --help
+    bin\MandelbrotExplorerCLI.exe -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
+    bin\MandelbrotExplorer.exe --selftest
+    bin\MandelbrotExplorer.exe
 
-The optional preview window (MandelbrotExplorerPreview.exe) needs a desktop
-OpenGL context and CJK system fonts for the Chinese interface (English is the
-fallback when no system language is detected).
+The CLI executable is MandelbrotExplorerCLI.exe; MandelbrotExplorer.exe is the
+optional desktop GUI preview window. The GUI needs a desktop OpenGL context and
+CJK system fonts for the Chinese interface (English is the fallback when no
+system language is detected).
 
 Windows installer:
     When shipped alongside the archive, run

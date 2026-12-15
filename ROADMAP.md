@@ -17,7 +17,7 @@ wheel 与现有 CI 不受影响。
   检测、CPU+GPU 多参考 rebasing、独立多项式 SA（AVX2/AVX-512/NEON 与 Vulkan/CUDA GPU）、
   GPU BLA/SA 自动策略、提前逃逸辅参考回退、Vulkan/CUDA double-single GPU 直接路径、共享
   `RenderSettings`、渐进细化渲染器、CPU 动画预览与 GPU 实时平移/缩放的可选
-  `MandelbrotExplorerPreview` 窗口（GLFW + Dear ImGui/OpenGL3 + glad）、视频导出进度/取消/
+  `MandelbrotExplorer` 窗口（GLFW + Dear ImGui/OpenGL3 + glad）、视频导出进度/取消/
   质量选择、单帧图片导出、配置持久化与预设/书签。RTX 5060 Laptop 上已完成真实 GPU 手动
   验收；FP64 较快 GPU 的 8K 基准仍需相应硬件。
 - CPU 提供 float32 内层计算选项（`--precision float32`），全部架构内核都有 float32 入口；
@@ -96,7 +96,7 @@ wheel 与现有 CI 不受影响。
 - [x] 渐进细化渲染路径：`ProgressiveRenderer` CPU 按 1/4 → 1/2 → 全分辨率逐级发布草稿/最终帧，
       GPU direct 单阶段；revision/latest-frame-wins；新非草稿请求取消当前渲染，连续草稿不
       互相取消避免饿死；过期帧不发布；`preview_tests` 覆盖阶段、取消/最新帧优先
-- [x] CPU 预览：`MandelbrotExplorerPreview` 窗口内观看缩放动画，支持播放/暂停/逐帧/时间轴跳转，
+- [x] CPU 预览：`MandelbrotExplorer` 窗口内观看缩放动画，支持播放/暂停/逐帧/时间轴跳转，
       交互/播放期间以 1/4 草稿保持响应，停止后细化
 - [x] GPU 实时渲染：交互帧率下的平移/缩放；浅/中层 GPU direct（含 double-single/float32/
       float64），交互时跳过 HP 轨道；停止后按坐标 ULP 深度阈值转 CPU HP/BLA/SA 精细化或
