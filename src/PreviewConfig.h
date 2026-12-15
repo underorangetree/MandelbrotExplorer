@@ -1,0 +1,54 @@
+#pragma once
+#include <string>
+#include <vector>
+#include "RenderSettings.h"
+
+namespace mandelbrot_preview {
+
+// A saved view (center + zoom) used for built-in presets and user bookmarks.
+struct PreviewBookmark {
+    std::string name;
+    double zoom = 1.0;
+    double center_x = mandelbrot::animation_center_x;
+    double center_y = mandelbrot::animation_center_y;
+    std::string center_x_text = mandelbrot::animation_center_x_text;
+    std::string center_y_text = mandelbrot::animation_center_y_text;
+};
+
+struct PreviewExportSettings {
+    std::string video_output = "mandelbrot_preview.mp4";
+    std::string frame_output = "mandelbrot_preview.png";
+    std::string codec = "mp4v";
+    int quality = -1; // -1 = encoder default, 0..100 = explicit encoder quality
+};
+
+// Persistent preview session state: last render/animation settings, current
+// view, export options, HUD visibility and user bookmarks.
+struct PreviewConfig {
+    RenderSettings settings;
+    double zoom = mandelbrot::animation_start_zoom;
+    double animation_duration = 10.0;
+    double animation_fps = 60.0;
+    bool show_hud = true;
+    PreviewExportSettings export_settings;
+    std::vector<PreviewBookmark> bookmarks;
+};
+
+// Platform default config path, overridable with MB_PREVIEW_CONFIG. The
+// directory is created on the first save.
+[[nodiscard]] auto default_preview_config_path() -> std::string;
+
+// Built-in famous Mandelbrot coordinates for the preview presets menu.
+[[nodiscard]] auto builtin_preview_presets() -> std::vector<PreviewBookmark>;
+
+// Loads a saved config. A missing file is not an error and leaves `config`
+// untouched; malformed files return false with `error` set.
+[[nodiscard]] auto load_preview_config(const std::string& path, PreviewConfig& config,
+                                       std::string& error) -> bool;
+
+// Saves atomically through a temporary sibling file. Returns false with
+// `error` set if the file or its parent directory cannot be written.
+auto save_preview_config(const std::string& path, const PreviewConfig& config,
+                         std::string& error) -> bool;
+
+} // namespace mandelbrot_preview

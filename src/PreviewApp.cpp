@@ -1,21 +1,31 @@
 #include <glad/glad.h>
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <format>
 #include <iterator>
 #include <string>
+#include <system_error>
+#include <utility>
 #include <vector>
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
+#include "PreviewConfig.h"
 #include "PreviewController.h"
+#include "PreviewImageExport.h"
 #include "PreviewSelftest.h"
 #include "RenderSettings.h"
 #include "ViewSequence.h"
@@ -27,6 +37,46 @@ namespace {
 
 using namespace mandelbrot_preview;
 
+constexpr const char* preview_codecs[] = {"mp4v", "h264", "h265", "vp9", "av1", "mjpg"};
+constexpr int preview_codec_count = static_cast<int>(std::size(preview_codecs));
+
+template <std::size_t N>
+void copy_text(std::array<char, N>& buffer, const std::string& text) {
+    if (buffer.empty()) {
+        return;
+    }
+    const std::size_t length = std::min(text.size(), buffer.size() - 1);
+    std::memcpy(buffer.data(), text.data(), length);
+    buffer[length] = '\0';
+}
+
+auto codec_index_from_name(const std::string& name) -> int {
+    for (int index = 0; index < preview_codec_count; ++index) {
+        if (name == preview_codecs[index]) {
+            return index;
+        }
+    }
+    return 0;
+}
+
+auto trim_copy(const char* text) -> std::string {
+    if (text == nullptr) {
+        return {};
+    }
+    std::string result(text);
+    const auto is_space = [](unsigned char character) {
+        return character == ' ' || character == '\t' || character == '\r' ||
+               character == '\n';
+    };
+    while (!result.empty() && is_space(static_cast<unsigned char>(result.front()))) {
+        result.erase(result.begin());
+    }
+    while (!result.empty() && is_space(static_cast<unsigned char>(result.back()))) {
+        result.pop_back();
+    }
+    return result;
+}
+
 struct TextureState {
     GLuint texture = 0;
     int width = 0;
@@ -36,15 +86,131 @@ struct TextureState {
 struct PreviewExportUi {
 #ifdef MANDELBROT_EXPLORER_PREVIEW_VIDEO
     VideoExporter exporter;
+#endif
     std::array<char, 512> output_path{};
+    std::array<char, 512> frame_output_path{};
     int codec_index = 0;
+    int quality = -1; // -1 = encoder default, 0..100 = explicit quality
     std::string start_error;
+    std::vector<PreviewBookmark> bookmarks;
+    int preset_index = 0;
+    int bookmark_index = 0;
+    std::array<char, 128> bookmark_name{};
+    std::string frame_status;
+    bool frame_status_error = false;
+    bool pending_frame_export = false;
+    std::uint64_t pending_frame_revision = 0;
+    std::string pending_frame_path;
+    std::string config_message;
+    bool config_message_error = false;
 
     PreviewExportUi() {
-        std::snprintf(output_path.data(), output_path.size(), "mandelbrot_preview.mp4");
+        copy_text(output_path, "mandelbrot_preview.mp4");
+        copy_text(frame_output_path, "mandelbrot_preview.png");
     }
-#endif
 };
+
+auto builtin_presets() -> const std::vector<PreviewBookmark>& {
+    static const std::vector<PreviewBookmark> presets = builtin_preview_presets();
+    return presets;
+}
+
+void apply_bookmark(PreviewController& controller, const PreviewBookmark& bookmark) {
+    controller.set_view(bookmark.zoom, bookmark.center_x, bookmark.center_y,
+                        bookmark.center_x_text, bookmark.center_y_text);
+}
+
+void apply_preview_config(PreviewController& controller, const PreviewConfig& config,
+                          PreviewExportUi& export_ui, bool& show_hud) {
+    const RenderSettings settings = config.settings;
+    controller.apply_settings(settings);
+    controller.set_animation(settings.animation, config.animation_duration,
+                             config.animation_fps);
+    controller.set_view(config.zoom, settings.animation.center_x,
+                        settings.animation.center_y, settings.center_x_text,
+                        settings.center_y_text);
+    copy_text(export_ui.output_path, config.export_settings.video_output);
+    copy_text(export_ui.frame_output_path, config.export_settings.frame_output);
+    export_ui.codec_index = codec_index_from_name(config.export_settings.codec);
+    export_ui.quality = config.export_settings.quality;
+    export_ui.bookmarks = config.bookmarks;
+    export_ui.bookmark_index = 0;
+    show_hud = config.show_hud;
+}
+
+void collect_preview_config(const PreviewController& controller,
+                            const PreviewExportUi& export_ui, bool show_hud,
+                            PreviewConfig& config) {
+    config = PreviewConfig{};
+    config.settings = controller.settings();
+    config.zoom = controller.zoom();
+    config.animation_duration = controller.animation_duration();
+    config.animation_fps = controller.animation_fps();
+    config.show_hud = show_hud;
+    config.export_settings.video_output = export_ui.output_path.data();
+    config.export_settings.frame_output = export_ui.frame_output_path.data();
+    config.export_settings.codec =
+        preview_codecs[std::clamp(export_ui.codec_index, 0, preview_codec_count - 1)];
+    config.export_settings.quality = export_ui.quality;
+    config.bookmarks = export_ui.bookmarks;
+}
+
+#ifdef _WIN32
+void enable_dpi_awareness() {
+#ifndef DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+#define DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 ((DPI_AWARENESS_CONTEXT)-4)
+#endif
+    using SetDpiContextFn = BOOL(WINAPI*)(DPI_AWARENESS_CONTEXT);
+    if (HMODULE user32 = GetModuleHandleW(L"user32.dll"); user32 != nullptr) {
+        const auto set_context = reinterpret_cast<SetDpiContextFn>(
+            GetProcAddress(user32, "SetProcessDpiAwarenessContext"));
+        if (set_context != nullptr &&
+            set_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) != 0) {
+            return;
+        }
+    }
+    SetProcessDPIAware();
+}
+#endif
+
+void make_window_icon(std::vector<unsigned char>& pixels) {
+    constexpr int size = 32;
+    constexpr int max_iterations = 48;
+    pixels.resize(static_cast<std::size_t>(size) * static_cast<std::size_t>(size) * 4u);
+    for (int y = 0; y < size; ++y) {
+        const double ci = -1.25 + ((static_cast<double>(y) + 0.5) / size) * 2.5;
+        for (int x = 0; x < size; ++x) {
+            const double cr = -2.1 + ((static_cast<double>(x) + 0.5) / size) * 3.1;
+            double zr = 0.0;
+            double zi = 0.0;
+            int iteration = 0;
+            while (iteration < max_iterations && zr * zr + zi * zi <= 4.0) {
+                const double next_r = zr * zr - zi * zi + cr;
+                zi = 2.0 * zr * zi + ci;
+                zr = next_r;
+                ++iteration;
+            }
+            unsigned char red = 8;
+            unsigned char green = 10;
+            unsigned char blue = 16;
+            if (iteration < max_iterations) {
+                const double t = static_cast<double>(iteration) / max_iterations;
+                const double brightness = std::min(1.0, std::sqrt(t) * 1.4);
+                red = static_cast<unsigned char>(std::clamp(40.0 + 215.0 * brightness, 0.0, 255.0));
+                green = static_cast<unsigned char>(
+                    std::clamp(20.0 + 170.0 * (1.0 - t) * brightness, 0.0, 255.0));
+                blue = static_cast<unsigned char>(
+                    std::clamp(80.0 + 175.0 * t * brightness, 0.0, 255.0));
+            }
+            const std::size_t offset =
+                (static_cast<std::size_t>(y) * size + static_cast<std::size_t>(x)) * 4u;
+            pixels[offset] = red;
+            pixels[offset + 1] = green;
+            pixels[offset + 2] = blue;
+            pixels[offset + 3] = 255;
+        }
+    }
+}
 
 void glfw_error_callback(int code, const char* description) {
     std::fprintf(stderr, "GLFW error %d: %s\n", code, description);
@@ -129,6 +295,11 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
     constexpr const char* precisions[] = {"double-single", "float32", "float64"};
     constexpr const char* palettes[] = {"blackbody", "grayscale", "classic"};
     constexpr const char* kernels[] = {"auto", "scalar", "avx2", "avx512", "neon"};
+    // Leave enough room for labels to the right of controls, including when
+    // DPI scaling makes the ImGui font larger and the panel is narrow.
+    const float item_width =
+        std::max(120.0f, ImGui::GetContentRegionAvail().x - (ImGui::GetFontSize() * 10.0f));
+    ImGui::PushItemWidth(item_width);
 
     ImGui::SeparatorText("Render");
     {
@@ -187,6 +358,99 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
     }
     if (ImGui::Button("Reset view (R)")) {
         controller.reset_view();
+    }
+
+    ImGui::SeparatorText("Presets & bookmarks");
+    {
+        const std::vector<PreviewBookmark>& presets = builtin_presets();
+        std::vector<const char*> labels;
+        labels.reserve(presets.size());
+        for (const PreviewBookmark& preset : presets) {
+            labels.push_back(preset.name.c_str());
+        }
+        export_ui.preset_index =
+            std::clamp(export_ui.preset_index, 0, static_cast<int>(presets.size()) - 1);
+        ImGui::Combo("Preset", &export_ui.preset_index, labels.data(),
+                     static_cast<int>(labels.size()));
+        if (ImGui::Button("Apply preset")) {
+            const PreviewBookmark& bookmark =
+                presets[static_cast<std::size_t>(export_ui.preset_index)];
+            apply_bookmark(controller, bookmark);
+            export_ui.config_message = "Applied preset: " + bookmark.name;
+            export_ui.config_message_error = false;
+        }
+        ImGui::InputText("Bookmark name", export_ui.bookmark_name.data(),
+                         export_ui.bookmark_name.size());
+        if (ImGui::Button("Save bookmark")) {
+            const std::string name = trim_copy(export_ui.bookmark_name.data());
+            if (name.empty()) {
+                export_ui.config_message = "Bookmark name must not be empty";
+                export_ui.config_message_error = true;
+            } else {
+                PreviewBookmark bookmark;
+                bookmark.name = name;
+                bookmark.zoom = controller.zoom();
+                bookmark.center_x = controller.center_x();
+                bookmark.center_y = controller.center_y();
+                bookmark.center_x_text = controller.center_x_text();
+                bookmark.center_y_text = controller.center_y_text();
+                bool replaced = false;
+                for (PreviewBookmark& existing : export_ui.bookmarks) {
+                    if (existing.name == name) {
+                        existing = bookmark;
+                        replaced = true;
+                        break;
+                    }
+                }
+                if (!replaced) {
+                    export_ui.bookmarks.push_back(std::move(bookmark));
+                }
+                export_ui.bookmark_index =
+                    static_cast<int>(export_ui.bookmarks.size()) - 1;
+                export_ui.bookmark_name[0] = '\0';
+                export_ui.config_message =
+                    (replaced ? "Updated bookmark: " : "Saved bookmark: ") + name;
+                export_ui.config_message_error = false;
+            }
+        }
+        if (export_ui.bookmarks.empty()) {
+            ImGui::TextDisabled("No saved bookmarks yet.");
+        } else {
+            labels.clear();
+            for (const PreviewBookmark& bookmark : export_ui.bookmarks) {
+                labels.push_back(bookmark.name.c_str());
+            }
+            export_ui.bookmark_index = std::clamp(
+                export_ui.bookmark_index, 0, static_cast<int>(labels.size()) - 1);
+            ImGui::Combo("Bookmark", &export_ui.bookmark_index, labels.data(),
+                         static_cast<int>(labels.size()));
+            if (ImGui::Button("Go to bookmark")) {
+                const PreviewBookmark& bookmark =
+                    export_ui.bookmarks[static_cast<std::size_t>(export_ui.bookmark_index)];
+                apply_bookmark(controller, bookmark);
+                export_ui.config_message = "Jumped to bookmark: " + bookmark.name;
+                export_ui.config_message_error = false;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Delete bookmark")) {
+                const std::size_t index =
+                    static_cast<std::size_t>(export_ui.bookmark_index);
+                const std::string removed = export_ui.bookmarks[index].name;
+                export_ui.bookmarks.erase(export_ui.bookmarks.begin() +
+                                          static_cast<std::ptrdiff_t>(index));
+                export_ui.bookmark_index = std::clamp(
+                    export_ui.bookmark_index, 0,
+                    std::max(0, static_cast<int>(export_ui.bookmarks.size()) - 1));
+                export_ui.config_message = "Deleted bookmark: " + removed;
+                export_ui.config_message_error = false;
+            }
+        }
+        if (!export_ui.config_message.empty()) {
+            ImGui::TextColored(
+                export_ui.config_message_error ? ImVec4(1.0f, 0.45f, 0.45f, 1.0f)
+                                               : ImVec4(0.7f, 0.85f, 1.0f, 1.0f),
+                "%s", export_ui.config_message.c_str());
+        }
     }
 
     ImGui::SeparatorText("Animation");
@@ -258,19 +522,68 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
         }
     }
 
+    ImGui::SeparatorText("Frame export");
+    {
+        bool exporting_video = false;
+#ifdef MANDELBROT_EXPLORER_PREVIEW_VIDEO
+        const VideoExportProgress video_progress = export_ui.exporter.progress();
+        exporting_video = export_ui.exporter.running() ||
+                          video_progress.state == VideoExportState::Running;
+#endif
+        const bool busy = export_ui.pending_frame_export || exporting_video;
+        ImGui::BeginDisabled(busy);
+        ImGui::InputText("Image output", export_ui.frame_output_path.data(),
+                         export_ui.frame_output_path.size());
+        ImGui::TextDisabled("Format: PNG (default) or BMP selected by file extension");
+        if (ImGui::Button("Export current frame")) {
+            const std::string path(export_ui.frame_output_path.data());
+            if (path.empty()) {
+                export_ui.frame_status = "Image output path must not be empty";
+                export_ui.frame_status_error = true;
+            } else {
+                export_ui.frame_status = "Rendering final frame for image export...";
+                export_ui.frame_status_error = false;
+                export_ui.pending_frame_export = true;
+                export_ui.pending_frame_path = path;
+                controller.request_final();
+                export_ui.pending_frame_revision = controller.current_revision();
+            }
+        }
+        ImGui::EndDisabled();
+        if (export_ui.pending_frame_export) {
+            ImGui::TextDisabled("Waiting for the final frame...");
+        } else if (!export_ui.frame_status.empty()) {
+            ImGui::TextColored(
+                export_ui.frame_status_error ? ImVec4(1.0f, 0.45f, 0.45f, 1.0f)
+                                             : ImVec4(0.45f, 1.0f, 0.55f, 1.0f),
+                "%s", export_ui.frame_status.c_str());
+        } else {
+            ImGui::TextDisabled(
+                "Exports the current view as a PNG/BMP using the current viewport and settings.");
+        }
+    }
+
 #ifdef MANDELBROT_EXPLORER_PREVIEW_VIDEO
     ImGui::SeparatorText("Video export");
     {
-        constexpr const char* export_codecs[] = {"mp4v", "h264", "h265", "vp9",
-                                                  "av1", "mjpg"};
         const VideoExportProgress progress = export_ui.exporter.progress();
         const bool exporting = export_ui.exporter.running() ||
                                progress.state == VideoExportState::Running;
         ImGui::BeginDisabled(exporting);
         ImGui::InputText("Output", export_ui.output_path.data(),
                          export_ui.output_path.size());
-        ImGui::Combo("Codec", &export_ui.codec_index, export_codecs,
-                     static_cast<int>(std::size(export_codecs)));
+        ImGui::Combo("Codec", &export_ui.codec_index, preview_codecs,
+                     preview_codec_count);
+        bool use_default_quality = export_ui.quality < 0;
+        if (ImGui::Checkbox("Encoder default quality", &use_default_quality)) {
+            export_ui.quality = use_default_quality ? -1 : 80;
+        }
+        if (!use_default_quality) {
+            int quality = std::clamp(export_ui.quality, 0, 100);
+            if (ImGui::SliderInt("Quality", &quality, 0, 100)) {
+                export_ui.quality = quality;
+            }
+        }
         const int export_width = controller.viewport_width() & ~1;
         const int export_height = controller.viewport_height() & ~1;
         ImGui::Text("Resolution: %dx%d (current viewport)", export_width,
@@ -278,10 +591,12 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
         if (ImGui::Button("Generate video")) {
             export_ui.start_error.clear();
             std::string error;
+            const std::string codec =
+                preview_codecs[std::clamp(export_ui.codec_index, 0, preview_codec_count - 1)];
             if (!export_ui.exporter.start(
-                    controller.settings(), controller.animation_duration(),
-                    controller.animation_fps(), export_ui.output_path.data(),
-                    export_codecs[export_ui.codec_index], error)) {
+                    controller.settings(), controller.animation_fps(),
+                    controller.animation_duration(), export_ui.output_path.data(), codec,
+                    export_ui.quality, error)) {
                 export_ui.start_error = error;
             }
         }
@@ -343,6 +658,7 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
     ImGui::Text("Frame: %.2f ms (draft %.2f ms)", hud.frame_ms, hud.draft_ms);
     ImGui::Text("FPS: %.1f   Dropped: %llu", hud.fps,
                 static_cast<unsigned long long>(hud.frames_dropped));
+    ImGui::PopItemWidth();
 }
 
 struct CanvasDragState {
@@ -514,6 +830,9 @@ auto run_selftest() -> int {
 }
 
 auto run_gui() -> int {
+#ifdef _WIN32
+    enable_dpi_awareness();
+#endif
     glfwSetErrorCallback(glfw_error_callback);
     if (glfwInit() == GLFW_FALSE) {
         std::fprintf(stderr, "Could not initialize GLFW\n");
@@ -522,6 +841,9 @@ auto run_gui() -> int {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+#ifdef GLFW_SCALE_TO_MONITOR
+    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_TRUE);
+#endif
 #ifdef __APPLE__
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);
 #endif
@@ -532,6 +854,13 @@ auto run_gui() -> int {
         glfwTerminate();
         return 1;
     }
+    std::vector<unsigned char> icon_pixels;
+    make_window_icon(icon_pixels);
+    GLFWimage icon{};
+    icon.width = 32;
+    icon.height = 32;
+    icon.pixels = icon_pixels.data();
+    glfwSetWindowIcon(window, 1, &icon);
     glfwSetWindowSizeLimits(window, 800, 560, GLFW_DONT_CARE, GLFW_DONT_CARE);
     glfwMakeContextCurrent(window);
     if (gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress)) == 0) {
@@ -550,6 +879,20 @@ auto run_gui() -> int {
     ImGui::StyleColorsDark();
     ImGui::GetStyle().WindowRounding = 0.0f;
     ImGui::GetStyle().WindowBorderSize = 0.0f;
+    {
+        float scale_x = 1.0f;
+        float scale_y = 1.0f;
+        glfwGetWindowContentScale(window, &scale_x, &scale_y);
+        const float ui_scale = std::clamp(std::max(scale_x, scale_y), 1.0f, 3.0f);
+        if (ui_scale > 1.0f) {
+#if defined(IMGUI_VERSION_NUM) && IMGUI_VERSION_NUM >= 19200
+            ImGui::GetStyle().FontScaleDpi = ui_scale;
+#else
+            io.FontGlobalScale = ui_scale;
+#endif
+            ImGui::GetStyle().ScaleAllSizes(ui_scale);
+        }
+    }
     if (!ImGui_ImplGlfw_InitForOpenGL(window, true)) {
         std::fprintf(stderr, "Could not initialize the ImGui GLFW backend\n");
         ImGui::DestroyContext();
@@ -571,6 +914,22 @@ auto run_gui() -> int {
     PreviewExportUi export_ui;
     bool show_hud = true;
     CanvasDragState drag;
+    const std::string config_path = default_preview_config_path();
+    {
+        std::error_code exists_error;
+        if (std::filesystem::exists(config_path, exists_error)) {
+            PreviewConfig config;
+            std::string config_error;
+            if (load_preview_config(config_path, config, config_error)) {
+                apply_preview_config(controller, config, export_ui, show_hud);
+            } else {
+                std::fprintf(stderr, "Could not load preview config %s: %s\n",
+                             config_path.c_str(), config_error.c_str());
+            }
+        }
+    }
+    constexpr const char* base_title = "Mandelbrot Explorer Preview";
+    std::string last_window_title = base_title;
     double last_time = glfwGetTime();
 
     while (glfwWindowShouldClose(window) == GLFW_FALSE) {
@@ -599,10 +958,35 @@ auto run_gui() -> int {
         controller.set_viewport(static_cast<int>(canvas_width),
                                 static_cast<int>(canvas_height));
         controller.tick(delta);
+        if (export_ui.pending_frame_export &&
+            controller.current_revision() != export_ui.pending_frame_revision) {
+            export_ui.pending_frame_export = false;
+            export_ui.frame_status = "Frame export cancelled (view changed)";
+            export_ui.frame_status_error = false;
+        }
         {
             PreviewFrame frame;
             if (controller.poll_frame(frame)) {
                 upload_texture(texture, frame);
+                if (export_ui.pending_frame_export && frame.final &&
+                    frame.revision == export_ui.pending_frame_revision &&
+                    !frame.rgb.empty()) {
+                    std::string image_error;
+                    const std::size_t stride =
+                        static_cast<std::size_t>(frame.width) * 3u;
+                    if (write_preview_frame_image(
+                            export_ui.pending_frame_path, frame.rgb.data(), frame.width,
+                            frame.height, stride, image_error)) {
+                        export_ui.frame_status =
+                            "Saved frame to " + export_ui.pending_frame_path;
+                        export_ui.frame_status_error = false;
+                    } else {
+                        export_ui.frame_status =
+                            "Frame export failed: " + image_error;
+                        export_ui.frame_status_error = true;
+                    }
+                    export_ui.pending_frame_export = false;
+                }
             }
         }
         if (!io.WantTextInput) {
@@ -637,6 +1021,30 @@ auto run_gui() -> int {
         draw_canvas(controller, texture, ImVec2(panel_width, 0.0f),
                     ImVec2(canvas_width, canvas_height), show_hud, drag);
 
+        std::string window_title = base_title;
+        if (export_ui.pending_frame_export) {
+            window_title += " - Exporting frame...";
+        }
+#ifdef MANDELBROT_EXPLORER_PREVIEW_VIDEO
+        {
+            const VideoExportProgress progress = export_ui.exporter.progress();
+            const bool exporting = export_ui.exporter.running() ||
+                                   progress.state == VideoExportState::Running;
+            if (exporting) {
+                char title_suffix[128];
+                std::snprintf(title_suffix, sizeof(title_suffix),
+                              " - Exporting %.1f%% (%d/%d)",
+                              progress.fraction * 100.0, progress.frame,
+                              progress.total_frames);
+                window_title += title_suffix;
+            }
+        }
+#endif
+        if (window_title != last_window_title) {
+            glfwSetWindowTitle(window, window_title.c_str());
+            last_window_title = window_title;
+        }
+
         ImGui::Render();
         glViewport(0, 0, framebuffer_width, framebuffer_height);
         glClearColor(0.03f, 0.03f, 0.04f, 1.0f);
@@ -645,7 +1053,19 @@ auto run_gui() -> int {
         glfwSwapBuffers(window);
     }
 
+#ifdef MANDELBROT_EXPLORER_PREVIEW_VIDEO
+    export_ui.exporter.stop();
+#endif
     controller.stop();
+    {
+        PreviewConfig saved_config;
+        collect_preview_config(controller, export_ui, show_hud, saved_config);
+        std::string save_error;
+        if (!save_preview_config(config_path, saved_config, save_error)) {
+            std::fprintf(stderr, "Could not save preview config %s: %s\n",
+                         config_path.c_str(), save_error.c_str());
+        }
+    }
     destroy_texture(texture);
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();

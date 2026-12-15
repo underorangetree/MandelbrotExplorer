@@ -254,8 +254,12 @@ endif()
 add_library(mandelbrot_explorer_preview_core STATIC
     src/ProgressiveRenderer.cpp
     src/ProgressiveRenderer.h
+    src/PreviewConfig.cpp
+    src/PreviewConfig.h
     src/PreviewController.cpp
     src/PreviewController.h
+    src/PreviewImageExport.cpp
+    src/PreviewImageExport.h
     src/PreviewSelftest.cpp
     src/PreviewSelftest.h)
 target_link_libraries(mandelbrot_explorer_preview_core PUBLIC mandelbrot_explorer_core)
@@ -400,6 +404,9 @@ if(MANDELBROT_EXPLORER_WITH_GUI)
     endif()
     if(MSVC)
         target_compile_definitions(MandelbrotExplorerPreview PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    endif()
+    if(WIN32)
+        target_link_libraries(MandelbrotExplorerPreview PRIVATE user32)
     endif()
     install(TARGETS MandelbrotExplorerPreview RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()

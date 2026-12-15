@@ -82,7 +82,8 @@ void VideoExporter::set_progress(VideoExportProgress progress) {
 
 auto VideoExporter::start(const RenderSettings& settings, double fps,
                           double duration_seconds, const std::string& output_path,
-                          const std::string& codec, std::string& error) -> bool {
+                          const std::string& codec, int quality, std::string& error)
+    -> bool {
     bool expected = false;
     if (!running_.compare_exchange_strong(expected, true)) {
         error = "an export is already running";
@@ -113,6 +114,11 @@ auto VideoExporter::start(const RenderSettings& settings, double fps,
     }
     if (!mandelbrot::video_codec_known(codec)) {
         error = "unknown codec: " + codec;
+        running_.store(false);
+        return false;
+    }
+    if (quality < -1 || quality > 100) {
+        error = "quality must be -1 (encoder default) or between 0 and 100";
         running_.store(false);
         return false;
     }
@@ -150,8 +156,8 @@ auto VideoExporter::start(const RenderSettings& settings, double fps,
         progress_.message = "Preparing export...";
     }
     worker_ = std::thread([this, export_settings, fps, frame_count, output_path,
-                           codec]() mutable {
-        run(std::move(export_settings), fps, frame_count, output_path, codec);
+                           codec, quality]() mutable {
+        run(std::move(export_settings), fps, frame_count, output_path, codec, quality);
     });
     return true;
 }
@@ -173,7 +179,7 @@ void VideoExporter::stop() {
 }
 
 void VideoExporter::run(RenderSettings settings, double fps, double frame_count,
-                        std::string output_path, std::string codec) {
+                        std::string output_path, std::string codec, int quality) {
     const int total_frames = std::max(1, static_cast<int>(std::ceil(frame_count - 1e-9)));
     const auto start_time = std::chrono::steady_clock::now();
     const std::string temp_path = temporary_video_path(output_path);
@@ -343,6 +349,10 @@ void VideoExporter::run(RenderSettings settings, double fps, double frame_count,
         if (!writer.isOpened()) {
             throw std::runtime_error("could not open the output video file (codec: " +
                                      codec + ")");
+        }
+        if (quality >= 0 &&
+            !writer.set(cv::VIDEOWRITER_PROP_QUALITY, static_cast<double>(quality))) {
+            status += " (encoder ignored quality)";
         }
         cv::Mat storage(settings.height, mandelbrot->storage_width(), CV_8UC3);
         cv::Mat view = storage(cv::Rect(0, 0, settings.width, settings.height));

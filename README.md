@@ -202,10 +202,11 @@ cmake --build --preset linux-gcc-release --target MandelbrotExplorerPreview
 内核/maxiter/线程/多参考/GPU BLA 与动画参数。平移使用子像素累积与 MPFR 高精度中心更新，
 慢速/深缩放拖动不丢失；仅平移时复用缓存帧并只渲染新暴露条带（旧区域不重算，GPU/CPU/HP
 均支持），缩放时用显示变换复用上一帧直到新图到达；深层缩放在停止交互后自动转 CPU HP
-路径或提示精度受限。Video export 区域可填写输出路径/编码器并点击 **Generate video**，
-进度条显示帧数、渲染 FPS 与预计剩余时间，支持取消；导出使用当前动画参数、视口分辨率和
-渲染设置。预览默认使用 `double-single` 与渐进细化；架构、精度策略和 RTX 5060 验收记录见
-[docs/preview.md](docs/preview.md)。
+路径或提示精度受限。预设/书签区域可应用内置著名坐标或保存当前视角；Frame export 可把
+当前最终帧导出为 PNG/BMP；Video export 区域可填写输出路径、编码器与质量并点击
+**Generate video**，进度条与标题栏显示进度，支持取消；导出使用当前动画参数、视口分辨率和
+渲染设置。退出时自动保存设置、视图与书签，下次启动恢复。预览默认使用 `double-single`
+与渐进细化；架构、精度策略和 RTX 5060 验收记录见 [docs/preview.md](docs/preview.md)。
 
 ## 从源码安装
 
@@ -525,8 +526,8 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 - `src/VulkanBackend.cpp` + `shaders/` – 可选 Vulkan 计算后端：设备/内存管理、命令缓冲、direct f32/f64/`mandelbrot_ds.comp`（double-single，Dekker two-product）与 BLA+SA 扰动管线、SPIR-V 与回读；`src/RenderBackend.h` 是 CPU/GPU 共用的一帧接口（含 `render_perturbation`）。
 - `src/CudaBackend.cpp` + `src/CudaKernel.cu` – 可选 CUDA 后端：Driver API 动态加载、PTX 内核嵌入、设备缓冲与 pinned 回读；支持 direct f32/f64/double-single（`mandelbrot_ds`）与 BLA+SA 扰动帧。
 - `src/RenderSettings.h` – CLI/预览共用的渲染配置结构（`RenderConfig` 在此基础上追加视频编码字段）。
-- `src/ProgressiveRenderer.{h,cpp}` + `src/PreviewController.{h,cpp}` + `src/PreviewSelftest.{h,cpp}` – 与 UI 解耦的渐进细化渲染器、交互/动画控制器和 headless selftest。
-- `src/PreviewApp.cpp` – 可选 GLFW + Dear ImGui/OpenGL3 预览窗口（`MandelbrotExplorerPreview`），通过 OpenGL 纹理显示工作线程输出的 RGB 帧。
+- `src/ProgressiveRenderer.{h,cpp}` + `src/PreviewController.{h,cpp}` + `src/PreviewConfig.{h,cpp}` + `src/PreviewImageExport.{h,cpp}` + `src/PreviewSelftest.{h,cpp}` – 与 UI 解耦的渐进细化渲染器、交互/动画控制器、配置持久化/预设、无 OpenCV 依赖的 PNG/BMP 帧导出和 headless selftest。
+- `src/PreviewApp.cpp` + `src/PreviewVideoExport.{h,cpp}` – 可选 GLFW + Dear ImGui/OpenGL3 预览窗口（`MandelbrotExplorerPreview`），通过 OpenGL 纹理显示工作线程输出的 RGB 帧；视频导出在 `WITH_VIDEO=ON` 时可用（质量/进度/取消/原子替换），图片导出与预设/配置在无视频库时也可用。
 - `MandelbrotKernel.cpp` – 运行时 CPU 探测与内核选择（`__cpuid`/`_xgetbv` 或 `__builtin_cpu_supports`）。
 - `ThreadPool.cpp` / `CommandLine.cpp` – 线程池与命令行解析。
 

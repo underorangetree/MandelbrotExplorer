@@ -3,8 +3,12 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <string>
+#include <vector>
+#include "PreviewConfig.h"
 #include "PreviewController.h"
+#include "PreviewImageExport.h"
 #include "RenderSettings.h"
 #include "ViewSequence.h"
 
@@ -185,6 +189,54 @@ auto run_preview_selftest(std::string& error) -> bool {
         return false;
     }
 #endif
+
+    // Built-in presets, image export and config persistence are available to
+    // the headless selftest in both video-enabled and video-free GUI builds.
+    if (!check(!builtin_preview_presets().empty(), "no built-in preview presets", error)) {
+        return false;
+    }
+    constexpr int image_width = 4;
+    constexpr int image_height = 3;
+    std::vector<std::uint8_t> rgb(static_cast<std::size_t>(image_width) * image_height * 3u,
+                                  0x55);
+    const std::string image_path = "preview_selftest_frame.png";
+    std::remove(image_path.c_str());
+    std::string image_error;
+    if (!check(write_preview_frame_image(image_path, rgb.data(), image_width, image_height,
+                                         static_cast<std::size_t>(image_width) * 3u,
+                                         image_error),
+               "selftest PNG export failed", error)) {
+        return false;
+    }
+    std::remove(image_path.c_str());
+
+    PreviewConfig config;
+    config.settings = settings;
+    config.zoom = 2.0;
+    config.animation_duration = 1.5;
+    config.animation_fps = 24.0;
+    config.export_settings.frame_output = "selftest_frame.bmp";
+    config.export_settings.quality = 70;
+    config.bookmarks.push_back({"Selftest", 2.0, -0.5, 0.0, "-0.5", "0"});
+    const std::string config_path = "preview_selftest_config.ini";
+    std::remove(config_path.c_str());
+    std::string config_error;
+    if (!check(save_preview_config(config_path, config, config_error),
+               "selftest config save failed", error)) {
+        return false;
+    }
+    PreviewConfig loaded;
+    if (!check(load_preview_config(config_path, loaded, config_error),
+               "selftest config load failed", error)) {
+        return false;
+    }
+    std::remove(config_path.c_str());
+    if (!check(loaded.zoom == 2.0 && loaded.bookmarks.size() == 1 &&
+                   loaded.bookmarks[0].name == "Selftest" &&
+                   loaded.export_settings.quality == 70,
+               "selftest config roundtrip mismatch", error)) {
+        return false;
+    }
     controller.stop();
     return true;
 }

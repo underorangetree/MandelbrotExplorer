@@ -7,9 +7,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
+#include "PreviewConfig.h"
 #include "PreviewController.h"
+#include "PreviewImageExport.h"
 #include "PreviewSelftest.h"
 #include "ProgressiveRenderer.h"
 #include "RenderSettings.h"
@@ -456,6 +460,277 @@ void test_deep_pan_reuse() {
 #endif
 }
 
+void test_preview_config_roundtrip() {
+    const std::string path = "preview_config_test.ini";
+    std::remove(path.c_str());
+    PreviewConfig expected;
+    expected.settings.width = 640;
+    expected.settings.height = 360;
+    expected.settings.max_iterations = 4321;
+    expected.settings.threads = 3;
+    expected.settings.backend = "cpu";
+    expected.settings.precision = "float32";
+    expected.settings.palette = "classic";
+    expected.settings.kernel = "avx2";
+    expected.settings.device = 1;
+    expected.settings.perturbation_threshold_ulps = 7.5;
+    expected.settings.gpu_bla = true;
+    expected.settings.multi_reference = false;
+    expected.settings.animation.center_x = mandelbrot::animation_center_x;
+    expected.settings.animation.center_y = mandelbrot::animation_center_y;
+    expected.settings.animation.start_zoom = 2.5;
+    expected.settings.animation.end_zoom = 1024.0;
+    expected.settings.center_x_text = mandelbrot::animation_center_x_text;
+    expected.settings.center_y_text = mandelbrot::animation_center_y_text;
+    expected.zoom = 42.0;
+    expected.animation_duration = 3.25;
+    expected.animation_fps = 24.0;
+    expected.show_hud = false;
+    expected.export_settings.video_output = "my video output.mp4";
+    expected.export_settings.frame_output = "frame out.png";
+    expected.export_settings.codec = "h265";
+    expected.export_settings.quality = 77;
+    expected.bookmarks = {
+        {"Home view", 4.0, -0.6, 0.2, "-0.6", "0.2"},
+        {"Deep view", 1e16, mandelbrot::animation_center_x,
+         mandelbrot::animation_center_y, mandelbrot::animation_center_x_text,
+         mandelbrot::animation_center_y_text},
+    };
+
+    std::string error;
+    CHECK(save_preview_config(path, expected, error));
+    CHECK(error.empty());
+    PreviewConfig loaded;
+    CHECK(load_preview_config(path, loaded, error));
+    CHECK(error.empty());
+    CHECK(loaded.settings.width == expected.settings.width);
+    CHECK(loaded.settings.height == expected.settings.height);
+    CHECK(loaded.settings.max_iterations == expected.settings.max_iterations);
+    CHECK(loaded.settings.threads == expected.settings.threads);
+    CHECK(loaded.settings.backend == expected.settings.backend);
+    CHECK(loaded.settings.precision == expected.settings.precision);
+    CHECK(loaded.settings.palette == expected.settings.palette);
+    CHECK(loaded.settings.kernel == expected.settings.kernel);
+    CHECK(loaded.settings.device == expected.settings.device);
+    CHECK(std::fabs(loaded.settings.perturbation_threshold_ulps - 7.5) < 1e-12);
+    CHECK(loaded.settings.gpu_bla == expected.settings.gpu_bla);
+    CHECK(loaded.settings.multi_reference == expected.settings.multi_reference);
+    CHECK(loaded.settings.animation.center_x == expected.settings.animation.center_x);
+    CHECK(loaded.settings.animation.center_y == expected.settings.animation.center_y);
+    CHECK(loaded.settings.animation.start_zoom == expected.settings.animation.start_zoom);
+    CHECK(loaded.settings.animation.end_zoom == expected.settings.animation.end_zoom);
+    CHECK(loaded.settings.center_x_text == expected.settings.center_x_text);
+    CHECK(loaded.settings.center_y_text == expected.settings.center_y_text);
+    CHECK(loaded.zoom == expected.zoom);
+    CHECK(loaded.animation_duration == expected.animation_duration);
+    CHECK(loaded.animation_fps == expected.animation_fps);
+    CHECK(loaded.show_hud == expected.show_hud);
+    CHECK(loaded.export_settings.video_output == expected.export_settings.video_output);
+    CHECK(loaded.export_settings.frame_output == expected.export_settings.frame_output);
+    CHECK(loaded.export_settings.codec == expected.export_settings.codec);
+    CHECK(loaded.export_settings.quality == expected.export_settings.quality);
+    CHECK(loaded.bookmarks.size() == expected.bookmarks.size());
+    for (std::size_t index = 0; index < expected.bookmarks.size(); ++index) {
+        CHECK(loaded.bookmarks[index].name == expected.bookmarks[index].name);
+        CHECK(loaded.bookmarks[index].zoom == expected.bookmarks[index].zoom);
+        CHECK(loaded.bookmarks[index].center_x == expected.bookmarks[index].center_x);
+        CHECK(loaded.bookmarks[index].center_y == expected.bookmarks[index].center_y);
+        CHECK(loaded.bookmarks[index].center_x_text ==
+              expected.bookmarks[index].center_x_text);
+        CHECK(loaded.bookmarks[index].center_y_text ==
+              expected.bookmarks[index].center_y_text);
+    }
+
+    // A missing file is not an error and leaves existing values untouched.
+    PreviewConfig untouched;
+    untouched.zoom = 123.0;
+    error.clear();
+    CHECK(load_preview_config("preview_config_missing_test.ini", untouched, error));
+    CHECK(untouched.zoom == 123.0);
+    CHECK(error.empty());
+
+    // Malformed values are rejected with a clear error.
+    const std::string bad_path = "preview_config_bad_test.ini";
+    {
+        std::ofstream bad(bad_path, std::ios::binary | std::ios::trunc);
+        bad << "version=1\nmax_iterations=oops\n";
+    }
+    PreviewConfig bad;
+    CHECK(!load_preview_config(bad_path, bad, error));
+    CHECK(!error.empty());
+    std::remove(bad_path.c_str());
+
+    const auto presets = builtin_preview_presets();
+    CHECK(presets.size() >= 5);
+    for (const PreviewBookmark& preset : presets) {
+        CHECK(!preset.name.empty());
+        CHECK(preset.zoom > 0.0);
+        CHECK(std::isfinite(preset.center_x) && std::isfinite(preset.center_y));
+        CHECK(!preset.center_x_text.empty() && !preset.center_y_text.empty());
+    }
+    std::remove(path.c_str());
+}
+
+auto read_bytes(const std::string& path) -> std::vector<std::uint8_t> {
+    std::ifstream file(path, std::ios::binary);
+    return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(file), {});
+}
+
+auto read_u32_be(const std::uint8_t* data) -> std::uint32_t {
+    return (static_cast<std::uint32_t>(data[0]) << 24) |
+           (static_cast<std::uint32_t>(data[1]) << 16) |
+           (static_cast<std::uint32_t>(data[2]) << 8) |
+           static_cast<std::uint32_t>(data[3]);
+}
+
+auto read_u32_le(const std::uint8_t* data) -> std::uint32_t {
+    return static_cast<std::uint32_t>(data[0]) |
+           (static_cast<std::uint32_t>(data[1]) << 8) |
+           (static_cast<std::uint32_t>(data[2]) << 16) |
+           (static_cast<std::uint32_t>(data[3]) << 24);
+}
+
+auto test_crc32(const std::uint8_t* data, std::size_t size) -> std::uint32_t {
+    std::uint32_t crc = 0xFFFFFFFFu;
+    for (std::size_t index = 0; index < size; ++index) {
+        crc ^= data[index];
+        for (int bit = 0; bit < 8; ++bit) {
+            crc = (crc & 1u) != 0u ? (0xEDB88320u ^ (crc >> 1)) : (crc >> 1);
+        }
+    }
+    return crc ^ 0xFFFFFFFFu;
+}
+
+void test_preview_image_export() {
+    constexpr int width = 5;
+    constexpr int height = 3;
+    constexpr std::size_t row_bytes = static_cast<std::size_t>(width) * 3u;
+    constexpr std::size_t stride = row_bytes + 2u;
+    std::vector<std::uint8_t> pixels(stride * static_cast<std::size_t>(height), 0xAA);
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const std::size_t offset = static_cast<std::size_t>(y) * stride +
+                                       static_cast<std::size_t>(x) * 3u;
+            pixels[offset] = static_cast<std::uint8_t>(x * 40 + y * 7);
+            pixels[offset + 1] = static_cast<std::uint8_t>(x * 11 + y * 50);
+            pixels[offset + 2] = static_cast<std::uint8_t>(x * 23 + y * 31);
+        }
+    }
+
+    std::string error;
+    const std::string png_path = "preview_image_test.png";
+    std::remove(png_path.c_str());
+    CHECK(write_preview_frame_image(png_path, pixels.data(), width, height, stride, error));
+    const std::vector<std::uint8_t> png = read_bytes(png_path);
+    CHECK(png.size() > 33);
+    constexpr std::uint8_t signature[8] = {0x89, 0x50, 0x4E, 0x47,
+                                           0x0D, 0x0A, 0x1A, 0x0A};
+    CHECK(std::memcmp(png.data(), signature, 8) == 0);
+    std::vector<std::uint8_t> idat;
+    bool saw_ihdr = false;
+    bool saw_iend = false;
+    std::size_t offset = 8;
+    while (offset + 12 <= png.size()) {
+        const std::uint32_t length = read_u32_be(png.data() + offset);
+        CHECK(offset + 12 + length <= png.size());
+        const std::uint8_t* tag = png.data() + offset + 4;
+        const std::uint8_t* data = png.data() + offset + 8;
+        const std::uint32_t stored_crc = read_u32_be(data + length);
+        std::vector<std::uint8_t> crc_data(tag, data + length);
+        CHECK(test_crc32(crc_data.data(), crc_data.size()) == stored_crc);
+        if (std::memcmp(tag, "IHDR", 4) == 0) {
+            saw_ihdr = true;
+            CHECK(length == 13);
+            CHECK(read_u32_be(data) == static_cast<std::uint32_t>(width));
+            CHECK(read_u32_be(data + 4) == static_cast<std::uint32_t>(height));
+            CHECK(data[8] == 8 && data[9] == 2);
+        } else if (std::memcmp(tag, "IDAT", 4) == 0) {
+            idat.insert(idat.end(), data, data + length);
+        } else if (std::memcmp(tag, "IEND", 4) == 0) {
+            saw_iend = true;
+            CHECK(length == 0);
+        }
+        offset += 12 + length;
+    }
+    CHECK(saw_ihdr && saw_iend && offset == png.size());
+    CHECK(idat.size() > 6 && idat[0] == 0x78 && idat[1] == 0x01);
+    std::vector<std::uint8_t> raw;
+    std::size_t zlib_offset = 2;
+    bool final_block = false;
+    while (!final_block && zlib_offset + 5 <= idat.size()) {
+        const std::uint8_t header = idat[zlib_offset++];
+        CHECK((header & 0x06u) == 0);
+        final_block = (header & 0x01u) != 0;
+        const std::uint16_t length =
+            static_cast<std::uint16_t>(idat[zlib_offset] |
+                                       (idat[zlib_offset + 1] << 8));
+        const std::uint16_t complement =
+            static_cast<std::uint16_t>(idat[zlib_offset + 2] |
+                                       (idat[zlib_offset + 3] << 8));
+        CHECK(static_cast<std::uint16_t>(length ^ complement) == 0xFFFFu);
+        zlib_offset += 4;
+        CHECK(zlib_offset + length <= idat.size());
+        raw.insert(raw.end(), idat.begin() + static_cast<std::ptrdiff_t>(zlib_offset),
+                   idat.begin() + static_cast<std::ptrdiff_t>(zlib_offset + length));
+        zlib_offset += length;
+    }
+    CHECK(final_block);
+    CHECK(zlib_offset + 4 == idat.size());
+    CHECK(raw.size() == static_cast<std::size_t>(height) * (row_bytes + 1));
+    bool pixels_equal = true;
+    for (int y = 0; y < height; ++y) {
+        const std::uint8_t* raw_row =
+            raw.data() + static_cast<std::size_t>(y) * (row_bytes + 1);
+        pixels_equal = pixels_equal && raw_row[0] == 0;
+        for (std::size_t x = 0; x < row_bytes; ++x) {
+            pixels_equal = pixels_equal &&
+                           raw_row[1 + x] ==
+                               pixels[static_cast<std::size_t>(y) * stride + x];
+        }
+    }
+    CHECK(pixels_equal);
+    std::remove(png_path.c_str());
+
+    const std::string bmp_path = "preview_image_test.bmp";
+    std::remove(bmp_path.c_str());
+    CHECK(write_preview_frame_image(bmp_path, pixels.data(), width, height, stride, error));
+    const std::vector<std::uint8_t> bmp = read_bytes(bmp_path);
+    const std::size_t bmp_row = (row_bytes + 3u) & ~std::size_t{3};
+    CHECK(bmp.size() == 54u + bmp_row * static_cast<std::size_t>(height));
+    CHECK(bmp[0] == 'B' && bmp[1] == 'M');
+    CHECK(read_u32_le(bmp.data() + 2) == bmp.size());
+    CHECK(read_u32_le(bmp.data() + 10) == 54u);
+    CHECK(read_u32_le(bmp.data() + 18) == static_cast<std::uint32_t>(width));
+    CHECK(read_u32_le(bmp.data() + 22) == static_cast<std::uint32_t>(height));
+    CHECK(bmp[28] == 24);
+    bool bmp_pixels_equal = true;
+    for (int y = 0; y < height; ++y) {
+        const std::size_t file_row =
+            static_cast<std::size_t>(height - 1 - y);
+        const std::uint8_t* row_data = bmp.data() + 54u + file_row * bmp_row;
+        for (int x = 0; x < width; ++x) {
+            const std::size_t offset = static_cast<std::size_t>(y) * stride +
+                                       static_cast<std::size_t>(x) * 3u;
+            bmp_pixels_equal = bmp_pixels_equal &&
+                               row_data[static_cast<std::size_t>(x) * 3u] ==
+                                   pixels[offset + 2] &&
+                               row_data[static_cast<std::size_t>(x) * 3u + 1u] ==
+                                   pixels[offset + 1] &&
+                               row_data[static_cast<std::size_t>(x) * 3u + 2u] ==
+                                   pixels[offset];
+        }
+    }
+    CHECK(bmp_pixels_equal);
+    std::remove(bmp_path.c_str());
+
+    CHECK(!write_preview_frame_image("preview_image_test.jpg", pixels.data(), width, height,
+                                     stride, error));
+    CHECK(!error.empty());
+    CHECK(!write_preview_frame_image("no_such_directory/preview_image_test.png",
+                                     pixels.data(), width, height, stride, error));
+    CHECK(!error.empty());
+}
+
 void test_preview_selftest() {
     std::string error;
     if (!run_preview_selftest(error)) {
@@ -474,6 +749,8 @@ auto main() -> int {
     test_preview_controller();
     test_animation_end_to_current();
     test_deep_pan_reuse();
+    test_preview_config_roundtrip();
+    test_preview_image_export();
     test_preview_selftest();
     std::puts("preview tests passed");
     return 0;

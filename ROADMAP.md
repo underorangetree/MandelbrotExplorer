@@ -11,13 +11,15 @@ wheel 与现有 CI 不受影响。
   CLI、C ABI 共享库、视频 API、Python 绑定、CMake 包与 CPack 均已就绪。
 - 里程碑 A（GPU 后端）已完成，细节见下节；0.7 的 wheel 带 Vulkan（Linux/Windows，macOS wheel
   仍为 CPU-only），release 应用包带 Vulkan（macOS 经 MoltenVK）。
-- 里程碑 B（0.8）功能已在 main 落地（版本仍为 0.7.0，尚未打 v0.8.0 tag/发布）：高精度中心、
+- 里程碑 B（0.8）与里程碑 C（GUI，已并入 0.8，不再单独发 0.9）功能已在 main 落地
+  （版本仍为 0.7.0，尚未打 v0.8.0 tag/发布）：高精度中心、
   `mpfr_float` 完整中心参考轨道（高精度偏移突破 1e30）、AVX2/标量扰动、BLA 跳块、glitch
   检测、CPU+GPU 多参考 rebasing、独立多项式 SA（AVX2/AVX-512/NEON 与 Vulkan/CUDA GPU）、
   GPU BLA/SA 自动策略、提前逃逸辅参考回退、Vulkan/CUDA double-single GPU 直接路径、共享
   `RenderSettings`、渐进细化渲染器、CPU 动画预览与 GPU 实时平移/缩放的可选
-  `MandelbrotExplorerPreview` 窗口（GLFW + Dear ImGui/OpenGL3 + glad）。RTX 5060 Laptop
-  上已完成真实 GPU 手动验收；FP64 较快 GPU 的 8K 基准仍需相应硬件。
+  `MandelbrotExplorerPreview` 窗口（GLFW + Dear ImGui/OpenGL3 + glad）、视频导出进度/取消/
+  质量选择、单帧图片导出、配置持久化与预设/书签。RTX 5060 Laptop 上已完成真实 GPU 手动
+  验收；FP64 较快 GPU 的 8K 基准仍需相应硬件。
 - CPU 提供 float32 内层计算选项（`--precision float32`），全部架构内核都有 float32 入口；
   CLI 默认 `--backend auto`（优先 CUDA/Vulkan，失败或 FP64 过慢时回退 CPU），C ABI/Python
   默认仍为 `cpu`。
@@ -108,17 +110,18 @@ wheel 与现有 CI 不受影响。
 - [x] GUI / CLI / 库共用同一份配置结构：`src/RenderSettings.h`（CLI `RenderConfig` 继承它，
       `ProgressiveRenderer`/`PreviewController` 直接使用）
 
-## 里程碑 C：GUI（0.9）
+## 里程碑 C：GUI（并入 0.8）
 
-- [ ] 框架选型：建议 **Dear ImGui + GLFW**（轻量、跨平台、可直接复用 GPU 上下文显示纹理）；
-      备选 Qt（重）、OpenCV highgui（仅做最小原型）；CMake 加 `MANDELBROT_EXPLORER_WITH_GUI`（默认关）
-- [ ] 功能：视角与动画参数（中心、起止缩放、时长、fps）、质量（maxiter）、后端选择、预览窗、
+原计划 0.9 的 GUI 工作与 0.8 合并发布，避免连续两个小版本；GUI 仍是默认关闭的可选组件。
+
+- [x] 框架选型：Dear ImGui + GLFW + glad/OpenGL3；CMake 加 `MANDELBROT_EXPLORER_WITH_GUI`（默认关）
+- [x] 功能：视角与动画参数（中心、起止缩放、时长、fps）、质量（maxiter）、后端选择、预览窗、
       渲染/导出视频（编码器/质量）、导出单帧图片、进度与取消、错误提示
-- [ ] 配置持久化：上次设置、预设点（书签）；内置著名坐标预设库
-- [ ] 应用细节：Windows DPI 感知、窗口图标、标题栏进度
+- [x] 配置持久化：上次设置、预设点（书签）；内置著名坐标预设库
+- [x] 应用细节：Windows DPI 感知、窗口图标、标题栏进度
 - [ ] 打包：GUI 作为可选组件（不影响 core/wheel/headless）；CPack 含 GUI；Windows 随包 GUI 运行库；
       （可选）Windows 安装器（NSIS/WiX）
-- [ ] 测试：GUI 逻辑与渲染解耦，CI 仅编译 + headless 冒烟，人工验收清单
+- [ ] 测试：CI 编译 GUI + headless 冒烟，人工验收清单（本地 `preview_selftest`/`preview_tests` 已覆盖）
 - [ ] （可选）中英双语界面
 
 ## 0.7 发布条件（已完成）
@@ -136,6 +139,8 @@ wheel 与现有 CI 不受影响。
 ## 0.8 发布条件（计划）
 
 - [ ] 版本升到 `0.8.0`：`CMakeLists.txt`、Python `__version__`、`CHANGELOG`
+- [x] 里程碑 C（GUI）并入 0.8：可选预览窗口、视频导出/进度/取消/质量、单帧导出、配置持久化、
+      书签与内置预设、DPI/图标/标题栏进度
 - [x] 高精度中心输入、`mpfr_float` 参考轨道与 SIMD BLA 扰动路径可复现（`high_precision` 测试）
 - [x] BLA 表与 glitch 检测接入（默认长迭代视角），相对 MPFR 边界视角 serious=0
 - [x] 独立多项式 SA（SIMD/GPU/自动项数与 skip）、GPU BLA/SA 自动策略
@@ -145,6 +150,8 @@ wheel 与现有 CI 不受影响。
 - [x] 渐进细化、CPU 预览与 GPU 实时渲染可取消/切换视角，并在真实 GPU 上完成人工验收
       （RTX 5060 Laptop CUDA：1280×800 窗口 double-single GPU realtime ~120 FPS，
       动画、暂停、拖动平移、滚轮缩放验证；验证记录见 `docs/preview.md`）
+- [ ] GUI 发布工程：CI 编译 GUI + `preview_selftest`，CPack/应用包启用 `WITH_GUI`（Windows 随包
+      `glfw3.dll`），确认 Linux/macOS GUI 依赖可用
 - [ ] 全平台 CI 绿灯后打 `v0.8.0` tag，复用现有 wheel + GPU 应用包 + Release/PyPI 流程
 
 ## 其他 1.0 前可做（加性）
@@ -158,7 +165,7 @@ wheel 与现有 CI 不受影响。
 
 ## 1.0 判定
 
-- 里程碑 A/B/C 完成，公开面（CLI/C ABI/Python/CMake 包）只做加性演进；
+- 里程碑 A/B（含并入的 C：GUI）完成，公开面（CLI/C ABI/Python/CMake 包）只做加性演进；
 - 发布流程复用现有 tag → wheel + GPU 应用包 → GitHub Release → PyPI 自动化；
 - `SOVERSION` 跟随主版本（1.0.0 → `libmandelbrot_explorer.so.1`）。
 

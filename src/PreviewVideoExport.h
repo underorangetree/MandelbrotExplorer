@@ -41,11 +41,12 @@ public:
     VideoExporter(const VideoExporter&) = delete;
     auto operator=(const VideoExporter&) -> VideoExporter& = delete;
 
-    // Starts a new export. Returns false with `error` set for invalid
-    // arguments or when an export is already running. The existing output file
-    // is replaced only after the complete video has been written.
+    // Starts a new export. `quality` is -1 for the encoder default or 0..100.
+    // Returns false with `error` set for invalid arguments or when an export is
+    // already running. The existing output file is replaced only after the
+    // complete video has been written.
     auto start(const RenderSettings& settings, double fps, double duration_seconds,
-               const std::string& output_path, const std::string& codec,
+               const std::string& output_path, const std::string& codec, int quality,
                std::string& error) -> bool;
     void cancel();
     void stop();
@@ -54,7 +55,7 @@ public:
 
 private:
     void run(RenderSettings settings, double fps, double frame_count,
-             std::string output_path, std::string codec);
+             std::string output_path, std::string codec, int quality);
     void set_progress(VideoExportProgress progress);
 
     mutable std::mutex progress_mutex_;

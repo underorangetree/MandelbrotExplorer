@@ -42,10 +42,26 @@ ctest --test-dir build/... -R "preview|preview_selftest"
 - **即时调整**：左侧面板可切换后端（`auto|cpu|gpu|vulkan|cuda`）、精度
   （`double-single|float32|float64`，预览默认 `double-single`）、调色板、CPU 内核、
   max iterations、线程数、多参考 rebasing、强制 GPU BLA，以及重试已失败的 GPU 后端。
-- **生成视频**：Video export 区域填写输出路径与编码器（默认 `mandelbrot_preview.mp4` /
-  `mp4v`），点击 **Generate video** 使用当前动画参数、当前视口分辨率与渲染设置导出；
-  进度条显示帧数、渲染 FPS、已用时间/预计剩余时间，可 **Cancel export**。导出在后台线程
-  运行，先写同目录临时文件，成功后才替换目标文件，失败/取消不会留下半成品。
+- **预设与书签**：Presets & bookmarks 区域可从内置著名坐标（Seahorse Valley、1e6/1e12
+  深缩放、Misiurewicz 1e35、Elephant Valley、Triple Spiral、Scepter Valley 等）选择并
+  **Apply preset**；输入名称后 **Save bookmark** 保存当前视角（含完整高精度中心文本），
+  可 **Go to bookmark** / **Delete bookmark**。退出时自动保存上次渲染/动画/导出设置、当前
+  视图、HUD 开关与书签；下次启动自动加载。
+- **生成单帧图片**：Frame export 区域填写输出路径（默认 `mandelbrot_preview.png`），点击
+  **Export current frame** 等待当前视角最终帧渲染完成后写出；按扩展名选择格式：`.png`
+  默认（内置无依赖 PNG 编码器，使用 stored deflate，不需要 OpenCV）或 `.bmp`（24 位）。
+  导出期间按钮禁用，若视角改变则取消本次导出。
+- **生成视频**：Video export 区域填写输出路径、选择编码器（默认 `mandelbrot_preview.mp4` /
+  `mp4v`）与质量（默认使用编码器默认质量，或取消勾选后设置 0–100）；点击
+  **Generate video** 使用当前动画参数（中心、起止缩放、时长、FPS）、当前视口分辨率与渲染
+  设置导出；进度条显示帧数、渲染 FPS、已用时间/预计剩余时间，可 **Cancel export**，窗口
+  标题栏同步显示导出百分比。导出在后台线程运行，先写同目录临时文件，成功后才替换目标文件，
+  失败/取消不会留下半成品。
+- **窗口与配置**：Windows 启用 Per-Monitor V2 DPI 感知，ImGui 按内容缩放调整字体/间距，
+  窗口带程序生成的图标。配置保存在平台默认路径（Windows `%APPDATA%\MandelbrotExplorer\preview.ini`，
+  Linux `$XDG_CONFIG_HOME/mandelbrot-explorer/preview.ini` 或 `~/.config/...`，macOS
+  `~/Library/Application Support/MandelbrotExplorer/preview.ini`）；可用环境变量
+  `MB_PREVIEW_CONFIG` 指定其它路径。
 
 ## 渲染流程与精度策略
 
@@ -86,19 +102,25 @@ UI 线程只负责 GLFW/ImGui 输入、OpenGL 纹理上传与显示；渲染工�
 
 - `src/ProgressiveRenderer.{h,cpp}`：与 UI 无关的渐进渲染/取消/最新帧管线。
 - `src/PreviewController.{h,cpp}`：交互、动画与设置状态机，可无显示单元测试。
+- `src/PreviewConfig.{h,cpp}`：无 GUI 依赖的配置序列化/加载（校验、原子写入、平台默认路径
+  与 `MB_PREVIEW_CONFIG` 覆盖）、内置预设与书签结构。
+- `src/PreviewImageExport.{h,cpp}`：无 OpenCV 依赖的 RGB 帧导出（PNG stored deflate / 24 位
+  BMP），预览核心与 headless 构建同样可用。
 - `src/PreviewVideoExport.{h,cpp}`：OpenCV 视频导出 worker（`-DMANDELBROT_EXPLORER_WITH_VIDEO=ON`
-  时构建），支持 HP/BLA/SA、GPU/CPU 后端、进度、取消与原子替换输出文件。
-- `src/PreviewApp.cpp`：GLFW/ImGui/OpenGL 前端、导出 UI 与 `--selftest`。
+  时构建），支持 HP/BLA/SA、GPU/CPU 后端、编码器质量、进度、取消与原子替换输出文件。
+- `src/PreviewApp.cpp`：GLFW/ImGui/OpenGL 前端、预设/书签/导出 UI、DPI/图标/标题栏进度与
+  `--selftest`。
 - `src/PreviewSelftest.{h,cpp}`：headless 冒烟测试，覆盖 CPU 渐进、交互、动画、调色板、
-  GPU/回退与深层精度路径。
+  GPU/回退、深层精度路径、预设、PNG 导出与配置往返。
 - `tests/preview_tests.cpp`（ctest `preview`）：覆盖渐进阶段、取消/最新帧优先、增量平移
   （重叠区复用、新条带像素数、深层 HP 平移与新鲜渲染一致）、显示变换（平移/缩放/帧到达
-  复位）、控制器与 selftest；GUI 开启时 ctest `preview_selftest` 运行
+  复位）、控制器、配置往返（缺失/损坏文件、书签、导出设置）、PNG/BMP 逐像素与 CRC 校验、
+  内置预设与 selftest；GUI 开启时 ctest `preview_selftest` 运行
   `MandelbrotExplorerPreview --selftest`。`gpu_tests` 比较 GPU 与 CPU 的
   `generate_region` 输出（float32/double-single/float64 逐字节一致），`mandelbrot_tests`
   验证 region 与整帧裁剪一致，`high_precision_tests` 验证 `shift_center` 深缩放精度。
   `preview_video_tests`（ctest `preview_video_export`）用 64×36、4 帧动画验证后台导出、
-  进度状态、输出文件与完成/失败/不可用编码器跳过逻辑。
+  进度状态、输出 FPS/文件、质量参数校验、立即取消清理临时文件与不可用编码器跳过逻辑。
 
 ## 手动验收记录
 
@@ -111,3 +133,12 @@ RTX 5060 Laptop（Windows，CUDA + HP 构建，MPFR/GMP 已启用）窗口：
   `cached frame`，帧耗时降到约 1.8 ms；
 - 滚轮缩放以光标为中心，旧帧经显示变换缩放/定位，新帧到达后替换；深缩放（`float64`）
   停止交互后自动切到 `CPU HP/BLA+SA` 并细化为清晰图像。
+
+## 验收清单（GUI 完善项）
+
+- [ ] 启动后窗口图标、DPI 缩放正常；关闭再启动能恢复上次设置/视图/HUD 与书签。
+- [ ] 内置预设可切换视角；保存/跳转/删除书签后重启仍保留。
+- [ ] **Export current frame** 在最终帧到达后写出 `.png`/`.bmp`，图片内容与当前预览一致。
+- [ ] 视频导出可选择默认/自定义质量，标题栏显示进度；取消或失败不留下输出/临时文件；
+      导出视频的播放时长与设定 FPS/时长一致。
+- [ ] `WITH_GUI=ON, WITH_VIDEO=OFF` 构建下图片导出、预设、配置与视频禁用提示正常。

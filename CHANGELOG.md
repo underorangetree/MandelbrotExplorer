@@ -86,10 +86,23 @@
   当前画面不跳变；`PreviewController::set_animation_end_to_current()` 可供 headless 使用。
 - 预览新增后台视频导出（`src/PreviewVideoExport.{h,cpp}`，仅在
   `MANDELBROT_EXPLORER_WITH_VIDEO=ON` 时构建）：左侧 Video export 区域可填输出路径、
-  选择编码器并点击 **Generate video**，使用当前动画参数、视口分辨率与渲染设置（含
-  HP/BLA/SA、GPU/CPU 后端、调色板/精度）；进度条显示帧数、渲染 FPS、已用时间/预计剩余
-  时间并支持取消。先写同目录临时文件，成功后原子替换目标，失败/取消不留半成品；
-  新增 `preview_video_tests`（ctest `preview_video_export`）覆盖 4 帧小视频导出与进度。
+  选择编码器与质量（编码器默认或 0–100）并点击 **Generate video**，使用当前动画参数
+  （中心、起止缩放、时长、FPS）、视口分辨率与渲染设置（含 HP/BLA/SA、GPU/CPU 后端、
+  调色板/精度）；进度条与窗口标题栏显示进度/帧数/渲染 FPS/ETA，支持取消。先写同目录
+  临时文件，成功后原子替换目标，失败/取消不留半成品。修复预览导出把 FPS 与时长参数传反
+  导致视频播放速度错误的问题；`preview_video_tests`（ctest `preview_video_export`）覆盖
+  4 帧小视频导出、进度、输出 FPS、质量校验与立即取消清理。
+- 预览新增 **Frame export**：`src/PreviewImageExport.{h,cpp}` 提供无 OpenCV 依赖的 RGB 帧
+  写出（PNG 使用 stored deflate 块，或按扩展名写 24 位 BMP）；点击 **Export current frame**
+  等待当前视角最终帧到达后导出，导出期间禁用按钮，视角改变时取消。`preview_tests` 逐像素
+  校验 PNG/BMP 输出与 PNG CRC。
+- 预览新增 **Presets & bookmarks** 与配置持久化：`src/PreviewConfig.{h,cpp}` 保存/加载
+  上次渲染/动画/导出设置、当前视图、HUD 开关和用户书签，带格式校验与临时文件原子替换；
+  内置 Seahorse Valley、1e6/1e12 深缩放、Misiurewicz 1e35、Elephant Valley、Triple Spiral、
+  Scepter Valley 等预设。配置文件默认位于平台配置目录，可用 `MB_PREVIEW_CONFIG` 指定路径。
+- 预览窗口完善：Windows 启用 Per-Monitor V2 DPI 感知并按内容缩放 ImGui，生成窗口图标，
+  标题栏同步显示视频/单帧导出进度；`--selftest` 扩展覆盖预设、PNG 导出与配置往返。
+  里程碑 C（GUI）并入 0.8 发布路线，不再单独保留 0.9。
 - 预览交互改进：鼠标拖拽按子像素累积并以整像素平移，低速移动不再丢失；深缩放平移/缩放
   通过 `HighPrecision::shift_center`/`center_shift_pixels` 在 MPFR 中更新完整中心文本，
   突破 double 的亚 ULP 中心限制。新增 `Mandelbrot::generate_region()`（CPU direct、GPU
