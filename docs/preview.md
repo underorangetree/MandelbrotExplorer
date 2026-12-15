@@ -27,6 +27,13 @@ Linux/macOS 可使用系统或 vcpkg 提供的同名 CMake 包（`glfw3`、`glad
 ctest --test-dir build/... -R "preview|preview_selftest"
 ```
 
+GitHub workflow（`cmake-linux.yml` / `cmake-windows.yml` / `cmake-macos.yml` 以及
+`python-wheels.yml` 的打包 job）已启用 `MANDELBROT_EXPLORER_WITH_GUI=ON`：Linux/macOS 通过
+`tools/setup_vcpkg_gui.sh` 安装 vcpkg 的 `imgui[glfw-binding,opengl3-binding]`、`glfw3`、
+`glad`（Linux 额外安装 X11/OpenGL 构建依赖，vcpkg 库在 Linux/macOS 静态链接），Windows 使用
+vcpkg 动态 `glfw3.dll` 并随应用包复制；应用包还会在临时目录运行
+`MandelbrotExplorerPreview --selftest` 做无窗口冒烟。
+
 ## 操作
 
 - **平移**：在图像区域按住左键拖动。鼠标位移按子像素累积并以整像素平移，低速拖动不会丢失；

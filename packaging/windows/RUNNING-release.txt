@@ -4,6 +4,12 @@ MandelbrotExplorer 0.7.0 — Windows x64 (GPU)
 Run:
     bin\MandelbrotExplorer.exe --help
     bin\MandelbrotExplorer.exe -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
+    bin\MandelbrotExplorerPreview.exe --selftest
+    bin\MandelbrotExplorerPreview.exe
+
+The optional preview window (MandelbrotExplorerPreview.exe) needs a desktop
+OpenGL context and CJK system fonts for the Chinese interface (English is the
+fallback when no system language is detected).
 
 The CLI defaults to --backend auto: it tries CUDA (if built), then Vulkan, and
 falls back to the CPU. This release package includes the Vulkan backend,

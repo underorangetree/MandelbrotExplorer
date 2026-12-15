@@ -4,6 +4,12 @@ MandelbrotExplorer 0.7.0 — Linux x86_64 (GPU)
 Run:
     ./bin/MandelbrotExplorer --help
     ./bin/MandelbrotExplorer -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
+    ./bin/MandelbrotExplorerPreview --selftest
+    ./bin/MandelbrotExplorerPreview
+
+The optional preview window requires an X11/OpenGL desktop session; CJK system
+fonts are loaded automatically for the Chinese interface (falling back to the
+default font if none is installed).
 
 The CLI defaults to --backend auto: it tries CUDA (if built), then Vulkan, and
 falls back to the CPU. This release package includes the Vulkan backend, the

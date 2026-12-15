@@ -202,10 +202,10 @@ auto run_preview_selftest(std::string& error) -> bool {
     const std::string image_path = "preview_selftest_frame.png";
     std::remove(image_path.c_str());
     std::string image_error;
-    if (!check(write_preview_frame_image(image_path, rgb.data(), image_width, image_height,
-                                         static_cast<std::size_t>(image_width) * 3u,
-                                         image_error),
-               "selftest PNG export failed", error)) {
+    if (!write_preview_frame_image(image_path, rgb.data(), image_width, image_height,
+                                   static_cast<std::size_t>(image_width) * 3u,
+                                   image_error)) {
+        error = "selftest PNG export failed: " + image_error;
         return false;
     }
     std::remove(image_path.c_str());
@@ -222,13 +222,13 @@ auto run_preview_selftest(std::string& error) -> bool {
     const std::string config_path = "preview_selftest_config.ini";
     std::remove(config_path.c_str());
     std::string config_error;
-    if (!check(save_preview_config(config_path, config, config_error),
-               "selftest config save failed", error)) {
+    if (!save_preview_config(config_path, config, config_error)) {
+        error = "selftest config save failed: " + config_error;
         return false;
     }
     PreviewConfig loaded;
-    if (!check(load_preview_config(config_path, loaded, config_error),
-               "selftest config load failed", error)) {
+    if (!load_preview_config(config_path, loaded, config_error)) {
+        error = "selftest config load failed: " + config_error;
         return false;
     }
     std::remove(config_path.c_str());

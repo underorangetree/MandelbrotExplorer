@@ -103,6 +103,13 @@
 - 预览窗口完善：Windows 启用 Per-Monitor V2 DPI 感知并按内容缩放 ImGui，生成窗口图标，
   标题栏同步显示视频/单帧导出进度；`--selftest` 扩展覆盖预设、PNG 导出与配置往返。
   里程碑 C（GUI）并入 0.8 发布路线，不再单独保留 0.9。
+- CI/打包接入 GUI：`cmake-linux.yml`、`cmake-windows.yml`、`cmake-macos.yml` 启用
+  `MANDELBROT_EXPLORER_WITH_GUI=ON` 并运行 `preview_selftest`；新增 `tools/setup_vcpkg_gui.sh`
+  为 Linux/macOS 安装 vcpkg 的 `imgui[glfw-binding,opengl3-binding]`、`glfw3`、`glad`
+  （Linux 补充 X11/OpenGL 构建依赖）；`python-wheels.yml` 的三个应用包 job 启用 GUI 并复制
+  Windows `glfw3.dll`；`tools/package_linux_app.sh` 处理 `MandelbrotExplorerPreview` 及其
+  依赖；三平台应用包新增 `docs/preview.md` 与 `MandelbrotExplorerPreview --selftest` 冒烟；
+  平台 workflow 增加 `workflow_dispatch` 便于手动触发验证（wheel job 保持 GUI-free）。
 - 预览窗口新增中英双语界面：顶部 **Language / 语言** 支持“自动（跟随系统）/English/中文”，
   面板标签/按钮/提示、HUD、常见状态与导出/图片错误信息均有中英文；选择保存到配置
   `language=auto|en|zh`（默认 `auto`，缺失字段兼容）。自动加载系统 CJK 字体（Windows

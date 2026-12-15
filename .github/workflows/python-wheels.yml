@@ -63,18 +63,23 @@ jobs:
     steps:
     - uses: actions/checkout@v6
 
-    - name: Install OpenCV, Vulkan, high-precision deps and patchelf
+    - name: Install OpenCV, Vulkan, high-precision and GUI build deps, patchelf
       run: |
         sudo apt-get update
-        sudo apt-get install -y libopencv-dev libvulkan-dev libboost-dev libmpfr-dev libgmp-dev patchelf
+        sudo apt-get install -y libopencv-dev libvulkan-dev libboost-dev libmpfr-dev libgmp-dev patchelf xorg-dev libglu1-mesa-dev libgl1-mesa-dev pkg-config
 
-    - name: Configure CMake (GPU + HP)
+    - name: Setup vcpkg GUI dependencies
+      run: bash tools/setup_vcpkg_gui.sh
+
+    - name: Configure CMake (GPU + HP + GUI)
       run: >
         cmake -S . -B build-package
+        -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
         -DCMAKE_BUILD_TYPE=Release
         -DBUILD_TESTING=OFF
         -DMANDELBROT_EXPLORER_WITH_GPU=ON
         -DMANDELBROT_EXPLORER_WITH_HP=ON
+        -DMANDELBROT_EXPLORER_WITH_GUI=ON
 
     - name: Build
       run: cmake --build build-package -j"$(nproc)"
@@ -88,10 +93,14 @@ jobs:
         cp bindings/python/mandelbrot_explorer/THIRD_PARTY_NOTICES.txt "$stage/"
         cp packaging/linux/RUNNING-release.txt "$stage/RUNNING.txt"
         mkdir -p "$stage/docs"
-        cp docs/precision.md docs/c-api.md docs/high-precision.md "$stage/docs/"
+        cp docs/precision.md docs/c-api.md docs/high-precision.md docs/preview.md "$stage/docs/"
         bash tools/package_linux_app.sh "$stage"
         env -u LD_LIBRARY_PATH "$stage/bin/MandelbrotExplorer" --version
         env -u LD_LIBRARY_PATH "$stage/bin/MandelbrotExplorer" -s 64x64 --maxiter 8 --fps 2 --duration 1 -o /tmp/package_test.mp4
+        smoke_dir="$PWD/dist/smoke"
+        mkdir -p "$smoke_dir"
+        (cd "$smoke_dir" && env -u LD_LIBRARY_PATH "$GITHUB_WORKSPACE/$stage/bin/MandelbrotExplorerPreview" --selftest)
+        rm -rf "$smoke_dir"
         tar -czf "dist/$name.tar.gz" -C dist/stage "$name"
         (cd dist && sha256sum "$name.tar.gz" > SHA256SUMS-linux.txt)
 
@@ -122,16 +131,16 @@ jobs:
         "OpenCV_DIR=$configDir" | Out-File -FilePath $env:GITHUB_ENV -Append
         "OPENCV_BIN=$binDir" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-    - name: Install Vulkan loader and high-precision deps
+    - name: Install Vulkan loader, high-precision and GUI deps
       shell: pwsh
       run: |
         $vcpkg = $env:VCPKG_INSTALLATION_ROOT
         if (-not $vcpkg) { $vcpkg = "C:\vcpkg" }
         "VCPKG_INSTALLATION_ROOT=$vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Append
-        & "$vcpkg\vcpkg.exe" install vulkan-loader:x64-windows boost-multiprecision:x64-windows mpfr:x64-windows --clean-after-build
+        & "$vcpkg\vcpkg.exe" install vulkan-loader:x64-windows boost-multiprecision:x64-windows mpfr:x64-windows "imgui[glfw-binding,opengl3-binding]:x64-windows" glfw3:x64-windows glad:x64-windows --clean-after-build
         if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed" }
 
-    - name: Configure CMake (GPU + HP)
+    - name: Configure CMake (GPU + HP + GUI)
       run: >
         cmake -S . -B build-package
         -G "Visual Studio 17 2022" -A x64
@@ -140,6 +149,7 @@ jobs:
         -DBUILD_TESTING=OFF
         -DMANDELBROT_EXPLORER_WITH_GPU=ON
         -DMANDELBROT_EXPLORER_WITH_HP=ON
+        -DMANDELBROT_EXPLORER_WITH_GUI=ON
 
     - name: Build
       run: cmake --build build-package --config Release --parallel
@@ -154,6 +164,7 @@ jobs:
           Where-Object { $_.Name -notmatch 'd\.dll$' } |
           Copy-Item -Destination "$stage\bin" -Force
         Copy-Item "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin\vulkan-1.dll" "$stage\bin" -Force
+        Copy-Item "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin\glfw3.dll" "$stage\bin" -Force
         Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin\*.dll" |
           Where-Object { $_.Name -match '(?i)(mpfr|gmp)' } |
           Copy-Item -Destination "$stage\bin" -Force
@@ -166,13 +177,23 @@ jobs:
         Copy-Item -Path bindings/python/mandelbrot_explorer/THIRD_PARTY_NOTICES.txt -Destination "$stage\THIRD_PARTY_NOTICES.txt" -Force
         Copy-Item -Path packaging/windows/RUNNING-release.txt -Destination "$stage\RUNNING.txt" -Force
         New-Item -ItemType Directory "$stage\docs" -Force | Out-Null
-        Copy-Item -Path docs/precision.md, docs/c-api.md -Destination "$stage\docs" -Force
+        Copy-Item -Path docs/precision.md, docs/c-api.md, docs/high-precision.md, docs/preview.md -Destination "$stage\docs" -Force
         $savedPath = $env:PATH
         $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -and $_ -ne $env:OPENCV_BIN }) -join ';'
         & "$stage\bin\MandelbrotExplorer.exe" --version
         if ($LASTEXITCODE -ne 0) { throw "packaged executable failed to start" }
         & "$stage\bin\MandelbrotExplorer.exe" -s 64x64 --maxiter 8 --fps 2 --duration 1 -o "$env:TEMP\package_test.mp4"
         if ($LASTEXITCODE -ne 0) { throw "packaged executable failed to render" }
+        $preview = (Resolve-Path "$stage\bin\MandelbrotExplorerPreview.exe").Path
+        New-Item -ItemType Directory "dist\smoke" -Force | Out-Null
+        Push-Location "dist\smoke"
+        try {
+          & $preview --selftest
+          if ($LASTEXITCODE -ne 0) { throw "packaged preview selftest failed" }
+        } finally {
+          Pop-Location
+        }
+        Remove-Item -Recurse -Force "dist\smoke"
         $env:PATH = $savedPath
         New-Item -ItemType Directory dist -Force | Out-Null
         Compress-Archive -Path $stage -DestinationPath "dist/$name.zip" -CompressionLevel Optimal
@@ -200,14 +221,19 @@ jobs:
     - uses: actions/checkout@v6
 
     - name: Install OpenCV, Ninja, Vulkan loader, MoltenVK and high-precision deps
-      run: brew install opencv ninja vulkan-loader molten-vk boost mpfr gmp
+      run: brew install opencv ninja vulkan-loader molten-vk boost mpfr gmp pkg-config
 
-    - name: Configure CMake (GPU + HP)
-      run: >
+    - name: Setup vcpkg GUI dependencies
+      run: bash tools/setup_vcpkg_gui.sh
+
+    - name: Configure CMake (GPU + HP + GUI)
+      run: >-
         cmake --preset macos-brew
+        -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
         -DBUILD_TESTING=OFF
         -DMANDELBROT_EXPLORER_WITH_GPU=ON
         -DMANDELBROT_EXPLORER_WITH_HP=ON
+        -DMANDELBROT_EXPLORER_WITH_GUI=ON
 
     - name: Build
       run: cmake --build --preset macos-brew-release --parallel
@@ -221,9 +247,14 @@ jobs:
         cp bindings/python/mandelbrot_explorer/THIRD_PARTY_NOTICES.txt "$stage/"
         cp packaging/macos/RUNNING-release.txt "$stage/RUNNING.txt"
         mkdir -p "$stage/docs"
-        cp docs/precision.md docs/c-api.md docs/high-precision.md "$stage/docs/"
+        cp docs/precision.md docs/c-api.md docs/high-precision.md docs/preview.md "$stage/docs/"
         "$stage/bin/MandelbrotExplorer" --version
         "$stage/bin/MandelbrotExplorer" -s 64x64 --maxiter 8 --fps 2 --duration 1 -o /tmp/package_test.mp4
+        preview="$(cd "$stage/bin" && pwd)/MandelbrotExplorerPreview"
+        smoke_dir="$PWD/dist/smoke"
+        mkdir -p "$smoke_dir"
+        (cd "$smoke_dir" && "$preview" --selftest)
+        rm -rf "$smoke_dir"
         tar -czf "dist/$name.tar.gz" -C dist/stage "$name"
         (cd dist/stage && zip -qry "../$name.zip" "$name")
         shasum -a 256 "dist/$name.tar.gz" "dist/$name.zip" > dist/SHA256SUMS-macos.txt

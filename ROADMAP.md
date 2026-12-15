@@ -119,9 +119,12 @@ wheel 与现有 CI 不受影响。
       渲染/导出视频（编码器/质量）、导出单帧图片、进度与取消、错误提示
 - [x] 配置持久化：上次设置、预设点（书签）；内置著名坐标预设库
 - [x] 应用细节：Windows DPI 感知、窗口图标、标题栏进度
-- [ ] 打包：GUI 作为可选组件（不影响 core/wheel/headless）；CPack 含 GUI；Windows 随包 GUI 运行库；
-      （可选）Windows 安装器（NSIS/WiX）
-- [ ] 测试：CI 编译 GUI + headless 冒烟，人工验收清单（本地 `preview_selftest`/`preview_tests` 已覆盖）
+- [x] 打包：GUI 作为可选组件（不影响 core/wheel/headless）；CPack/应用包 workflow 启用
+      `WITH_GUI=ON`，Windows 随包 `glfw3.dll`，Linux `package_linux_app.sh` 处理预览可执行文件，
+      Linux/macOS 通过 vcpkg 静态链接 GUI 依赖
+- [ ] （可选）Windows 安装器（NSIS/WiX）
+- [ ] 测试：CI 编译 GUI + headless 冒烟（三平台 workflow 已补齐，待推送后在 GitHub 验证；
+      本地 `preview_selftest`/`preview_tests` 已覆盖），人工验收清单
 - [x] 中英双语界面：界面/渲染/预设书签/动画/图片与视频导出/叠加显示、HUD 与常见状态/错误提示
       均可切换英文/中文；默认自动跟随系统语言，选择随配置持久化；自动加载系统 CJK 字体
 
@@ -152,7 +155,7 @@ wheel 与现有 CI 不受影响。
       （RTX 5060 Laptop CUDA：1280×800 窗口 double-single GPU realtime ~120 FPS，
       动画、暂停、拖动平移、滚轮缩放验证；验证记录见 `docs/preview.md`）
 - [ ] GUI 发布工程：CI 编译 GUI + `preview_selftest`，CPack/应用包启用 `WITH_GUI`（Windows 随包
-      `glfw3.dll`），确认 Linux/macOS GUI 依赖可用
+      `glfw3.dll`），确认 Linux/macOS GUI 依赖可用（workflow 已补齐，待推送后在 GitHub 验证）
 - [ ] 全平台 CI 绿灯后打 `v0.8.0` tag，复用现有 wheel + GPU 应用包 + Release/PyPI 流程
 
 ## 其他 1.0 前可做（加性）

@@ -1,6 +1,7 @@
 name: CMake on Windows (MSVC)
 
 on:
+  workflow_dispatch:
   push:
     branches: [ "main" ]
   pull_request:
@@ -62,13 +63,13 @@ jobs:
         "OpenCV_DIR=$configDir" | Out-File -FilePath $env:GITHUB_ENV -Append
         "OPENCV_BIN=$binDir" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-    - name: Install Vulkan loader and high-precision deps (vcpkg)
+    - name: Install Vulkan loader, high-precision and GUI deps (vcpkg)
       shell: pwsh
       run: |
         $vcpkg = $env:VCPKG_INSTALLATION_ROOT
         if (-not $vcpkg) { $vcpkg = "C:\vcpkg" }
         "VCPKG_INSTALLATION_ROOT=$vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Append
-        & "$vcpkg\vcpkg.exe" install vulkan-loader:x64-windows boost-multiprecision:x64-windows mpfr:x64-windows --clean-after-build
+        & "$vcpkg\vcpkg.exe" install vulkan-loader:x64-windows boost-multiprecision:x64-windows mpfr:x64-windows "imgui[glfw-binding,opengl3-binding]:x64-windows" glfw3:x64-windows glad:x64-windows --clean-after-build
         if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed" }
         Join-Path $vcpkg "installed\x64-windows\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
 
@@ -81,6 +82,7 @@ jobs:
         -DBUILD_TESTING=ON
         -DMANDELBROT_EXPLORER_WITH_GPU=ON
         -DMANDELBROT_EXPLORER_WITH_HP=ON
+        -DMANDELBROT_EXPLORER_WITH_GUI=ON
 
     - name: Build
       run: cmake --build build --config Release --parallel
@@ -101,6 +103,7 @@ jobs:
           Where-Object { $_.Name -notmatch 'd\.dll$' } |
           Copy-Item -Destination "$stage\bin" -Force
         Copy-Item "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin\vulkan-1.dll" "$stage\bin" -Force
+        Copy-Item "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin\glfw3.dll" "$stage\bin" -Force
         Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin\*.dll" |
           Where-Object { $_.Name -match '(?i)(mpfr|gmp)' } |
           Copy-Item -Destination "$stage\bin" -Force
@@ -113,15 +116,26 @@ jobs:
         Copy-Item -Path bindings/python/mandelbrot_explorer/THIRD_PARTY_NOTICES.txt -Destination "$stage\THIRD_PARTY_NOTICES.txt" -Force
         Copy-Item -Path packaging/windows/RUNNING-release.txt -Destination "$stage\RUNNING.txt" -Force
         New-Item -ItemType Directory "$stage\docs" -Force | Out-Null
-        Copy-Item -Path docs/precision.md, docs/c-api.md, docs/high-precision.md -Destination "$stage\docs" -Force
+        Copy-Item -Path docs/precision.md, docs/c-api.md, docs/high-precision.md, docs/preview.md -Destination "$stage\docs" -Force
         # Smoke-test the staged package without the OpenCV bin on PATH so a
         # missing runtime DLL is detected here rather than by users.
         $savedPath = $env:PATH
-        $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -and $_ -ne $env:OPENCV_BIN }) -join ';'
+        $vcpkgBin = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed\x64-windows\bin"
+        $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -and $_ -ne $env:OPENCV_BIN -and $_ -ne $vcpkgBin }) -join ';'
         & "$stage\bin\MandelbrotExplorer.exe" --version
         if ($LASTEXITCODE -ne 0) { throw "packaged executable failed to start" }
         & "$stage\bin\MandelbrotExplorer.exe" -s 64x64 --maxiter 8 --fps 2 --duration 1 -o "$env:TEMP\package_test.mp4"
         if ($LASTEXITCODE -ne 0) { throw "packaged executable failed to render" }
+        $preview = (Resolve-Path "$stage\bin\MandelbrotExplorerPreview.exe").Path
+        New-Item -ItemType Directory "dist\smoke" -Force | Out-Null
+        Push-Location "dist\smoke"
+        try {
+          & $preview --selftest
+          if ($LASTEXITCODE -ne 0) { throw "packaged preview selftest failed" }
+        } finally {
+          Pop-Location
+        }
+        Remove-Item -Recurse -Force "dist\smoke"
         $env:PATH = $savedPath
         New-Item -ItemType Directory dist -Force | Out-Null
         Compress-Archive -Path $stage -DestinationPath "dist/$name.zip" -CompressionLevel Optimal

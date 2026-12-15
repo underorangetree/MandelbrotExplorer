@@ -7,6 +7,11 @@ Requires macOS 15+ and Homebrew OpenCV plus the Vulkan/MoltenVK and high-precisi
 Run:
     ./bin/MandelbrotExplorer --help
     ./bin/MandelbrotExplorer -s 1280x720 --maxiter 1000 --fps 30 --duration 5 -o zoom.mp4
+    ./bin/MandelbrotExplorerPreview --selftest
+    ./bin/MandelbrotExplorerPreview
+
+The optional preview window must run from a macOS desktop session and loads
+system CJK fonts automatically for the Chinese interface.
 
 The CLI defaults to --backend auto: it tries Vulkan (through MoltenVK) and
 falls back to the CPU. On consumer GPUs float64 may fall back to the CPU by

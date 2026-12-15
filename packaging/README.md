@@ -11,16 +11,21 @@ is used automatically and CPU fallback works everywhere.
 2. **`v*` tags (Python wheels workflow)** — GPU packages built by the release
    jobs and attached to the GitHub Release together with the wheels:
    - `package-linux-x86_64`: `MandelbrotExplorer-0.7.0-linux-x86_64.tar.gz`
-     (Vulkan + bundled loader/OpenCV/FFmpeg/MPFR/GMP)
+     (Vulkan + bundled loader/OpenCV/FFmpeg/MPFR/GMP + optional GUI preview)
    - `package-windows-x64`: `...-windows-x64.zip` / `.tar.gz`
-     (Vulkan + `vulkan-1.dll` + bundled MPFR/GMP; CUDA is not included)
+     (Vulkan + `vulkan-1.dll` + bundled MPFR/GMP/GLFW; CUDA is not included)
    - `package-macos-arm64`: `...-macos-arm64.tar.gz` / `.zip`
      (macOS 15+ arm64; Vulkan via MoltenVK; high-precision via Homebrew MPFR/GMP;
      requires `brew install opencv vulkan-loader molten-vk mpfr gmp`)
 
 Each package contains `RUNNING.txt`, `LICENSE`, `README.md`, `CHANGELOG.md`,
-`THIRD_PARTY_NOTICES.txt` and `docs/`. Each platform also uploads a separate
-`SHA256SUMS-*.txt` release asset next to the archives.
+`THIRD_PARTY_NOTICES.txt` and `docs/`. All application packages enable
+`MANDELBROT_EXPLORER_WITH_GUI=ON` and include `MandelbrotExplorerPreview`
+(the GUI dependencies GLFW/ImGui/glad come from vcpkg; Linux/macOS link them
+statically and Windows ships `glfw3.dll`). The package jobs smoke-test both the
+CLI and `MandelbrotExplorerPreview --selftest` in a temporary directory.
+Each platform also uploads a separate `SHA256SUMS-*.txt` release asset next to
+the archives.
 
 ## Tag release flow
 
@@ -49,10 +54,15 @@ On consumer GPUs float64 may still choose the CPU by the FP64 policy; use
 `--precision float32` for GPU preview/export. The Windows/Linux packages bundle
 their Vulkan loader; the macOS package uses the Homebrew loader/MoltenVK.
 
-All package jobs enable `MANDELBROT_EXPLORER_WITH_HP=ON`. Linux bundles
-MPFR/GMP through `package_linux_app.sh`, Windows copies the vcpkg DLLs, and
-macOS uses the Homebrew `mpfr`/`gmp` runtime. The v0.7.0 release assets predate
-the HP integration; the next tag builds include it.
+All package jobs enable `MANDELBROT_EXPLORER_WITH_HP=ON` and
+`MANDELBROT_EXPLORER_WITH_GUI=ON`. Linux bundles MPFR/GMP and the preview
+executable's runtime dependencies through `package_linux_app.sh`, Windows copies
+the vcpkg DLLs (including `glfw3.dll`), and macOS uses the Homebrew `mpfr`/`gmp`
+runtime with GUI dependencies linked statically from vcpkg. The GUI preview
+needs a desktop OpenGL environment (Windows/macOS or X11/OpenGL on Linux); the
+Chinese interface needs a system CJK font (Windows/macOS/Linux fonts are
+auto-detected, with ImGui's default fallback). The v0.7.0 release assets predate
+the HP/GUI integration; the next tag builds include both.
 
 ## Manual upload
 

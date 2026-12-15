@@ -13,6 +13,7 @@ fi
 
 ROOT=$1
 BIN="$ROOT/bin/MandelbrotExplorer"
+PREVIEW_BIN="$ROOT/bin/MandelbrotExplorerPreview"
 LIB="$ROOT/lib"
 PATCHELF=${PATCHELF:-patchelf}
 
@@ -25,8 +26,13 @@ if ! command -v "$PATCHELF" >/dev/null 2>&1; then
     exit 1
 fi
 
+bins=("$BIN")
+if [ -x "$PREVIEW_BIN" ]; then
+    bins+=("$PREVIEW_BIN")
+fi
+
 declare -A seen
-queue=("$BIN")
+queue=("${bins[@]}")
 
 # The installed C ABI/video libraries are already part of the package; seed
 # them so their dependencies are processed but the files are not copied over.
@@ -66,12 +72,14 @@ while [ ${#queue[@]} -gt 0 ]; do
     done < <(ldd "$path" 2>/dev/null | awk '/=> \// {print $3}')
 done
 
-"$PATCHELF" --set-rpath '$ORIGIN/../lib' "$BIN"
+for bin in "${bins[@]}"; do
+    "$PATCHELF" --set-rpath '$ORIGIN/../lib' "$bin"
+done
 while IFS= read -r -d '' lib; do
     "$PATCHELF" --set-rpath '$ORIGIN' "$lib"
 done < <(find "$LIB" -maxdepth 1 -type f -name '*.so.*' -print0)
 
-max_glibc=$(objdump -T "$BIN" $(find "$LIB" -maxdepth 1 -type f -name '*.so.*' -print) 2>/dev/null |
+max_glibc=$(objdump -T "${bins[@]}" $(find "$LIB" -maxdepth 1 -type f -name '*.so.*' -print) 2>/dev/null |
     grep -o 'GLIBC_[0-9.]*' | sort -V | tail -n1)
 echo "maximum GLIBC symbol: ${max_glibc:-unknown}" | tee "$ROOT/glibc_requirement.txt"
 
