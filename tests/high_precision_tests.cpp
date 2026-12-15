@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -118,6 +119,32 @@ void test_reference_orbit_high_precision_center() {
 
 auto render_iterations(Mandelbrot& mandelbrot, int height) -> std::vector<std::int32_t>;
 
+void test_reference_orbit_set() {
+    const auto set = mandelbrot::compute_reference_orbit_set(
+        {"0", "0"}, 8, 128, {{0.25, 0.0}, {-0.25, 0.0}});
+    CHECK(set.primary.size() == 9);
+    CHECK(!set.primary.escaped);
+    CHECK(set.secondary.size() == 2);
+    for (const auto& secondary : set.secondary) {
+        CHECK(!secondary.empty());
+        CHECK(secondary.real[0] == 0.0);
+        CHECK(secondary.imag[0] == 0.0);
+    }
+    CHECK(set.secondary[0].offset_real == 0.25);
+    CHECK(set.secondary[1].offset_real == -0.25);
+    CHECK(close(set.secondary[0].real[1], 0.25));
+    CHECK(close(set.secondary[1].real[1], -0.25));
+
+    bool threw = false;
+    try {
+        (void)mandelbrot::compute_reference_orbit_set(
+            {"0", "0"}, 4, 128, {{std::numeric_limits<double>::infinity(), 0.0}});
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
 void test_deep_zoom_center_precision() {
     // Misiurewicz parameter c^3 + 2c^2 + 2c + 2 = 0 with 100 decimal digits.
     // The double-rounded center is only good to ~16 digits, so this view
@@ -162,6 +189,34 @@ void test_deep_zoom_center_precision() {
         std::fprintf(stderr, "deep zoom/scalar MPFR differences: %d\n", differences);
     }
     CHECK(differences == 0);
+
+    const double offset_x = 0.5 * width * delta;
+    const double offset_y = 0.5 * height * delta;
+    auto orbit_set = std::make_shared<mandelbrot::ReferenceOrbitSet>(
+        mandelbrot::compute_reference_orbit_set(
+            {center_x_text, center_y_text}, max_iterations, bits,
+            {{-offset_x, -offset_y},
+             {offset_x, -offset_y},
+             {-offset_x, offset_y},
+             {offset_x, offset_y}}));
+    auto table = mandelbrot::build_bla_table(orbit_set->primary, 3.0 / zoom, 1e-4);
+    CHECK(table != nullptr);
+    Mandelbrot rebased(width, height, max_iterations, 1);
+    rebased.set_reference_orbits(std::move(orbit_set));
+    rebased.set_bla_table(table);
+    rebased.set_perturbation_enabled(true);
+    CHECK(rebased.set_perturbation_kernel("bla"));
+    rebased.setView(zoom, center_x, center_y);
+    const auto bla_actual = render_iterations(rebased, height);
+    int bla_differences = 0;
+    for (std::size_t index = 0; index < actual.size(); ++index) {
+        bla_differences += actual[index] != bla_actual[index] ? 1 : 0;
+    }
+    if (bla_differences != 0) {
+        std::fprintf(stderr, "deep zoom/BLA multi-reference differences: %d\n",
+                     bla_differences);
+    }
+    CHECK(bla_differences == 0);
 }
 
 auto render_iterations(Mandelbrot& mandelbrot, int height) -> std::vector<std::int32_t> {
@@ -537,6 +592,7 @@ auto main() -> int {
     test_reference_orbit_inside();
     test_reference_orbit_escapes();
     test_reference_orbit_high_precision_center();
+    test_reference_orbit_set();
     test_deep_zoom_center_precision();
     test_perturbation_matches_direct_f64();
     test_perturbation_avx2_matches_scalar();

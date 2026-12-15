@@ -208,9 +208,30 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
             const auto bits = mandelbrot::high_precision_bits(
                 deepest_zoom,
                 std::max(std::fabs(config.animation.center_x), std::fabs(config.animation.center_y)));
-            auto orbit = std::make_shared<mandelbrot::ReferenceOrbit>(
-                mandelbrot::compute_reference_orbit(
-                    {config.center_x_text, config.center_y_text}, config.max_iterations, bits));
+            const char* const multi_env = std::getenv("MB_MULTI_REFERENCE");
+            const bool multi_disabled =
+                multi_env != nullptr &&
+                (std::strcmp(multi_env, "0") == 0 || std::strcmp(multi_env, "off") == 0 ||
+                 std::strcmp(multi_env, "false") == 0);
+            std::vector<std::pair<double, double>> secondary_offsets;
+            if (!multi_disabled) {
+                const double delta =
+                    4.0 / std::max(config.width, config.height) / deepest_zoom;
+                const double offset_x = 0.5 * config.width * delta;
+                const double offset_y = 0.5 * config.height * delta;
+                secondary_offsets = {
+                    {-offset_x, -offset_y},
+                    {offset_x, -offset_y},
+                    {-offset_x, offset_y},
+                    {offset_x, offset_y},
+                };
+            }
+            auto orbit_set = std::make_shared<mandelbrot::ReferenceOrbitSet>(
+                mandelbrot::compute_reference_orbit_set(
+                    {config.center_x_text, config.center_y_text}, config.max_iterations, bits,
+                    secondary_offsets));
+            auto orbit = std::shared_ptr<mandelbrot::ReferenceOrbit>(
+                orbit_set, &orbit_set->primary);
             const std::size_t points = orbit->size();
             const bool escaped = orbit->escaped;
             const char* const requested_kernel = std::getenv("MB_PERTURBATION_KERNEL");
@@ -275,10 +296,13 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
                 std::cout << "Series approximation: auto (terms " << min_terms << ".."
                           << max_terms << ", epsilon " << epsilon << ").\n";
             }
-            mandelbrot.set_reference_orbit(std::move(orbit));
+            mandelbrot.set_reference_orbits(std::move(orbit_set));
             has_hp_orbit = true;
             std::cout << "High-precision reference orbit: " << points << " points at " << bits
                       << " bits";
+            if (!secondary_offsets.empty()) {
+                std::cout << " (+" << secondary_offsets.size() << " secondary references)";
+            }
             if (escaped) {
                 std::cout << " (escaped early; deeper pixels fall back to double).";
             }

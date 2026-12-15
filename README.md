@@ -453,8 +453,10 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
   足够位数。多项式级数近似（SA）默认自动启用，支持标量/AVX2/AVX-512/NEON 与
   Vulkan/CUDA GPU。GPU BLA/SA 默认自动选择，但 RTX 5060 Laptop（FP64/FP32 ≈ 1/18）在
   1080p/4K/8K 内部与边界视角均慢于 CPU，因此自动模式仍选 CPU；`--gpu-bla` 可强制 GPU，
-  失败则回退 CPU。glitch 检测目前只回退直接 double，真正的多参考 rebasing 与
-  double-single GPU 路径尚未实现。
+  失败则回退 CPU。高精度深缩放默认启用 CPU 多参考 rebasing：主参考 + 4 个视口四角辅参考，
+  BLA glitch 像素用辅参考重算，全部失败才回退直接 double；`MB_MULTI_REFERENCE=0` 可关闭
+  辅参考（存在辅参考时 GPU BLA 自动回退 CPU 以保证精度）。GPU 侧多参考与 double-single
+  GPU 路径尚未完全实现。
   C ABI/Python 也还没有高精度字符串中心 API。细节见
   [docs/high-precision.md](docs/high-precision.md)。
 - Vulkan/CUDA 后端当前是 GPU-only + CPU 回退，没有 CPU+GPU 混合调度；对低迭代/浅缩放场景，

@@ -5,6 +5,8 @@
 
 namespace {
 
+constexpr double glitch_g = 1e-8;
+
 void write_pixel(const PerturbationRowContext& context, int col, int iteration) {
     if (context.iterations != nullptr) {
         context.iterations[col] = iteration;
@@ -15,6 +17,74 @@ void write_pixel(const PerturbationRowContext& context, int col, int iteration) 
         pixel_ptr[1] = context.color_map[iteration][1];
         pixel_ptr[2] = context.color_map[iteration][2];
     }
+}
+
+// Retries one glitched pixel with a secondary reference orbit from iteration 0.
+// Returns -1 when that reference also glitches or does not cover max_iterations.
+auto render_with_secondary_reference(const mandelbrot::SecondaryReferenceOrbit& reference,
+                                     double dc_real, double dc_imag,
+                                     int max_iterations) -> int {
+    const int orbit_points = static_cast<int>(reference.size());
+    if (orbit_points <= max_iterations) {
+        return -1;
+    }
+    double dzr = 0.0;
+    double dzi = 0.0;
+    int iter = 0;
+    while (iter < max_iterations) {
+        const double zr = reference.real[static_cast<std::size_t>(iter)] + dzr;
+        const double zi = reference.imag[static_cast<std::size_t>(iter)] + dzi;
+        const double magnitude = (zr * zr) + (zi * zi);
+        if (magnitude >= 4.0) {
+            break;
+        }
+        if (iter > 0) {
+            const double ref_real = reference.real[static_cast<std::size_t>(iter)];
+            const double ref_imag = reference.imag[static_cast<std::size_t>(iter)];
+            const double ref_magnitude = (ref_real * ref_real) + (ref_imag * ref_imag);
+            if (magnitude < glitch_g * ref_magnitude) {
+                return -1;
+            }
+        }
+        if (iter + 1 >= orbit_points) {
+            return -1;
+        }
+        const double two_zr = 2.0 * reference.real[static_cast<std::size_t>(iter)];
+        const double two_zi = 2.0 * reference.imag[static_cast<std::size_t>(iter)];
+        double next_r = std::fma(two_zr, dzr, dc_real);
+        next_r = std::fma(-two_zi, dzi, next_r);
+        next_r = std::fma(dzr, dzr, next_r);
+        next_r = std::fma(-dzi, dzi, next_r);
+        double next_i = std::fma(two_zr, dzi, dc_imag);
+        next_i = std::fma(two_zi, dzr, next_i);
+        next_i = std::fma(2.0 * dzr, dzi, next_i);
+        dzr = next_r;
+        dzi = next_i;
+        ++iter;
+    }
+    return iter;
+}
+
+auto resolve_glitch_with_secondary_orbits(const PerturbationRowContext& context,
+                                          double c_real, double c_imag) -> int {
+    if (context.secondary_orbits == nullptr || context.secondary_orbit_count <= 0) {
+        return -1;
+    }
+    for (int index = 0; index < context.secondary_orbit_count; ++index) {
+        const mandelbrot::SecondaryReferenceOrbit& reference =
+            context.secondary_orbits[index];
+        if (reference.empty()) {
+            continue;
+        }
+        const double dc_real = c_real - reference.offset_real;
+        const double dc_imag = c_imag - reference.offset_imag;
+        const int result = render_with_secondary_reference(reference, dc_real, dc_imag,
+                                                           context.max_iterations);
+        if (result >= 0) {
+            return result;
+        }
+    }
+    return -1;
 }
 
 } // namespace
@@ -92,7 +162,6 @@ void render_row_perturbation_bla(const PerturbationRowContext& context) {
         render_row_perturbation_scalar(context);
         return;
     }
-    constexpr double glitch_g = 1e-8;
     const int orbit_points = context.reference_points;
     const double row_offset =
         context.center_low_imag + ((context.row - (context.height / 2)) * context.delta);
@@ -150,7 +219,13 @@ void render_row_perturbation_bla(const PerturbationRowContext& context) {
                 (context.reference_real[iter] * context.reference_real[iter]) +
                 (context.reference_imag[iter] * context.reference_imag[iter]);
             if (iter > 0 && magnitude < glitch_g * ref_magnitude) {
-                direct_finish(zr, zi, center_real + c_real, center_imag + c_imag, iter);
+                const int rebased =
+                    resolve_glitch_with_secondary_orbits(context, c_real, c_imag);
+                if (rebased >= 0) {
+                    iter = rebased;
+                } else {
+                    direct_finish(zr, zi, center_real + c_real, center_imag + c_imag, iter);
+                }
                 break;
             }
 

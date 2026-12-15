@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include "BlaTable.h"
+#include "ReferenceOrbit.h"
 #include "SeriesApproximation.h"
 
 // Everything a kernel needs to render one row of the image. The framework
@@ -63,6 +64,10 @@ struct PerturbationRowContext {
     int x_end = 0;
     const mandelbrot::BlaTable* bla = nullptr;
     const mandelbrot::SeriesApproximation* sa = nullptr;
+    // Optional secondary reference orbits for glitch rebasing. Offsets are
+    // relative to the primary center.
+    const mandelbrot::SecondaryReferenceOrbit* secondary_orbits = nullptr;
+    int secondary_orbit_count = 0;
 };
 
 using PerturbationRowKernel = void (*)(const PerturbationRowContext&);

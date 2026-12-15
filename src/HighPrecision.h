@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <utility>
+#include <vector>
 #include "ReferenceOrbit.h"
 
 // Optional high-precision support used by the CLI. The core library stays
@@ -30,6 +32,16 @@ auto high_precision_bits(double zoom, double center_magnitude) -> std::uint32_t;
 auto compute_reference_orbit(const HighPrecisionCenter& center,
                              int max_iterations,
                              std::uint32_t bits) -> ReferenceOrbit;
+
+// Computes the primary orbit plus secondary reference orbits around
+// C + (offset_real, offset_imag) for each requested offset. Offsets are in the
+// c-plane and are added at full MPFR precision.
+auto compute_reference_orbit_set(
+    const HighPrecisionCenter& center,
+    int max_iterations,
+    std::uint32_t bits,
+    const std::vector<std::pair<double, double>>& secondary_offsets)
+    -> ReferenceOrbitSet;
 
 // Direct high-precision escape-time iteration for one pixel. Used by the
 // strategy benchmark to validate the perturbation/float64 paths at depths

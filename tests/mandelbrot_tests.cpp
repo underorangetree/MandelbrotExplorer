@@ -787,6 +787,55 @@ void test_gpu_float64_policy() {
     CHECK(decision.message.empty());
 }
 
+void test_multi_reference_glitch_rebase() {
+    constexpr int max_iterations = 16;
+    std::vector<double> primary_real(static_cast<std::size_t>(max_iterations) + 1, 1.0);
+    std::vector<double> primary_imag(static_cast<std::size_t>(max_iterations) + 1, 0.0);
+    primary_real[0] = 0.0;
+    mandelbrot::BlaTable table;
+    table.by_start.resize(static_cast<std::size_t>(max_iterations) + 1);
+
+    mandelbrot::SecondaryReferenceOrbit secondary;
+    secondary.offset_real = -1.0;
+    secondary.real.assign(static_cast<std::size_t>(max_iterations) + 1, 2.0);
+    secondary.imag.assign(static_cast<std::size_t>(max_iterations) + 1, 0.0);
+    secondary.real[0] = 0.0;
+
+    PerturbationRowContext context{
+        .reference_real = primary_real.data(),
+        .reference_imag = primary_imag.data(),
+        .reference_points = max_iterations + 1,
+        .max_iterations = max_iterations,
+        .width = 2,
+        .height = 1,
+        .row = 0,
+        .delta = 1.0,
+        .row_ptr = nullptr,
+        .iterations = nullptr,
+        .color_map = nullptr,
+        .x_begin = 0,
+        .x_end = 2,
+        .bla = &table,
+        .sa = nullptr,
+    };
+    std::array<std::int32_t, 2> iterations{};
+    context.iterations = iterations.data();
+
+    // Column 0 has dc = -1 and hits a glitch against the primary orbit at
+    // iteration 1. Without secondary references it falls back to direct
+    // double iteration; with the secondary reference it rebases and escapes at
+    // iteration 1.
+    render_row_perturbation_bla(context);
+    CHECK(iterations[0] == max_iterations);
+    CHECK(iterations[1] == max_iterations);
+
+    context.secondary_orbits = &secondary;
+    context.secondary_orbit_count = 1;
+    render_row_perturbation_bla(context);
+    CHECK(iterations[0] == 1);
+    CHECK(iterations[1] == max_iterations);
+}
+
 void test_auto_gpu_perturbation_policy() {
     CHECK(!auto_gpu_perturbation_preferred(0.05, 3840, 2160));
     CHECK(!auto_gpu_perturbation_preferred(0.05, 7680, 4320));
@@ -1135,6 +1184,7 @@ auto main() -> int {
     test_backend_band_failure_fallback();
     test_gpu_float64_policy();
     test_auto_gpu_perturbation_policy();
+    test_multi_reference_glitch_rebase();
     test_generate_into();
     test_iterations_and_pixel_order();
     test_video_codec_mapping();

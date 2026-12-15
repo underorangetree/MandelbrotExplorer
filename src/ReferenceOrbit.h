@@ -28,4 +28,24 @@ struct ReferenceOrbit {
     [[nodiscard]] auto size() const noexcept -> std::size_t { return real.size(); }
 };
 
+// A secondary reference orbit computed around a high-precision center that is
+// shifted from the primary center by (offset_real, offset_imag). Pixels that
+// glitch against the primary orbit are retried with a secondary reference.
+struct SecondaryReferenceOrbit {
+    double offset_real = 0.0;
+    double offset_imag = 0.0;
+    std::vector<double> real;
+    std::vector<double> imag;
+
+    [[nodiscard]] auto empty() const noexcept -> bool { return real.empty(); }
+    [[nodiscard]] auto size() const noexcept -> std::size_t { return real.size(); }
+};
+
+struct ReferenceOrbitSet {
+    ReferenceOrbit primary;
+    std::vector<SecondaryReferenceOrbit> secondary;
+
+    [[nodiscard]] auto empty() const noexcept -> bool { return primary.empty(); }
+};
+
 } // namespace mandelbrot

@@ -78,6 +78,7 @@ private:
     bool gpu_perturbation_auto_ = false;
     std::string backend_error_;
     std::shared_ptr<const mandelbrot::ReferenceOrbit> reference_orbit_;
+    std::shared_ptr<const mandelbrot::ReferenceOrbitSet> reference_orbit_set_;
     std::shared_ptr<const mandelbrot::BlaTable> bla_table_;
     std::shared_ptr<const mandelbrot::SeriesApproximation> series_approximation_;
     bool auto_series_approximation_ = false;
@@ -142,7 +143,25 @@ public:
     // of Boost/MPFR. Pass nullptr to clear it and disable perturbation.
     void set_reference_orbit(std::shared_ptr<const mandelbrot::ReferenceOrbit> orbit) {
         reference_orbit_ = std::move(orbit);
+        reference_orbit_set_.reset();
         if (reference_orbit_ == nullptr || reference_orbit_->empty()) {
+            perturbation_enabled_ = false;
+        }
+        if (auto_series_approximation_) {
+            series_approximation_.reset();
+            auto_series_attempted_ = false;
+        }
+    }
+    // Installs a primary orbit plus secondary orbits used to rebase glitched
+    // pixels in the CPU BLA kernels. The primary remains available through the
+    // single-orbit APIs.
+    void set_reference_orbits(std::shared_ptr<const mandelbrot::ReferenceOrbitSet> orbits) {
+        reference_orbit_set_ = std::move(orbits);
+        if (reference_orbit_set_ != nullptr && !reference_orbit_set_->primary.empty()) {
+            reference_orbit_ = std::shared_ptr<const mandelbrot::ReferenceOrbit>(
+                reference_orbit_set_, &reference_orbit_set_->primary);
+        } else {
+            reference_orbit_.reset();
             perturbation_enabled_ = false;
         }
         if (auto_series_approximation_) {
@@ -152,6 +171,11 @@ public:
     }
     [[nodiscard]] auto has_reference_orbit() const -> bool {
         return reference_orbit_ != nullptr && !reference_orbit_->empty();
+    }
+    [[nodiscard]] auto secondary_reference_orbit_count() const -> int {
+        return reference_orbit_set_ != nullptr
+            ? static_cast<int>(reference_orbit_set_->secondary.size())
+            : 0;
     }
     // Optional BLA table for the "bla" perturbation kernel. The table is built
     // by the caller (CLI/benchmark) because its validity radius depends on the
