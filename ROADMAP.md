@@ -99,6 +99,8 @@ wheel 与现有 CI 不受影响。
 - [x] GPU 实时渲染：交互帧率下的平移/缩放；浅/中层 GPU direct（含 double-single/float32/
       float64），交互时跳过 HP 轨道；停止后按坐标 ULP 深度阈值转 CPU HP/BLA/SA 精细化或
       标记 `precision limited`；GPU 失败禁用并回退 CPU，可重试
+- [x] 预览视频导出：Video export 区域选择输出路径/编码器并生成动画，后台进度条显示帧数、
+      渲染 FPS/ETA，可取消；临时文件成功后才替换目标；`preview_video_export` 测试
 - [x] 交互：拖动平移（子像素累积、深缩放 MPFR 中心更新，仅渲染新暴露条带并复用旧区域）、
       滚轮以光标为中心缩放（旧帧显示变换复用至新帧/HP 细化完成）、双击/R 重置、即时调整
       maxiter/后端/精度/调色板/内核/线程/多参考/GPU BLA

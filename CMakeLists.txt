@@ -272,6 +272,21 @@ if(MANDELBROT_EXPLORER_WITH_HP)
 endif()
 set_target_properties(mandelbrot_explorer_preview_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# Optional OpenCV-based video export for the preview window. It stays a
+# separate static library so the headless preview core does not depend on
+# OpenCV; the GUI links it only when MANDELBROT_EXPLORER_WITH_VIDEO is ON.
+if(MANDELBROT_EXPLORER_WITH_VIDEO)
+    add_library(mandelbrot_explorer_preview_video STATIC
+        src/PreviewVideoExport.cpp
+        src/PreviewVideoExport.h)
+    target_link_libraries(mandelbrot_explorer_preview_video PUBLIC
+        mandelbrot_explorer_preview_core
+        ${OpenCV_LIBS})
+    target_compile_definitions(mandelbrot_explorer_preview_video PUBLIC
+        MANDELBROT_EXPLORER_PREVIEW_VIDEO=1)
+    set_target_properties(mandelbrot_explorer_preview_video PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
+
 # Shared library with a C ABI, callable from other languages through FFI.
 add_library(mandelbrot_explorer SHARED
     src/MandelbrotC.cpp
@@ -380,6 +395,9 @@ if(MANDELBROT_EXPLORER_WITH_GUI)
         glfw
         glad::glad
         OpenGL::GL)
+    if(TARGET mandelbrot_explorer_preview_video)
+        target_link_libraries(MandelbrotExplorerPreview PRIVATE mandelbrot_explorer_preview_video)
+    endif()
     if(MSVC)
         target_compile_definitions(MandelbrotExplorerPreview PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
     endif()
@@ -407,6 +425,9 @@ install(FILES
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/MandelbrotExplorer)
 
 set(_mandelbrot_targets mandelbrot_explorer_core mandelbrot_explorer mandelbrot_explorer_preview_core)
+if(MANDELBROT_EXPLORER_WITH_VIDEO)
+    list(APPEND _mandelbrot_targets mandelbrot_explorer_preview_video)
+endif()
 if(MANDELBROT_EXPLORER_WITH_GUI)
     list(APPEND _mandelbrot_targets MandelbrotExplorerPreview)
 endif()
@@ -463,6 +484,15 @@ if(BUILD_TESTING)
     add_executable(preview_tests tests/preview_tests.cpp)
     target_link_libraries(preview_tests PRIVATE mandelbrot_explorer_preview_core)
     add_test(NAME preview COMMAND preview_tests)
+
+    if(MANDELBROT_EXPLORER_WITH_VIDEO)
+        add_executable(preview_video_tests tests/preview_video_tests.cpp)
+        target_link_libraries(preview_video_tests PRIVATE
+            mandelbrot_explorer_preview_video
+            ${OpenCV_LIBS})
+        add_test(NAME preview_video_export COMMAND preview_video_tests)
+        set_tests_properties(preview_video_export PROPERTIES SKIP_RETURN_CODE 3)
+    endif()
 
     if(MANDELBROT_EXPLORER_WITH_GUI)
         add_test(NAME preview_selftest COMMAND MandelbrotExplorerPreview --selftest)

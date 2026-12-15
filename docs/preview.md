@@ -42,6 +42,10 @@ ctest --test-dir build/... -R "preview|preview_selftest"
 - **即时调整**：左侧面板可切换后端（`auto|cpu|gpu|vulkan|cuda`）、精度
   （`double-single|float32|float64`，预览默认 `double-single`）、调色板、CPU 内核、
   max iterations、线程数、多参考 rebasing、强制 GPU BLA，以及重试已失败的 GPU 后端。
+- **生成视频**：Video export 区域填写输出路径与编码器（默认 `mandelbrot_preview.mp4` /
+  `mp4v`），点击 **Generate video** 使用当前动画参数、当前视口分辨率与渲染设置导出；
+  进度条显示帧数、渲染 FPS、已用时间/预计剩余时间，可 **Cancel export**。导出在后台线程
+  运行，先写同目录临时文件，成功后才替换目标文件，失败/取消不会留下半成品。
 
 ## 渲染流程与精度策略
 
@@ -82,7 +86,9 @@ UI 线程只负责 GLFW/ImGui 输入、OpenGL 纹理上传与显示；渲染工�
 
 - `src/ProgressiveRenderer.{h,cpp}`：与 UI 无关的渐进渲染/取消/最新帧管线。
 - `src/PreviewController.{h,cpp}`：交互、动画与设置状态机，可无显示单元测试。
-- `src/PreviewApp.cpp`：GLFW/ImGui/OpenGL 前端与 `--selftest`。
+- `src/PreviewVideoExport.{h,cpp}`：OpenCV 视频导出 worker（`-DMANDELBROT_EXPLORER_WITH_VIDEO=ON`
+  时构建），支持 HP/BLA/SA、GPU/CPU 后端、进度、取消与原子替换输出文件。
+- `src/PreviewApp.cpp`：GLFW/ImGui/OpenGL 前端、导出 UI 与 `--selftest`。
 - `src/PreviewSelftest.{h,cpp}`：headless 冒烟测试，覆盖 CPU 渐进、交互、动画、调色板、
   GPU/回退与深层精度路径。
 - `tests/preview_tests.cpp`（ctest `preview`）：覆盖渐进阶段、取消/最新帧优先、增量平移
@@ -91,6 +97,8 @@ UI 线程只负责 GLFW/ImGui 输入、OpenGL 纹理上传与显示；渲染工�
   `MandelbrotExplorerPreview --selftest`。`gpu_tests` 比较 GPU 与 CPU 的
   `generate_region` 输出（float32/double-single/float64 逐字节一致），`mandelbrot_tests`
   验证 region 与整帧裁剪一致，`high_precision_tests` 验证 `shift_center` 深缩放精度。
+  `preview_video_tests`（ctest `preview_video_export`）用 64×36、4 帧动画验证后台导出、
+  进度状态、输出文件与完成/失败/不可用编码器跳过逻辑。
 
 ## 手动验收记录
 

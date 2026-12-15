@@ -84,6 +84,12 @@
   `glad`；核心库、C ABI、Python wheel 与 headless 构建不受影响。
 - 预览动画区域新增 **Set current as end** 按钮：直接把当前视角（中心与缩放）设为动画终点，
   当前画面不跳变；`PreviewController::set_animation_end_to_current()` 可供 headless 使用。
+- 预览新增后台视频导出（`src/PreviewVideoExport.{h,cpp}`，仅在
+  `MANDELBROT_EXPLORER_WITH_VIDEO=ON` 时构建）：左侧 Video export 区域可填输出路径、
+  选择编码器并点击 **Generate video**，使用当前动画参数、视口分辨率与渲染设置（含
+  HP/BLA/SA、GPU/CPU 后端、调色板/精度）；进度条显示帧数、渲染 FPS、已用时间/预计剩余
+  时间并支持取消。先写同目录临时文件，成功后原子替换目标，失败/取消不留半成品；
+  新增 `preview_video_tests`（ctest `preview_video_export`）覆盖 4 帧小视频导出与进度。
 - 预览交互改进：鼠标拖拽按子像素累积并以整像素平移，低速移动不再丢失；深缩放平移/缩放
   通过 `HighPrecision::shift_center`/`center_shift_pixels` 在 MPFR 中更新完整中心文本，
   突破 double 的亚 ULP 中心限制。新增 `Mandelbrot::generate_region()`（CPU direct、GPU

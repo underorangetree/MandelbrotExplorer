@@ -2,6 +2,7 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -18,6 +19,9 @@
 #include "PreviewSelftest.h"
 #include "RenderSettings.h"
 #include "ViewSequence.h"
+#ifdef MANDELBROT_EXPLORER_PREVIEW_VIDEO
+#include "PreviewVideoExport.h"
+#endif
 
 namespace {
 
@@ -27,6 +31,19 @@ struct TextureState {
     GLuint texture = 0;
     int width = 0;
     int height = 0;
+};
+
+struct PreviewExportUi {
+#ifdef MANDELBROT_EXPLORER_PREVIEW_VIDEO
+    VideoExporter exporter;
+    std::array<char, 512> output_path{};
+    int codec_index = 0;
+    std::string start_error;
+
+    PreviewExportUi() {
+        std::snprintf(output_path.data(), output_path.size(), "mandelbrot_preview.mp4");
+    }
+#endif
 };
 
 void glfw_error_callback(int code, const char* description) {
@@ -107,7 +124,7 @@ void wrap_text(const std::string& text, float max_width, std::vector<std::string
     }
 }
 
-void draw_panel(PreviewController& controller, bool& show_hud) {
+void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& export_ui) {
     constexpr const char* backends[] = {"auto", "cpu", "gpu", "vulkan", "cuda"};
     constexpr const char* precisions[] = {"double-single", "float32", "float64"};
     constexpr const char* palettes[] = {"blackbody", "grayscale", "classic"};
@@ -240,6 +257,74 @@ void draw_panel(PreviewController& controller, bool& show_hud) {
             controller.seek(static_cast<double>(progress));
         }
     }
+
+#ifdef MANDELBROT_EXPLORER_PREVIEW_VIDEO
+    ImGui::SeparatorText("Video export");
+    {
+        constexpr const char* export_codecs[] = {"mp4v", "h264", "h265", "vp9",
+                                                  "av1", "mjpg"};
+        const VideoExportProgress progress = export_ui.exporter.progress();
+        const bool exporting = export_ui.exporter.running() ||
+                               progress.state == VideoExportState::Running;
+        ImGui::BeginDisabled(exporting);
+        ImGui::InputText("Output", export_ui.output_path.data(),
+                         export_ui.output_path.size());
+        ImGui::Combo("Codec", &export_ui.codec_index, export_codecs,
+                     static_cast<int>(std::size(export_codecs)));
+        const int export_width = controller.viewport_width() & ~1;
+        const int export_height = controller.viewport_height() & ~1;
+        ImGui::Text("Resolution: %dx%d (current viewport)", export_width,
+                    export_height);
+        if (ImGui::Button("Generate video")) {
+            export_ui.start_error.clear();
+            std::string error;
+            if (!export_ui.exporter.start(
+                    controller.settings(), controller.animation_duration(),
+                    controller.animation_fps(), export_ui.output_path.data(),
+                    export_codecs[export_ui.codec_index], error)) {
+                export_ui.start_error = error;
+            }
+        }
+        ImGui::EndDisabled();
+
+        if (exporting) {
+            char overlay[64];
+            std::snprintf(overlay, sizeof(overlay), "%.1f%%",
+                          progress.fraction * 100.0);
+            ImGui::ProgressBar(static_cast<float>(progress.fraction),
+                               ImVec2(-1.0f, 0.0f), overlay);
+            ImGui::Text("%d/%d frames  %.1f fps  ETA %.1fs", progress.frame,
+                        progress.total_frames, progress.render_fps,
+                        progress.estimated_remaining_seconds);
+            if (!progress.message.empty()) {
+                ImGui::TextWrapped("%s", progress.message.c_str());
+            }
+            if (ImGui::Button("Cancel export")) {
+                export_ui.exporter.cancel();
+            }
+        } else if (!export_ui.start_error.empty()) {
+            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "%s",
+                               export_ui.start_error.c_str());
+        } else if (progress.state == VideoExportState::Completed) {
+            ImGui::TextColored(ImVec4(0.45f, 1.0f, 0.55f, 1.0f), "%s",
+                               progress.message.c_str());
+            ImGui::Text("Elapsed: %.1f s", progress.elapsed_seconds);
+        } else if (progress.state == VideoExportState::Failed) {
+            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "%s",
+                               progress.message.c_str());
+        } else if (progress.state == VideoExportState::Cancelled) {
+            ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.35f, 1.0f), "%s",
+                               progress.message.c_str());
+        } else {
+            ImGui::TextDisabled(
+                "Exports the current animation using the current viewport and render settings.");
+        }
+    }
+#else
+    ImGui::SeparatorText("Video export");
+    ImGui::TextDisabled(
+        "Build with -DMANDELBROT_EXPLORER_WITH_VIDEO=ON to enable video export.");
+#endif
 
     ImGui::SeparatorText("Overlay");
     ImGui::Checkbox("Show HUD (H)", &show_hud);
@@ -483,6 +568,7 @@ auto run_gui() -> int {
 
     PreviewController controller;
     TextureState texture;
+    PreviewExportUi export_ui;
     bool show_hud = true;
     CanvasDragState drag;
     double last_time = glfwGetTime();
@@ -544,7 +630,7 @@ auto run_gui() -> int {
             ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
             ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
         ImGui::Begin("##preview_panel", nullptr, panel_flags);
-        draw_panel(controller, show_hud);
+        draw_panel(controller, show_hud, export_ui);
         ImGui::End();
         ImGui::PopStyleColor();
 

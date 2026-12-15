@@ -202,8 +202,10 @@ cmake --build --preset linux-gcc-release --target MandelbrotExplorerPreview
 内核/maxiter/线程/多参考/GPU BLA 与动画参数。平移使用子像素累积与 MPFR 高精度中心更新，
 慢速/深缩放拖动不丢失；仅平移时复用缓存帧并只渲染新暴露条带（旧区域不重算，GPU/CPU/HP
 均支持），缩放时用显示变换复用上一帧直到新图到达；深层缩放在停止交互后自动转 CPU HP
-路径或提示精度受限。预览默认使用 `double-single` 与渐进细化；架构、精度策略和 RTX 5060
-验收记录见 [docs/preview.md](docs/preview.md)。
+路径或提示精度受限。Video export 区域可填写输出路径/编码器并点击 **Generate video**，
+进度条显示帧数、渲染 FPS 与预计剩余时间，支持取消；导出使用当前动画参数、视口分辨率和
+渲染设置。预览默认使用 `double-single` 与渐进细化；架构、精度策略和 RTX 5060 验收记录见
+[docs/preview.md](docs/preview.md)。
 
 ## 从源码安装
 
