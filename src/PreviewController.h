@@ -100,7 +100,10 @@ public:
     void pause();
     void toggle_play();
     void seek(double progress01);
-    void step_frame(int delta_frames);
+    // Steps by whole animation frames. draft_only keeps the worker busy with
+    // cheap preview frames (used while an arrow key is held); call
+    // request_final() when the hold ends to refine the current frame.
+    void step_frame(int delta_frames, bool draft_only = false);
     // Uses the current view (center/zoom) as the animation endpoint without
     // moving the current view.
     void set_animation_end_to_current();
@@ -134,6 +137,7 @@ private:
     double animation_duration_ = 10.0;
     double animation_fps_ = 60.0;
     bool pending_settle_ = false;
+    bool scrub_draft_pending_ = false;
     double settle_delay_ = 0.0;
     double fps_smoothed_ = 0.0;
     std::uint64_t requested_revision_ = 0;

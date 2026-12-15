@@ -1076,6 +1076,7 @@ void draw_canvas(PreviewController& controller, TextureState& texture, const ImV
     const ImVec2 content_end(content_origin.x + content_width,
                              content_origin.y + content_height);
 
+    bool drew_frame = false;
     if (texture.texture != 0) {
         const PreviewDisplayTransform transform = controller.display_transform();
         if (transform.valid && transform.scale_x > 0.0 && transform.scale_y > 0.0 &&
@@ -1103,12 +1104,13 @@ void draw_canvas(PreviewController& controller, TextureState& texture, const ImV
             draw_list->AddImage(
                 ImTextureRef(static_cast<ImTextureID>(texture.texture)), image_min, image_max);
             draw_list->PopClipRect();
-        } else {
-            draw_list->AddImage(
-                ImTextureRef(static_cast<ImTextureID>(texture.texture)), content_origin,
-                content_end);
+            drew_frame = true;
         }
-    } else {
+    }
+    if (!drew_frame) {
+        // No texture yet, or the previous frame is too stale to reuse (its
+        // zoom differs too much from the current view); show a placeholder
+        // instead of stretching old pixels over the whole canvas.
         const char* const loading = tr(chinese, "Rendering preview...", "正在渲染预览…");
         const ImVec2 text_size = ImGui::CalcTextSize(loading);
         draw_list->AddText(
@@ -1274,6 +1276,7 @@ auto run_gui() -> int {
     PreviewExportUi export_ui;
     bool show_sidebar = true;
     CanvasDragState drag;
+    bool arrow_stepping = false;
     float sidebar_resize_offset = 0.0f;
     const std::string config_path = default_preview_config_path();
     {
@@ -1341,19 +1344,44 @@ auto run_gui() -> int {
         if (!io.WantTextInput) {
             if (ImGui::IsKeyPressed(ImGuiKey_Space, false)) {
                 controller.toggle_play();
+                arrow_stepping = false;
             }
-            if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false)) {
-                controller.step_frame(-1);
-            }
-            if (ImGui::IsKeyPressed(ImGuiKey_RightArrow, false)) {
-                controller.step_frame(1);
+            // Tap: step one full-quality frame. Hold: advance continuously at
+            // the animation FPS using draft frames, then request a final frame
+            // when the key is released.
+            const float arrow_repeat_rate =
+                static_cast<float>(1.0 / std::clamp(controller.animation_fps(), 1.0, 60.0));
+            const int left_steps = ImGui::GetKeyPressedAmount(
+                ImGuiKey_LeftArrow, io.KeyRepeatDelay, arrow_repeat_rate);
+            const int right_steps = ImGui::GetKeyPressedAmount(
+                ImGuiKey_RightArrow, io.KeyRepeatDelay, arrow_repeat_rate);
+            if (left_steps != 0 || right_steps != 0) {
+                const int step = right_steps - left_steps;
+                if (step != 0) {
+                    const bool initial = ImGui::IsKeyPressed(ImGuiKey_LeftArrow, false) ||
+                                         ImGui::IsKeyPressed(ImGuiKey_RightArrow, false);
+                    controller.step_frame(step, !initial);
+                    // Only a held/repeated step needs a final refine on release;
+                    // a single tap already requested a full-quality frame.
+                    if (!initial) {
+                        arrow_stepping = true;
+                    }
+                }
             }
             if (ImGui::IsKeyPressed(ImGuiKey_R, false)) {
                 controller.reset_view();
+                arrow_stepping = false;
             }
             if (ImGui::IsKeyPressed(ImGuiKey_H, false)) {
                 show_sidebar = !show_sidebar;
             }
+        }
+        if (arrow_stepping && !ImGui::IsKeyDown(ImGuiKey_LeftArrow) &&
+            !ImGui::IsKeyDown(ImGuiKey_RightArrow)) {
+            if (!controller.animation_playing()) {
+                controller.request_final();
+            }
+            arrow_stepping = false;
         }
 
         const bool chinese = effective_chinese(export_ui.language);

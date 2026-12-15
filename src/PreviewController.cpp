@@ -24,6 +24,12 @@ auto clamp_zoom(double zoom) -> double {
     return std::clamp(zoom, 1e-12, 1e300);
 }
 
+// Stop reusing a previous frame once the current view is zoomed more than
+// this factor away from the frame's own zoom. Beyond this the old texture is
+// only a tiny, heavily magnified (or shrunken) patch and a fresh frame/loading
+// placeholder is better than stretching stale pixels.
+constexpr double max_reused_frame_zoom_ratio = 4.0;
+
 } // namespace
 
 PreviewController::PreviewController() {
@@ -383,6 +389,12 @@ void PreviewController::sync_display_transform() {
     const double view_height = static_cast<double>(std::max(1, settings_.height));
     const double frame_width = static_cast<double>(frame_meta_width_);
     const double frame_height = static_cast<double>(frame_meta_height_);
+    const double zoom_ratio = zoom_ / frame_meta_zoom_;
+    if (!(zoom_ratio > 0.0) || !std::isfinite(zoom_ratio) ||
+        zoom_ratio > max_reused_frame_zoom_ratio ||
+        zoom_ratio < (1.0 / max_reused_frame_zoom_ratio)) {
+        return;
+    }
     const double scale = (std::max(frame_width, frame_height) * frame_meta_zoom_) /
                          (std::max(view_width, view_height) * zoom_);
     if (!(scale > 0.0) || !std::isfinite(scale)) {
@@ -437,6 +449,7 @@ void PreviewController::sync_display_transform() {
 }
 
 void PreviewController::request_render(bool interactive, bool draft_only) {
+    scrub_draft_pending_ = false;
     sync_display_transform();
     PreviewView view;
     view.zoom = zoom_;
@@ -577,7 +590,7 @@ void PreviewController::set_animation_end_to_current() {
     }
 }
 
-void PreviewController::step_frame(int delta_frames) {
+void PreviewController::step_frame(int delta_frames, bool draft_only) {
     animation_playing_ = false;
     animation_driving_ = true;
     const double total_frames = std::max(1.0, animation_duration_ * animation_fps_);
@@ -592,7 +605,20 @@ void PreviewController::step_frame(int delta_frames) {
     update_view_from_animation();
     pending_settle_ = false;
     settle_delay_ = 0.0;
-    request_render(false, false);
+    if (!draft_only) {
+        request_render(false, false);
+        return;
+    }
+    // While a key is held, never queue a replacement request for a draft that
+    // is still rendering: the worker publishes the active draft as current,
+    // then immediately picks up the newest view. This prevents continuous
+    // stepping/playback from starving the renderer on slow frames.
+    sync_display_transform();
+    if (renderer_.busy()) {
+        scrub_draft_pending_ = true;
+    } else {
+        request_render(false, true);
+    }
 }
 
 void PreviewController::tick(double delta_seconds) {
@@ -609,9 +635,19 @@ void PreviewController::tick(double delta_seconds) {
                 animation_position_ -= animation_duration_;
             }
             update_view_from_animation();
+            sync_display_transform();
+        }
+        // Request the next preview frame only when the worker is free. Issuing
+        // a fresh revision every UI frame would make every in-flight draft
+        // stale before it can be published whenever rendering is slower than
+        // the window refresh, freezing playback on one old frame.
+        if (!renderer_.busy()) {
             request_render(false, true);
         }
         return;
+    }
+    if (scrub_draft_pending_ && !renderer_.busy()) {
+        request_render(false, true);
     }
     if (pending_settle_) {
         settle_delay_ -= std::max(0.0, delta_seconds);

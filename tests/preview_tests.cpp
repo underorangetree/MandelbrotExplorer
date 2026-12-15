@@ -289,6 +289,20 @@ void test_preview_controller() {
         CHECK(std::fabs(reset.offset_y) < 1e-6);
     }
 
+    // Reusing the previous frame is allowed up to a 4x zoom change; beyond
+    // that the old texture is discarded instead of being stretched further.
+    controller.zoom_at(32.0, 18.0, 3.0);
+    {
+        const PreviewDisplayTransform zoomed3 = controller.display_transform();
+        CHECK(zoomed3.valid);
+        CHECK(std::fabs(zoomed3.scale_x - (1.0 / 3.0)) < 1e-9);
+    }
+    controller.zoom_at(32.0, 18.0, 2.0);
+    CHECK(!controller.display_transform().valid);
+    controller.request_final();
+    CHECK(controller.wait_for_final(frame, 10s));
+    CHECK(controller.display_transform().valid);
+
     mandelbrot::ZoomAnimation animation = controller.animation();
     animation.start_zoom = 1.0;
     animation.end_zoom = 8.0;
@@ -314,6 +328,15 @@ void test_preview_controller() {
     CHECK(controller.zoom() == paused_zoom);
     controller.request_final();
     CHECK(controller.wait_for_final(frame, 10s));
+
+    // Holding an arrow key steps with draft-only previews and refines on
+    // release via request_final().
+    controller.seek(0.0);
+    controller.step_frame(2, true);
+    CHECK(controller.animation_progress() > 0.0);
+    controller.request_final();
+    CHECK(controller.wait_for_final(frame, 10s));
+    CHECK(frame.final);
 
     controller.set_palette("grayscale");
     CHECK(controller.wait_for_final(frame, 10s));
