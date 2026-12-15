@@ -90,12 +90,14 @@ void Mandelbrot::rebuild_color_map() {
             g = value;
             b = value;
         } else if (palette_ == Palette::Classic) {
-            // Classic muted rainbow: hue starts at red and cycles three times
-            // over the iteration range (red -> yellow -> green -> cyan -> blue
-            // -> magenta -> red), with saturation reduced from neon levels.
-            const float t =
-                static_cast<float>(iter) / static_cast<float>(std::max(1, max_iterations - 1));
-            const float hue = std::fmod(t * 3.0F, 1.0F);
+            // Classic rainbow: hue starts at red and repeats every 64
+            // iterations regardless of max_iterations (red -> yellow -> green
+            // -> cyan -> blue -> magenta -> red), with saturation and value
+            // both at 0.8 to avoid neon colors.
+            constexpr int classic_cycle_length = 64;
+            const int cycle = iter % classic_cycle_length;
+            const float hue =
+                static_cast<float>(cycle) / static_cast<float>(classic_cycle_length);
             const float scaled = hue * 6.0F;
             const float sector_float = std::floor(scaled);
             const int sector = static_cast<int>(sector_float) % 6;
