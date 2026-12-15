@@ -23,8 +23,8 @@
             }
         },
         {
-            "name": "windows-msvc-ninja",
-            "displayName": "Windows: Ninja + MSVC",
+            "name": "windows-msvc-ninja-base",
+            "displayName": "Windows: Ninja + MSVC (base CLI/video)",
             "inherits": "base-vcpkg",
             "generator": "Ninja",
             "cacheVariables": {
@@ -39,16 +39,16 @@
             }
         },
         {
-            "name": "windows-msvc-ninja-relwithdebinfo",
-            "displayName": "Windows: Ninja + MSVC (RelWithDebInfo)",
-            "inherits": "windows-msvc-ninja",
+            "name": "windows-msvc-ninja-base-relwithdebinfo",
+            "displayName": "Windows: Ninja + MSVC (base CLI/video, RelWithDebInfo)",
+            "inherits": "windows-msvc-ninja-base",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo"
             }
         },
         {
-            "name": "windows-msvc-vs2022",
-            "displayName": "Windows: Visual Studio 2022",
+            "name": "windows-msvc-vs2022-base",
+            "displayName": "Windows: Visual Studio 2022 (base CLI/video)",
             "inherits": "base-vcpkg",
             "generator": "Visual Studio 17 2022",
             "architecture": "x64",
@@ -59,8 +59,16 @@
             }
         },
         {
-            "name": "windows-msvc-vs2026",
-            "displayName": "Windows: Visual Studio 2026",
+            "name": "windows-msvc-vs2022-base-relwithdebinfo",
+            "displayName": "Windows: Visual Studio 2022 (base CLI/video, RelWithDebInfo)",
+            "inherits": "windows-msvc-vs2022-base",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+            }
+        },
+        {
+            "name": "windows-msvc-vs2026-base",
+            "displayName": "Windows: Visual Studio 2026 (base CLI/video)",
             "inherits": "base-vcpkg",
             "generator": "Visual Studio 18 2026",
             "architecture": "x64",
@@ -71,8 +79,48 @@
             }
         },
         {
-            "name": "windows-mingw-gcc",
-            "displayName": "Windows: Ninja + MinGW GCC (MSYS2)",
+            "name": "windows-msvc-vs2026-base-relwithdebinfo",
+            "displayName": "Windows: Visual Studio 2026 (base CLI/video, RelWithDebInfo)",
+            "inherits": "windows-msvc-vs2026-base",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+            }
+        },
+        {
+            "name": "windows-msvc-vs2026-gui",
+            "displayName": "Windows: Visual Studio 2026 + GUI",
+            "inherits": "windows-msvc-vs2026-base",
+            "cacheVariables": {
+                "MANDELBROT_EXPLORER_WITH_GUI": "ON"
+            }
+        },
+        {
+            "name": "windows-msvc-vs2026-gpu",
+            "displayName": "Windows: Visual Studio 2026 + Vulkan",
+            "inherits": "windows-msvc-vs2026-base",
+            "cacheVariables": {
+                "MANDELBROT_EXPLORER_WITH_GPU": "ON"
+            }
+        },
+        {
+            "name": "windows-msvc-vs2026-cuda",
+            "displayName": "Windows: Visual Studio 2026 + CUDA",
+            "inherits": "windows-msvc-vs2026-base",
+            "cacheVariables": {
+                "MANDELBROT_EXPLORER_WITH_CUDA": "ON"
+            }
+        },
+        {
+            "name": "windows-msvc-vs2026-hp",
+            "displayName": "Windows: Visual Studio 2026 + high precision",
+            "inherits": "windows-msvc-vs2026-base",
+            "cacheVariables": {
+                "MANDELBROT_EXPLORER_WITH_HP": "ON"
+            }
+        },
+        {
+            "name": "windows-mingw-gcc-base",
+            "displayName": "Windows: Ninja + MinGW GCC (base CLI/video)",
             "inherits": "base-common",
             "generator": "Ninja",
             "cacheVariables": {
@@ -87,8 +135,8 @@
             }
         },
         {
-            "name": "windows-mingw-clang",
-            "displayName": "Windows: Ninja + MinGW Clang (MSYS2 CLANG64)",
+            "name": "windows-mingw-clang-base",
+            "displayName": "Windows: Ninja + MinGW Clang (base CLI/video)",
             "inherits": "base-common",
             "generator": "Ninja",
             "cacheVariables": {
@@ -103,8 +151,8 @@
             }
         },
         {
-            "name": "linux-gcc",
-            "displayName": "Linux: Ninja + GCC (system OpenCV)",
+            "name": "linux-gcc-base",
+            "displayName": "Linux: Ninja + GCC (base CLI/video)",
             "inherits": "base-common",
             "generator": "Ninja",
             "cacheVariables": {
@@ -117,16 +165,32 @@
             }
         },
         {
-            "name": "linux-gcc-relwithdebinfo",
-            "displayName": "Linux: Ninja + GCC (system OpenCV, RelWithDebInfo)",
-            "inherits": "linux-gcc",
+            "name": "linux-gcc-base-relwithdebinfo",
+            "displayName": "Linux: Ninja + GCC (base CLI/video, RelWithDebInfo)",
+            "inherits": "linux-gcc-base",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo"
             }
         },
         {
-            "name": "macos-brew",
-            "displayName": "macOS: Ninja + Apple Clang (Homebrew OpenCV)",
+            "name": "linux-gcc-gui",
+            "displayName": "Linux: Ninja + GCC + GUI",
+            "inherits": "linux-gcc-base",
+            "cacheVariables": {
+                "MANDELBROT_EXPLORER_WITH_GUI": "ON"
+            }
+        },
+        {
+            "name": "linux-gcc-hp",
+            "displayName": "Linux: Ninja + GCC + high precision",
+            "inherits": "linux-gcc-base",
+            "cacheVariables": {
+                "MANDELBROT_EXPLORER_WITH_HP": "ON"
+            }
+        },
+        {
+            "name": "macos-brew-base",
+            "displayName": "macOS: Ninja + Apple Clang (base CLI/video)",
             "inherits": "base-common",
             "generator": "Ninja",
             "cacheVariables": {
@@ -140,78 +204,153 @@
             }
         },
         {
-            "name": "macos-brew-relwithdebinfo",
-            "displayName": "macOS: Ninja + Apple Clang (Homebrew OpenCV, RelWithDebInfo)",
-            "inherits": "macos-brew",
+            "name": "macos-brew-base-relwithdebinfo",
+            "displayName": "macOS: Ninja + Apple Clang (base CLI/video, RelWithDebInfo)",
+            "inherits": "macos-brew-base",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+            }
+        },
+        {
+            "name": "macos-brew-gui",
+            "displayName": "macOS: Ninja + Apple Clang + GUI",
+            "inherits": "macos-brew-base",
+            "cacheVariables": {
+                "MANDELBROT_EXPLORER_WITH_GUI": "ON"
+            }
+        },
+        {
+            "name": "macos-brew-hp",
+            "displayName": "macOS: Ninja + Apple Clang + high precision",
+            "inherits": "macos-brew-base",
+            "cacheVariables": {
+                "MANDELBROT_EXPLORER_WITH_HP": "ON"
+            }
+        },
+        {
+            "name": "macos-brew-gpu-hp-gui",
+            "displayName": "macOS: Ninja + Apple Clang + Vulkan + HP + GUI",
+            "inherits": "macos-brew-base",
+            "cacheVariables": {
+                "MANDELBROT_EXPLORER_WITH_GPU": "ON",
+                "MANDELBROT_EXPLORER_WITH_HP": "ON",
+                "MANDELBROT_EXPLORER_WITH_GUI": "ON"
             }
         }
     ],
     "buildPresets": [
         {
-            "name": "windows-msvc-vs2022-release",
-            "displayName": "Build Windows MSVC VS2022 Release",
-            "configurePreset": "windows-msvc-vs2022",
+            "name": "windows-msvc-vs2022-base-release",
+            "displayName": "Build Windows MSVC VS2022 base Release",
+            "configurePreset": "windows-msvc-vs2022-base",
             "configuration": "Release"
         },
         {
-            "name": "windows-msvc-vs2026-release",
-            "displayName": "Build Windows MSVC VS2026 Release",
-            "configurePreset": "windows-msvc-vs2026",
+            "name": "windows-msvc-vs2026-base-release",
+            "displayName": "Build Windows MSVC VS2026 base Release",
+            "configurePreset": "windows-msvc-vs2026-base",
             "configuration": "Release"
         },
         {
-            "name": "windows-msvc-vs2022-relwithdebinfo",
-            "displayName": "Build Windows MSVC VS2022 RelWithDebInfo",
-            "configurePreset": "windows-msvc-vs2022",
+            "name": "windows-msvc-vs2022-base-relwithdebinfo",
+            "displayName": "Build Windows MSVC VS2022 base RelWithDebInfo",
+            "configurePreset": "windows-msvc-vs2022-base",
             "configuration": "RelWithDebInfo"
         },
         {
-            "name": "windows-msvc-vs2026-relwithdebinfo",
-            "displayName": "Build Windows MSVC VS2026 RelWithDebInfo",
-            "configurePreset": "windows-msvc-vs2026",
+            "name": "windows-msvc-vs2026-base-relwithdebinfo",
+            "displayName": "Build Windows MSVC VS2026 base RelWithDebInfo",
+            "configurePreset": "windows-msvc-vs2026-base",
             "configuration": "RelWithDebInfo"
         },
         {
-            "name": "windows-msvc-ninja-relwithdebinfo",
-            "displayName": "Build Windows MSVC Ninja RelWithDebInfo",
-            "configurePreset": "windows-msvc-ninja-relwithdebinfo"
+            "name": "windows-msvc-vs2026-gui-release",
+            "displayName": "Build Windows MSVC VS2026 GUI Release",
+            "configurePreset": "windows-msvc-vs2026-gui",
+            "configuration": "Release"
         },
         {
-            "name": "windows-msvc-ninja-release",
-            "displayName": "Build Windows MSVC Ninja Release",
-            "configurePreset": "windows-msvc-ninja"
+            "name": "windows-msvc-vs2026-gpu-release",
+            "displayName": "Build Windows MSVC VS2026 Vulkan Release",
+            "configurePreset": "windows-msvc-vs2026-gpu",
+            "configuration": "Release"
         },
         {
-            "name": "windows-mingw-gcc-release",
-            "displayName": "Build Windows MinGW GCC Release",
-            "configurePreset": "windows-mingw-gcc"
+            "name": "windows-msvc-vs2026-cuda-release",
+            "displayName": "Build Windows MSVC VS2026 CUDA Release",
+            "configurePreset": "windows-msvc-vs2026-cuda",
+            "configuration": "Release"
         },
         {
-            "name": "windows-mingw-clang-release",
-            "displayName": "Build Windows MinGW Clang Release",
-            "configurePreset": "windows-mingw-clang"
+            "name": "windows-msvc-vs2026-hp-release",
+            "displayName": "Build Windows MSVC VS2026 HP Release",
+            "configurePreset": "windows-msvc-vs2026-hp",
+            "configuration": "Release"
         },
         {
-            "name": "linux-gcc-release",
-            "displayName": "Build Linux GCC Release",
-            "configurePreset": "linux-gcc"
+            "name": "windows-msvc-ninja-base-relwithdebinfo",
+            "displayName": "Build Windows MSVC Ninja base RelWithDebInfo",
+            "configurePreset": "windows-msvc-ninja-base-relwithdebinfo"
         },
         {
-            "name": "linux-gcc-relwithdebinfo",
-            "displayName": "Build Linux GCC RelWithDebInfo",
-            "configurePreset": "linux-gcc-relwithdebinfo"
+            "name": "windows-msvc-ninja-base-release",
+            "displayName": "Build Windows MSVC Ninja base Release",
+            "configurePreset": "windows-msvc-ninja-base"
         },
         {
-            "name": "macos-brew-release",
-            "displayName": "Build macOS Homebrew Release",
-            "configurePreset": "macos-brew"
+            "name": "windows-mingw-gcc-base-release",
+            "displayName": "Build Windows MinGW GCC base Release",
+            "configurePreset": "windows-mingw-gcc-base"
         },
         {
-            "name": "macos-brew-relwithdebinfo",
-            "displayName": "Build macOS Homebrew RelWithDebInfo",
-            "configurePreset": "macos-brew-relwithdebinfo"
+            "name": "windows-mingw-clang-base-release",
+            "displayName": "Build Windows MinGW Clang base Release",
+            "configurePreset": "windows-mingw-clang-base"
+        },
+        {
+            "name": "linux-gcc-base-release",
+            "displayName": "Build Linux GCC base Release",
+            "configurePreset": "linux-gcc-base"
+        },
+        {
+            "name": "linux-gcc-base-relwithdebinfo",
+            "displayName": "Build Linux GCC base RelWithDebInfo",
+            "configurePreset": "linux-gcc-base-relwithdebinfo"
+        },
+        {
+            "name": "linux-gcc-gui-release",
+            "displayName": "Build Linux GCC GUI Release",
+            "configurePreset": "linux-gcc-gui"
+        },
+        {
+            "name": "linux-gcc-hp-release",
+            "displayName": "Build Linux GCC HP Release",
+            "configurePreset": "linux-gcc-hp"
+        },
+        {
+            "name": "macos-brew-base-release",
+            "displayName": "Build macOS Homebrew base Release",
+            "configurePreset": "macos-brew-base"
+        },
+        {
+            "name": "macos-brew-base-relwithdebinfo",
+            "displayName": "Build macOS Homebrew base RelWithDebInfo",
+            "configurePreset": "macos-brew-base-relwithdebinfo"
+        },
+        {
+            "name": "macos-brew-gui-release",
+            "displayName": "Build macOS Homebrew GUI Release",
+            "configurePreset": "macos-brew-gui"
+        },
+        {
+            "name": "macos-brew-hp-release",
+            "displayName": "Build macOS Homebrew HP Release",
+            "configurePreset": "macos-brew-hp"
+        },
+        {
+            "name": "macos-brew-gpu-hp-gui-release",
+            "displayName": "Build macOS Homebrew Vulkan + HP + GUI Release",
+            "configurePreset": "macos-brew-gpu-hp-gui"
         }
     ]
 }

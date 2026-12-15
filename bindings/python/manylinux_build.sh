@@ -36,7 +36,8 @@ if [ -z "$PYTHON" ]; then
 fi
 echo "using $("$PYTHON" --version) at $PYTHON"
 
-rm -rf build-manylinux bindings/python/build "$OUTDIR"
+BUILD_DIR="build/linux-manylinux-wheel"
+rm -rf "$BUILD_DIR" bindings/python/build "$OUTDIR"
 "$PYTHON" bindings/python/stage_libraries.py --clean
 
 "$PYTHON" -m pip install --quiet --user cmake build wheel auditwheel patchelf
@@ -47,24 +48,24 @@ export PATH="$HOME/.local/bin:$PATH"
 # Vulkan headers/loader are then not required).
 WHEEL_WITH_GPU=${MANDELBROT_WHEEL_WITH_GPU:-ON}
 
-cmake -S . -B build-manylinux -DMANDELBROT_EXPLORER_WITH_VIDEO=OFF \
+cmake -S . -B "$BUILD_DIR" -DMANDELBROT_EXPLORER_WITH_VIDEO=OFF \
     -DMANDELBROT_EXPLORER_WITH_GPU="$WHEEL_WITH_GPU" -DCMAKE_BUILD_TYPE=Release
-cmake --build build-manylinux -j"$(nproc)" --target mandelbrot_explorer
+cmake --build "$BUILD_DIR" -j"$(nproc)" --target mandelbrot_explorer
 
 if [ "$WHEEL_WITH_GPU" = "ON" ]; then
-    if ! readelf -d build-manylinux/libmandelbrot_explorer.so | grep -q "libvulkan.so.1"; then
+    if ! readelf -d "$BUILD_DIR/libmandelbrot_explorer.so" | grep -q "libvulkan.so.1"; then
         echo "the Vulkan backend was not linked into the core library" >&2
         exit 1
     fi
 fi
 
-"$PYTHON" bindings/python/stage_libraries.py --build-dir build-manylinux
-"$PYTHON" -m build --wheel bindings/python --outdir build-manylinux/dist
-"$PYTHON" bindings/python/retag_wheel.py build-manylinux/dist
+"$PYTHON" bindings/python/stage_libraries.py --build-dir "$BUILD_DIR"
+"$PYTHON" -m build --wheel bindings/python --outdir "$BUILD_DIR/dist"
+"$PYTHON" bindings/python/retag_wheel.py "$BUILD_DIR/dist"
 
-auditwheel repair build-manylinux/dist/*.whl -w build-manylinux/repaired
+auditwheel repair "$BUILD_DIR"/dist/*.whl -w "$BUILD_DIR/repaired"
 mkdir -p "$OUTDIR"
-cp build-manylinux/repaired/*.whl "$OUTDIR/"
+cp "$BUILD_DIR"/repaired/*.whl "$OUTDIR/"
 
 if [ "$WHEEL_WITH_GPU" = "ON" ]; then
     "$PYTHON" - "$OUTDIR"/*.whl <<'PY'

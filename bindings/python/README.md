@@ -32,7 +32,7 @@ wheel 不包含 OpenCV 版的视频库；`write_video` 需要另行构建 `mande
 
 ```bash
 cmake --build build --config Release
-python bindings/python/stage_libraries.py --build-dir build   # 需要视频库时加 --video
+python bindings/python/stage_libraries.py --build-dir build/<平台-构建方式-模块>   # 需要视频库时加 --video
 pip install bindings/python
 ```
 
@@ -124,7 +124,7 @@ me.write_video("custom.mp4", 1280, 720, fps=30, duration=5,
 ## 自测与示例
 
 ```bash
-python3 bindings/python/selftest.py --library build/libmandelbrot_explorer.so
+python3 bindings/python/selftest.py --library build/<平台-构建方式-模块>/libmandelbrot_explorer.so
 python3 bindings/python/examples/render_image.py --size 1280x720 --iterations out.bmp
 ```
 

@@ -71,11 +71,16 @@ PyPI 提供 Linux x86_64、Windows x64 与 macOS 15+ arm64 wheel；Linux/Windows
 ### 使用 CMake Presets（推荐）
 Windows（MSVC + vcpkg）：先让 `VCPKG_ROOT` 指向 vcpkg，再在仓库根目录执行：
 
+所有构建目录统一位于 `build/` 下，目录名按 **`平台-构建方式-携带模块`** 组织，例如：
+`build/windows-msvc-vs2026-base`、`build/windows-msvc-vs2026-gui`、
+`build/linux-gcc-hp`、`build/macos-brew-gpu-hp-gui`。模块名包括 `base`（默认 CLI+视频）、
+`gui`、`gpu`（Vulkan）、`cuda`、`hp`，无视频构建可加 `novideo`。
+
 ```bash
-cmake --preset windows-msvc-vs2026        # 或 windows-msvc-vs2022
-cmake --build --preset windows-msvc-vs2026-release
+cmake --preset windows-msvc-vs2026-base        # 或 windows-msvc-vs2022-base
+cmake --build --preset windows-msvc-vs2026-base-release
 ```
-`windows-msvc-ninja` 用法相同，但它硬编码了 `cl`，需要在 **Visual Studio 开发者命令行**（已运行 `vcvars64.bat`）里执行；`windows-msvc-vs2022`/`windows-msvc-vs2026`（VS 生成器）不需要。
+`windows-msvc-ninja-base` 用法相同，但它硬编码了 `cl`，需要在 **Visual Studio 开发者命令行**（已运行 `vcvars64.bat`）里执行；`windows-msvc-vs2022-base`/`windows-msvc-vs2026-base`（VS 生成器）不需要。
 
 `CMakeUserPresets.json`（已被 gitignore）可以定义一个带 `VCPKG_ROOT` 的本地 `default` preset。
 
@@ -83,16 +88,16 @@ Linux 使用系统 OpenCV（无需 vcpkg）：
 
 ```bash
 sudo apt install libopencv-dev
-cmake --preset linux-gcc
-cmake --build --preset linux-gcc-release
+cmake --preset linux-gcc-base
+cmake --build --preset linux-gcc-base-release
 ```
 
 macOS 使用 Homebrew（Apple Silicon 与 Intel 均适用）：
 
 ```bash
 brew install opencv ninja cmake
-cmake --preset macos-brew
-cmake --build --preset macos-brew-release
+cmake --preset macos-brew-base
+cmake --build --preset macos-brew-base-release
 ```
 
 Windows 上用 MSYS2 / MinGW（在对应的 MSYS2 shell 里执行）：
@@ -101,15 +106,18 @@ Windows 上用 MSYS2 / MinGW（在对应的 MSYS2 shell 里执行）：
 # UCRT64 示例；包名前缀按环境替换（MINGW64: mingw-w64-x86_64-，CLANG64: mingw-w64-clang-x86_64-）
 pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
                    mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-opencv
-cmake --preset windows-mingw-gcc          # CLANG64 用 windows-mingw-clang
-cmake --build --preset windows-mingw-gcc-release
+cmake --preset windows-mingw-gcc-base          # CLANG64 用 windows-mingw-clang-base
+cmake --build --preset windows-mingw-gcc-base-release
 ```
 需要 GCC 13+ 或 Clang 17+（`<format>`）。
 
 ### 手动配置
+`build/` 下每个子目录对应一个完整的 `平台-构建方式-携带模块` 构建；不要把构建目录放到仓库根目录。
+例如：
+
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release
+cmake -S . -B build/linux-gcc-base -DCMAKE_BUILD_TYPE=Release
+cmake --build build/linux-gcc-base
 ```
 Linux 上可先 `sudo apt install libopencv-dev`；Windows 上手动使用 vcpkg 时加上
 `-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`。
@@ -120,12 +128,12 @@ GPU 后端默认关闭，核心库仍然不依赖 Vulkan/CUDA/OpenCV。可以单
 
 ```bash
 # Vulkan（跨厂商）
-cmake --preset windows-msvc-vs2026 -DMANDELBROT_EXPLORER_WITH_GPU=ON
-cmake --build --preset windows-msvc-vs2026-release
+cmake --preset windows-msvc-vs2026-gpu
+cmake --build --preset windows-msvc-vs2026-gpu-release
 
 # CUDA（NVIDIA，需要 CUDA Toolkit 提供 nvcc）
-cmake --preset windows-msvc-vs2026 -DMANDELBROT_EXPLORER_WITH_CUDA=ON
-cmake --build --preset windows-msvc-vs2026-release
+cmake --preset windows-msvc-vs2026-cuda
+cmake --build --preset windows-msvc-vs2026-cuda-release
 ```
 
 Vulkan 需要 Vulkan 1.2 驱动、头文件和 loader（vcpkg：`vcpkg install vulkan-headers vulkan-loader`）；
@@ -145,18 +153,18 @@ CUDA 后端在构建期用 nvcc 将内核编译为 PTX 并嵌入二进制，运�
 ```bash
 # Windows（vcpkg）
 vcpkg install boost-multiprecision:x64-windows mpfr:x64-windows
-cmake --preset windows-msvc-vs2026 -DMANDELBROT_EXPLORER_WITH_HP=ON
-cmake --build --preset windows-msvc-vs2026-release
+cmake --preset windows-msvc-vs2026-hp
+cmake --build --preset windows-msvc-vs2026-hp-release
 
 # Linux
 sudo apt install libboost-dev libmpfr-dev libgmp-dev
-cmake --preset linux-gcc -DMANDELBROT_EXPLORER_WITH_HP=ON
-cmake --build --preset linux-gcc-release
+cmake --preset linux-gcc-hp
+cmake --build --preset linux-gcc-hp-release
 
 # macOS
 brew install boost mpfr gmp
-cmake --preset macos-brew -DMANDELBROT_EXPLORER_WITH_HP=ON
-cmake --build --preset macos-brew-release
+cmake --preset macos-brew-hp
+cmake --build --preset macos-brew-hp-release
 ```
 
 启用后 `--center` 的十进制字符串会保留完整有效数字，启动时按最深视角计算一条参考轨道；
@@ -188,12 +196,12 @@ float64/float32/double-single 与 GPU 扰动行。
 ```bash
 # Windows（vcpkg）
 vcpkg install "imgui[glfw-binding,opengl3-binding]:x64-windows" glfw3 glad
-cmake --preset windows-msvc-vs2026 -DMANDELBROT_EXPLORER_WITH_GUI=ON
-cmake --build --preset windows-msvc-vs2026-release --target MandelbrotExplorerPreview
+cmake --preset windows-msvc-vs2026-gui
+cmake --build --preset windows-msvc-vs2026-gui-release --target MandelbrotExplorerPreview
 
 # Linux/macOS：需提供 glfw3、glad 和带 imgui_impl_glfw.h / imgui_impl_opengl3.h 的 imgui 包
-cmake --preset linux-gcc -DMANDELBROT_EXPLORER_WITH_GUI=ON
-cmake --build --preset linux-gcc-release --target MandelbrotExplorerPreview
+cmake --preset linux-gcc-gui
+cmake --build --preset linux-gcc-gui-release --target MandelbrotExplorerPreview
 ```
 
 运行 `MandelbrotExplorerPreview`；无窗口冒烟测试：`MandelbrotExplorerPreview --selftest`
@@ -216,8 +224,8 @@ GPU BLA 与动画参数，预览画面贴合窗口，不再在画布左上角叠
 构建完成后可安装 CLI、共享库、头文件与 CMake 包：
 
 ```bash
-cmake --install build/windows-msvc-vs2026 --config Release          # 或 --prefix <dir>
-cmake --install build/linux-gcc                                     # Linux/macOS 预设同理
+cmake --install build/windows-msvc-vs2026-base --config Release     # 或 --prefix <dir>
+cmake --install build/linux-gcc-base                                # Linux/macOS 预设同理
 ```
 
 安装内容：`bin/`（CLI 应用与两个共享库）、`include/mandelbrot_explorer/`（头文件）、
@@ -230,7 +238,8 @@ Windows 上用 vcpkg 预设构建时，OpenCV 运行库（含其第三方依赖�
 ## 运行
 
 ```bash
-./build/MandelbrotExplorer        # Windows: build\Release\MandelbrotExplorer.exe
+./build/<平台-构建方式-模块>/MandelbrotExplorer
+# 例如 Windows: build\windows-msvc-vs2026-base\Release\MandelbrotExplorer.exe
 ```
 
 默认行为：

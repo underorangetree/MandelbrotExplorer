@@ -85,7 +85,7 @@ BLA/SA):
 
 ```bash
 MB_BACKEND=cuda MB_PERTURBATION_KERNEL=bla \
-  build/linux-gcc/strategy_benchmark perf 7680 4320 10000 1 1e16 <center_x> <center_y>
+  build/linux-gcc-hp/strategy_benchmark perf 7680 4320 10000 1 1e16 <center_x> <center_y>
 ```
 
 Use `MB_SERIES_APPROX=0` to benchmark BLA without SA. `MB_BACKEND=auto` tries

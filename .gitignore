@@ -39,10 +39,9 @@
 *.out
 *.app
 
-# Build directories
+# Build directories (all builds live under build/<platform>-<build-method>-<modules>)
 build/
 Build/
-build-*/
 
 # CMake generated files
 CMakeFiles/

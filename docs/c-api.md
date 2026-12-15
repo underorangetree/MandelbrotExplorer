@@ -13,9 +13,11 @@ MandelbrotExplorer 提供两个 C ABI 共享库，任何支持 FFI 的语言都�
 
 正常构建（见 README）会生成：
 
-- Linux/macOS：`build/libmandelbrot_explorer.so`、`build/libmandelbrot_explorer_video.so`
-  （macOS 为 `.dylib`，带 `SOVERSION` 符号链接）；
-- Windows：`build/<config>/mandelbrot_explorer.dll` 与导入库 `.lib`（`<config>` 如 `Release`）。
+- Linux/macOS：`build/<平台-构建方式-模块>/libmandelbrot_explorer.so`、
+  `build/<平台-构建方式-模块>/libmandelbrot_explorer_video.so`（macOS 为 `.dylib`，带
+  `SOVERSION` 符号链接）；
+- Windows：`build/<平台-构建方式-模块>/<config>/mandelbrot_explorer.dll` 与导入库 `.lib`
+  （`<config>` 如 `Release`）。
 
 头文件在 `include/mandelbrot_explorer/`。也可以 `cmake --install <build> --prefix <dir> --config Release`
 安装：`bin/`（两个共享库与 CLI 应用）、`include/`、`lib/cmake/MandelbrotExplorer/`（CMake 包）。
@@ -181,7 +183,7 @@ gcc example.c -Iinclude -Lbuild -lmandelbrot_explorer -Wl,-rpath,$PWD/build -o e
 Windows（MSVC 开发者命令行）：
 
 ```bat
-cl example.c /Iinclude /link build\windows-msvc-vs2026\Release\mandelbrot_explorer.lib
+cl example.c /Iinclude /link build\windows-msvc-vs2026-base\Release\mandelbrot_explorer.lib
 ```
 
 把 `mandelbrot_explorer.dll` 放到 exe 同目录或加入 `PATH` 后运行。

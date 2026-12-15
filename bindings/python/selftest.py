@@ -3,7 +3,7 @@
 
 Run from a checkout or build tree, for example:
 
-    python3 bindings/python/selftest.py --library build/libmandelbrot_explorer.so
+    python3 bindings/python/selftest.py --library build/<platform>-<build-method>-<modules>/libmandelbrot_explorer.so
 
 Exits with code 3 when numpy is missing so ctest can mark it as skipped.
 """

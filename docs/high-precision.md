@@ -243,7 +243,7 @@ a_{k,n+1}=2Z_n a_{k,n}+\sum_{i=1}^{k-1}a_{i,n}a_{k-i,n}
 
 ```bash
 # 默认自动 SA（4..8 项）
-./build/linux-gcc/strategy_benchmark perf 640 360 2000 3 1e16 <center> ...
+./build/linux-gcc-hp/strategy_benchmark perf 640 360 2000 3 1e16 <center> ...
 # 关闭 SA 或调参
 MB_SERIES_APPROX=0 ... perf ...
 MB_SERIES_APPROX_EPS=1e-8 MB_SERIES_APPROX_TERMS=6 ... perf ...
@@ -311,11 +311,11 @@ GPU SA 在 RTX 5060 Laptop 上慢于 CPU（见上节），主要受限于消费�
 
 ```bash
 # 性能：同一视角、同一分辨率，重复取最小值
-./build/linux-gcc/strategy_benchmark perf 640 360 1000 3 1e6 \
+./build/linux-gcc-hp/strategy_benchmark perf 640 360 1000 3 1e6 \
   "-0.743643887037158704752191506114774" "0.131825904205311970493132056385139"
 
 # 准确性：以直接 MPFR 迭代为参考，统计 exact / <=1 / serious / maxdiff / meanabs
-./build/linux-gcc/strategy_benchmark accuracy 32 32 128 1e16 \
+./build/linux-gcc-hp/strategy_benchmark accuracy 32 32 128 1e16 \
   "-0.743643887037158704752191506114774" "0.131825904205311970493132056385139"
 ```
 
@@ -510,9 +510,9 @@ scalar direct 4.18 ms，AVX2 扰动 3.84 ms。也就是说，SIMD 扰动已经�
 启用 HP 后：
 
 ```bash
-cmake --preset linux-gcc -DMANDELBROT_EXPLORER_WITH_HP=ON
-cmake --build --preset linux-gcc-release
-ctest --test-dir build/linux-gcc --output-on-failure -R high_precision
+cmake --preset linux-gcc-hp
+cmake --build --preset linux-gcc-hp-release
+ctest --test-dir build/linux-gcc-hp --output-on-failure -R high_precision
 ```
 
 测试覆盖：

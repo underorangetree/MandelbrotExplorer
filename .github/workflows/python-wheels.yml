@@ -73,7 +73,7 @@ jobs:
 
     - name: Configure CMake (GPU + HP + GUI)
       run: >
-        cmake -S . -B build-package
+        cmake -S . -B build/linux-gcc-gpu-hp-gui-package
         -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
         -DCMAKE_BUILD_TYPE=Release
         -DBUILD_TESTING=OFF
@@ -82,13 +82,13 @@ jobs:
         -DMANDELBROT_EXPLORER_WITH_GUI=ON
 
     - name: Build
-      run: cmake --build build-package -j"$(nproc)"
+      run: cmake --build build/linux-gcc-gpu-hp-gui-package -j"$(nproc)"
 
     - name: Package
       run: |
         name="MandelbrotExplorer-0.7.0-linux-x86_64"
         stage="dist/stage/$name"
-        cmake --install build-package --prefix "$stage"
+        cmake --install build/linux-gcc-gpu-hp-gui-package --prefix "$stage"
         cp README.md LICENSE CHANGELOG.md "$stage/"
         cp bindings/python/mandelbrot_explorer/THIRD_PARTY_NOTICES.txt "$stage/"
         cp packaging/linux/RUNNING-release.txt "$stage/RUNNING.txt"
@@ -142,7 +142,7 @@ jobs:
 
     - name: Configure CMake (GPU + HP + GUI)
       run: >
-        cmake -S . -B build-package
+        cmake -S . -B build/windows-msvc-vs2022-gpu-hp-gui-package
         -G "Visual Studio 17 2022" -A x64
         -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
         -DOpenCV_DIR="$env:OpenCV_DIR"
@@ -152,14 +152,14 @@ jobs:
         -DMANDELBROT_EXPLORER_WITH_GUI=ON
 
     - name: Build
-      run: cmake --build build-package --config Release --parallel
+      run: cmake --build build/windows-msvc-vs2022-gpu-hp-gui-package --config Release --parallel
 
     - name: Package
       shell: pwsh
       run: |
         $name = "MandelbrotExplorer-0.7.0-windows-x64"
         $stage = "dist/stage/$name"
-        cmake --install build-package --config Release --prefix $stage
+        cmake --install build/windows-msvc-vs2022-gpu-hp-gui-package --config Release --prefix $stage
         Get-ChildItem "$env:OPENCV_BIN\*.dll" |
           Where-Object { $_.Name -notmatch 'd\.dll$' } |
           Copy-Item -Destination "$stage\bin" -Force
@@ -228,21 +228,18 @@ jobs:
 
     - name: Configure CMake (GPU + HP + GUI)
       run: >-
-        cmake --preset macos-brew
+        cmake --preset macos-brew-gpu-hp-gui
         -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
         -DBUILD_TESTING=OFF
-        -DMANDELBROT_EXPLORER_WITH_GPU=ON
-        -DMANDELBROT_EXPLORER_WITH_HP=ON
-        -DMANDELBROT_EXPLORER_WITH_GUI=ON
 
     - name: Build
-      run: cmake --build --preset macos-brew-release --parallel
+      run: cmake --build --preset macos-brew-gpu-hp-gui-release --parallel
 
     - name: Package
       run: |
         name="MandelbrotExplorer-0.7.0-macos-arm64"
         stage="dist/stage/$name"
-        cmake --install build/macos-brew --prefix "$stage"
+        cmake --install build/macos-brew-gpu-hp-gui --prefix "$stage"
         cp README.md LICENSE CHANGELOG.md "$stage/"
         cp bindings/python/mandelbrot_explorer/THIRD_PARTY_NOTICES.txt "$stage/"
         cp packaging/macos/RUNNING-release.txt "$stage/RUNNING.txt"
@@ -301,7 +298,7 @@ jobs:
     - name: Configure (core only, Windows with Vulkan)
       if: runner.os == 'Windows'
       run: >
-        cmake -S . -B build-wheel
+        cmake -S . -B build/windows-msvc-vs2022-wheel
         -DMANDELBROT_EXPLORER_WITH_VIDEO=OFF
         -DMANDELBROT_EXPLORER_WITH_GPU=ON
         -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
@@ -310,20 +307,25 @@ jobs:
     - name: Configure (core only, macOS CPU-only)
       if: runner.os != 'Windows'
       run: >
-        cmake -S . -B build-wheel
+        cmake -S . -B build/macos-brew-wheel
         -DMANDELBROT_EXPLORER_WITH_VIDEO=OFF
         -DCMAKE_BUILD_TYPE=Release
 
     - name: Build the core shared library
-      run: cmake --build build-wheel --config Release --target mandelbrot_explorer --parallel
+      run: cmake --build build/windows-msvc-vs2022-wheel --config Release --target mandelbrot_explorer --parallel
+      if: runner.os == 'Windows'
+
+    - name: Build the core shared library (macOS)
+      if: runner.os != 'Windows'
+      run: cmake --build build/macos-brew-wheel --target mandelbrot_explorer --parallel
 
     - name: Stage the native library into the package (Windows, with Vulkan loader)
       if: runner.os == 'Windows'
-      run: python bindings/python/stage_libraries.py --build-dir build-wheel --vulkan
+      run: python bindings/python/stage_libraries.py --build-dir build/windows-msvc-vs2022-wheel --vulkan
 
     - name: Stage the native library into the package (macOS, CPU-only)
       if: runner.os != 'Windows'
-      run: python bindings/python/stage_libraries.py --build-dir build-wheel
+      run: python bindings/python/stage_libraries.py --build-dir build/macos-brew-wheel
 
     - name: Build the wheel
       run: |

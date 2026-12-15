@@ -4,8 +4,8 @@
 Wheels bundle the native libraries as package data; pip does not build them.
 Run this after a normal CMake build, then build/install the wheel:
 
-    cmake --build build --config Release
-    python bindings/python/stage_libraries.py --build-dir build [--video]
+    cmake --build build/<platform>-<build-method>-<modules> --config Release
+    python bindings/python/stage_libraries.py --build-dir build/<platform>-<build-method>-<modules> [--video]
     python -m build --wheel bindings/python --outdir dist
 
 The video library is optional (it depends on OpenCV) and is only staged when

@@ -75,7 +75,7 @@ jobs:
 
     - name: Configure CMake
       run: >
-        cmake -S . -B build
+        cmake -S . -B build/windows-msvc-vs2022-gpu-hp-gui
         -G "Visual Studio 17 2022" -A x64
         -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
         -DOpenCV_DIR="$env:OpenCV_DIR"
@@ -85,10 +85,10 @@ jobs:
         -DMANDELBROT_EXPLORER_WITH_GUI=ON
 
     - name: Build
-      run: cmake --build build --config Release --parallel
+      run: cmake --build build/windows-msvc-vs2022-gpu-hp-gui --config Release --parallel
 
     - name: Test
-      run: ctest --test-dir build -C Release --output-on-failure
+      run: ctest --test-dir build/windows-msvc-vs2022-gpu-hp-gui -C Release --output-on-failure
 
     - name: Package
       if: github.event_name != 'pull_request'
@@ -96,7 +96,7 @@ jobs:
       run: |
         $name = "MandelbrotExplorer-0.7.0-windows-x64"
         $stage = "dist/stage/$name"
-        cmake --install build --config Release --prefix $stage
+        cmake --install build/windows-msvc-vs2022-gpu-hp-gui --config Release --prefix $stage
         # The choco package ships release and debug DLLs; only the release set
         # is needed at runtime.
         Get-ChildItem "$env:OPENCV_BIN\*.dll" |

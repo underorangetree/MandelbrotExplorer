@@ -22,15 +22,24 @@ A single executable with runtime-dispatched SIMD (scalar / AVX2 / NEON) and mult
 
 ## Build and test
 Prefer the CMake presets in `CMakePresets.json`.
+**All build directories live under `build/`** and are named
+`<platform>-<build-method>-<modules>` (for example
+`build/windows-msvc-vs2026-cuda-hp-gui`, `build/linux-gcc-gpu-hp-gui`,
+`build/macos-brew-gpu-hp-gui`; module tokens are `base`, `gui`, `gpu`, `cuda`, `hp`,
+`novideo`, plus CI suffixes such as `sanitize`, `coverage`, `lavapipe`, `package`,
+`wheel`). Never create `build-*` directories in the repository root; preset binary dirs
+are `${sourceDir}/build/${presetName}` and must stay there.
 
 Windows (MSVC + vcpkg; `VCPKG_ROOT` must be set):
 ```
-cmake --preset windows-msvc-vs2026
-cmake --build --preset windows-msvc-vs2026-release
-ctest --test-dir build/windows-msvc-vs2026 -C Release --output-on-failure
+cmake --preset windows-msvc-vs2026-base
+cmake --build --preset windows-msvc-vs2026-base-release
+ctest --test-dir build/windows-msvc-vs2026-base -C Release --output-on-failure
 ```
 
-Add `-DMANDELBROT_EXPLORER_WITH_GPU=ON` to the configure step to build the optional Vulkan backend; the CLI then links it. Add `-DMANDELBROT_EXPLORER_WITH_CUDA=ON` for the optional CUDA backend (requires CUDA Toolkit/nvcc; the kernel is embedded as PTX and the driver API is loaded dynamically). Vulkan/CUDA tests and `cli_vulkan`/`cli_cuda` skip when no device/backend is available.
+Module presets: `windows-msvc-vs2026-gpu`, `windows-msvc-vs2026-cuda`,
+`windows-msvc-vs2026-hp`, `windows-msvc-vs2026-gui` (matching `*-release` build presets).
+Add `-DMANDELBROT_EXPLORER_WITH_GPU=ON` to a manual configure for the optional Vulkan backend; the CLI then links it. Add `-DMANDELBROT_EXPLORER_WITH_CUDA=ON` for the optional CUDA backend (requires CUDA Toolkit/nvcc; the kernel is embedded as PTX and the driver API is loaded dynamically). Vulkan/CUDA tests and `cli_vulkan`/`cli_cuda` skip when no device/backend is available.
 
 Add `-DMANDELBROT_EXPLORER_WITH_HP=ON` for high-precision center/reference-orbit support
 (Boost.Multiprecision `mpfr_float` + MPFR/GMP). It builds a separate
@@ -42,26 +51,28 @@ spacing drops below 4 ULP.
 
 Linux (system OpenCV):
 ```
-cmake --preset linux-gcc
-cmake --build --preset linux-gcc-release
-ctest --test-dir build/linux-gcc --output-on-failure
+cmake --preset linux-gcc-base
+cmake --build --preset linux-gcc-base-release
+ctest --test-dir build/linux-gcc-base --output-on-failure
 ```
+Module presets: `linux-gcc-hp`, `linux-gcc-gui` (with matching `*-release` presets).
 
 macOS (Homebrew):
 ```
-cmake --preset macos-brew
-cmake --build --preset macos-brew-release
+cmake --preset macos-brew-base
+cmake --build --preset macos-brew-base-release
 ```
+Module presets: `macos-brew-hp`, `macos-brew-gui`, `macos-brew-gpu-hp-gui`.
 
-Other presets: `windows-msvc-ninja` (hardcodes `cl`; run it from a Visual Studio developer command prompt), `windows-mingw-gcc`, `windows-mingw-clang`.
+Other presets: `windows-msvc-ninja-base` (hardcodes `cl`; run it from a Visual Studio developer command prompt), `windows-mingw-gcc-base`, `windows-mingw-clang-base`.
 With the Visual Studio generator, `cmake --build` needs `--config Release` (or use the matching `*-release` build preset).
 
 RelWithDebInfo builds (optimized + symbols, e.g. for profiling) have their own presets: use
-`cmake --build --preset windows-msvc-vs2026-relwithdebinfo` for VS generators, or configure
+`cmake --build --preset windows-msvc-vs2026-base-relwithdebinfo` for VS generators, or configure
 the matching `*-relwithdebinfo` configure preset first for Ninja/Linux/macOS
-(`cmake --preset linux-gcc-relwithdebinfo && cmake --build --preset linux-gcc-relwithdebinfo`).
+(`cmake --preset linux-gcc-base-relwithdebinfo && cmake --build --preset linux-gcc-base-relwithdebinfo`).
 
-`-DMANDELBROT_EXPLORER_WITH_VIDEO=OFF` builds only the dependency-free core library and C ABI (used by the Python wheel workflow, and usable where OpenCV is unavailable).
+`-DMANDELBROT_EXPLORER_WITH_VIDEO=OFF` builds only the dependency-free core library and C ABI (used by the Python wheel workflow, and usable where OpenCV is unavailable; use a `...-novideo` build directory name such as `build/windows-msvc-vs2026-gui-novideo`).
 
 `-DMANDELBROT_EXPLORER_WITH_GUI=ON` builds `MandelbrotExplorerPreview` (GLFW + Dear ImGui
 OpenGL3 + glad/OpenGL) from `src/PreviewApp.cpp`; it requires the vcpkg/package targets above
@@ -117,7 +128,7 @@ Before handing off, make sure the build succeeds and `ctest` passes. `cli_small_
 - Preview incremental pan/zoom: `Mandelbrot::generate_region()` renders colors for an arbitrary pixel rectangle relative to the current view, including negative/outside coordinates; direct CPU/GPU paths use padded local coordinate scratch buffers, HP perturbation uses `center_low_*` offsets into the existing reference orbit. `ProgressiveRenderer` caches the last complete full-resolution surface (`CachedSurface`, with anchor view/orbit/shift); pan-only requests (same zoom/settings/dims, integer pixel shift) copy the shifted overlap and call `generate_region` only for newly exposed strips, then commit the composited frame. Deep HP panning keeps the cached anchor orbit and offsets strip coordinates instead of rebuilding the orbit; a settle request with zero shift returns the cached frame with `rendered_pixels == 0`. Non-pan requests invalidate the cache before preparing stages; `reset_backend()` also invalidates it. `HighPrecision::shift_center`/`center_shift_pixels` preserve deep center precision (minimum 256 bits) for controller pan/zoom and renderer shift calculation; do not replace this with double center arithmetic. `PreviewController::display_transform()` maps current viewport pixels to the last frame texture; the GUI uses it to reuse/scale the previous frame during zoom, suppress blocky interactive direct drafts on deep views, and keep drag input in sub-pixel accumulation starting at item activation.
 - Preview video export: `src/PreviewVideoExport.{h,cpp}` lives in a separate OpenCV static library (`mandelbrot_explorer_preview_video`) linked only into the GUI (and `preview_video_tests`) when `MANDELBROT_EXPLORER_WITH_VIDEO=ON`; headless preview core stays OpenCV-free. It snapshots `RenderSettings` + animation fps/duration (pass `fps` before `duration_seconds` to `start()`!), applies the same backend/HP/BLA/SA policy, sets `VIDEOWRITER_PROP_QUALITY` only for quality 0..100 (-1 means encoder default), writes a `.part` file with `cv::VideoWriter`, reports atomic progress (frame/ETA/render fps) with cancellation, and only renames to the final path on success; on failure/cancel the temporary file is removed. Export resolution is `PreviewExportSettings.width/height` (default 1920x1080; the GUI overrides `RenderSettings.width/height` with it) rounded down to even dimensions. Keep `MANDELBROT_EXPLORER_PREVIEW_VIDEO` conditional so GUI builds with video OFF still compile (UI shows disabled note), while frame export/presets/config stay available in preview core.
 - Preview GUI extras: `PreviewConfig` is saved on exit and loaded on startup only if the file exists (otherwise the controller's preview defaults including `double-single` and its canvas-sized viewport must not be overwritten by CLI defaults); `MB_PREVIEW_CONFIG` overrides the path for tests/manual runs. The preview viewport follows the window canvas size every frame so the rendered image fits the window. Export resolution lives in `PreviewExportSettings.width/height` (default 1920x1080, editable in the sidebar's Export resolution section) and is shared by `ImageExporter` (headless background `ProgressiveRenderer` render at that resolution, then PNG/BMP write; cancellable) and `PreviewVideoExport` (rounded down to even dimensions). `PreviewImageExport` writes RGB frames as PNG (stored deflate, default extension/unknown no-extension) or BMP (`.bmp`). There is no top-left HUD overlay; the Overlay section's "Show sidebar (H)" toggles the whole panel (persisted as `show_sidebar`, with backward-compatible load of legacy `show_hud`). F11 toggles borderless windowed fullscreen: it sets `GLFW_DECORATED` false, fills `glfwGetMonitorWorkarea()` on the current monitor (no exclusive video-mode change, taskbar/other programs untouched), and restores the saved window position/size and decoration on exit. DPI awareness uses `SetProcessDpiAwarenessContext(PER_MONITOR_AWARE_V2)` with `SetProcessDPIAware` fallback and links `user32` on Windows; ImGui/Dear ImGui version guard `IMGUI_VERSION_NUM >= 19200` selects `style.FontScaleDpi`.
-- Preview localization: `PreviewConfig::language` is `auto` (detect system locale), `en` or `zh`; the GUI uses `tr(chinese, english, chinese)` helpers in `PreviewApp.cpp`, localizes sidebar/common renderer and exporter status messages for display only (do not change the stable English status strings in `ProgressiveRenderer`/`PreviewVideoExport`), and persists the setting. The UI loads a system CJK font via `AddFontFromFileTTF` (Windows `msyh.ttc` etc., macOS PingFang, Linux Noto/WenQuanYi) with `GetGlyphRangesChineseSimplifiedCommon()` and falls back to the ImGui default. `PreviewApp.cpp` contains UTF-8 Chinese literals, so the MSVC preview target must keep `/utf-8`; GUI builds with video OFF must still compile and show the localized disabled note.
+- Preview localization: `PreviewConfig::language` is `auto` (detect system locale), `en` or `zh`; the GUI uses `tr(chinese, english, chinese)` helpers in `PreviewApp.cpp`, localizes sidebar/common renderer and exporter status messages for display only (do not change the stable English status strings in `ProgressiveRenderer`/`PreviewVideoExport`), and persists the setting. The UI loads a system CJK font via `AddFontFromFileTTF` (Windows `msyh.ttc` etc., macOS PingFang, Linux Noto/WenQuanYi) with `GetGlyphRangesChineseSimplifiedCommon()` and falls back to the ImGui default. `PreviewApp.cpp` contains UTF-8 Chinese literals, so the MSVC preview target must keep `/utf-8`; GUI builds with video OFF must still compile and show the localized disabled note. On Windows the preview detaches the window IME context (`ImmAssociateContext(hwnd, nullptr)`) while `!io.WantTextInput` so single-key shortcuts (H/R/Space/arrows) work with Chinese IMEs selected, and re-attaches the saved HIMC while an ImGui InputText is active (link `imm32`).
 - Roadmap: milestone C (GUI) is merged into 0.8 (no separate 0.9 release). The platform/release workflows now enable `WITH_GUI=ON` for builds/packages and include `preview_selftest`, but this has not yet been observed green on GitHub CI (changes were kept local/unpushed); verify remote runs before claiming CI is green. Optional Windows installer remains unimplemented.
 - Device selection: `--device`/`mb_set_device`/Python `device=` pass a 0-based index to `create_backend(..., device_index)`; `-1` uses `MB_GPU_DEVICE`/`MB_CUDA_DEVICE` then the discrete-GPU heuristic. Backends expose `device_index()`; changing it while a GPU backend is active recreates the backend.
 - VRAM tiling: `RenderBackend::tile_rows(width, height)` may return a band smaller than the frame; `Mandelbrot::generate_frame` slices `i_data`, color and iteration pointers per band and calls `render()` once per band. The BLA path calls `render_perturbation()` per band with the same `first_row`/`frame_height` centering; Vulkan BLA allocates buffers for the full frame height and reuses them for trailing bands. A failed band disables the backend and re-renders the whole frame on the CPU. Vulkan/CUDA size direct bands from their device-memory budget.
@@ -140,11 +151,11 @@ Before handing off, make sure the build succeeds and `ctest` passes. `cli_small_
 - `mb_video_params` appends optional fields after the 0.6.0 layout: read each group only when `struct_size` covers that group (compare against `offsetof(..., field) + sizeof(field)`, not against the current `sizeof`), and treat `start_zoom <= 0` (default 0.8) / `end_zoom <= 0` (default depth) as "use the default". `mb_render_params` needs the same treatment: because the 0.6.0 struct had tail padding on 64-bit, appended fields must be pushed past it using the explicit `reserved0`/`reserved1` fields so an old caller's uninitialized padding is never read. The same applies to the appended `precision`/`backend` fields of both structs; keep this rule when appending future fields.
 
 ## CI
-- `.github/workflows/cmake-linux.yml` - Linux x64 and ARM64 x gcc/clang (build + ctest with `MANDELBROT_EXPLORER_WITH_GUI=ON`; GUI deps from vcpkg via `tools/setup_vcpkg_gui.sh`, X11/OpenGL apt build deps), package includes `MandelbrotExplorerPreview`; plus ASan/UBSan and a coverage report (gcovr; no hard line gate; GUI stays OFF there).
-- `.github/workflows/cmake-windows.yml` - Windows MSVC (OpenCV installed via choco; GUI deps `imgui[glfw-binding,opengl3-binding] glfw3 glad` from vcpkg; package copies `glfw3.dll` and smoke-tests `MandelbrotExplorerPreview --selftest`).
-- `.github/workflows/cmake-macos.yml` - macOS arm64 (Homebrew OpenCV, `macos-brew` preset; GUI deps from vcpkg via `tools/setup_vcpkg_gui.sh`, static on arm64-osx; package smoke-tests `MandelbrotExplorerPreview --selftest`). All three platform workflows now include `workflow_dispatch`.
-- `.github/workflows/gpu.yml` - optional GPU backends: Vulkan built and tested against Mesa lavapipe (software Vulkan, including `gpu_tests` and a benchmark smoke), plus a CUDA compile/C ABI job in the NVIDIA CUDA devel container (no GPU attached; GPU tests skip). CI has **no real GPU**: device-lost handling, real CUDA execution, real drivers and performance baselines are manual/self-hosted checks; do not add jobs that assume a GPU.
-- `.github/workflows/python-wheels.yml` - Linux (manylinux container)/Windows/macOS wheels on tags or manually; attaches them to the GitHub release and publishes to PyPI (Trusted Publishing) for `v*` tags. Linux/Windows wheels are built with `MANDELBROT_EXPLORER_WITH_GPU=ON`: manylinux bundles the Vulkan loader via auditwheel and Windows bundles `vulkan-1.dll` through `stage_libraries.py --vulkan`; macOS wheels stay CPU-only. Wheel jobs stay GUI-free (`WITH_GUI` OFF). The `package-linux`/`package-windows`/`package-macos` jobs enable `WITH_GUI=ON` via vcpkg and smoke-test `MandelbrotExplorerPreview --selftest`; `manylinux_build.sh` installs `vulkan-devel`/`vulkan-loader` and verifies the linked/bundled loader.
+- `.github/workflows/cmake-linux.yml` - Linux x64 and ARM64 x gcc/clang (build + ctest with `MANDELBROT_EXPLORER_WITH_GUI=ON` in `build/linux-<arch-><compiler>-gpu-hp-gui`; GUI deps from vcpkg via `tools/setup_vcpkg_gui.sh`, X11/OpenGL apt build deps), package includes `MandelbrotExplorerPreview`; plus ASan/UBSan (`build/linux-gcc-sanitize`) and a coverage report (`build/linux-gcc-coverage`, gcovr; no hard line gate; GUI stays OFF there).
+- `.github/workflows/cmake-windows.yml` - Windows MSVC (OpenCV installed via choco; GUI deps `imgui[glfw-binding,opengl3-binding] glfw3 glad` from vcpkg; builds in `build/windows-msvc-vs2022-gpu-hp-gui`, copies `glfw3.dll` into the package and smoke-tests `MandelbrotExplorerPreview --selftest`).
+- `.github/workflows/cmake-macos.yml` - macOS arm64 (Homebrew OpenCV, `macos-brew-gpu-hp-gui` preset -> `build/macos-brew-gpu-hp-gui`; GUI deps from vcpkg via `tools/setup_vcpkg_gui.sh`, static on arm64-osx; package smoke-tests `MandelbrotExplorerPreview --selftest`). All three platform workflows now include `workflow_dispatch`.
+- `.github/workflows/gpu.yml` - optional GPU backends: Vulkan built and tested against Mesa lavapipe in `build/linux-gcc-gpu-lavapipe` (software Vulkan, including `gpu_tests` and a benchmark smoke), plus a CUDA compile/C ABI job in `build/linux-ninja-cuda-novideo` in the NVIDIA CUDA devel container (no GPU attached; GPU tests skip). CI has **no real GPU**: device-lost handling, real CUDA execution, real drivers and performance baselines are manual/self-hosted checks; do not add jobs that assume a GPU.
+- `.github/workflows/python-wheels.yml` - Linux (manylinux container)/Windows/macOS wheels on tags or manually; attaches them to the GitHub release and publishes to PyPI (Trusted Publishing) for `v*` tags. Linux/Windows wheels are built with `MANDELBROT_EXPLORER_WITH_GPU=ON` in `build/linux-manylinux-wheel` / `build/windows-msvc-vs2022-wheel` (macOS: `build/macos-brew-wheel`): manylinux bundles the Vulkan loader via auditwheel and Windows bundles `vulkan-1.dll` through `stage_libraries.py --vulkan`; macOS wheels stay CPU-only. Wheel jobs stay GUI-free (`WITH_GUI` OFF). The `package-linux`/`package-windows`/`package-macos` jobs enable `WITH_GUI=ON` via vcpkg in `build/linux-gcc-gpu-hp-gui-package` / `build/windows-msvc-vs2022-gpu-hp-gui-package` / `build/macos-brew-gpu-hp-gui` and smoke-test `MandelbrotExplorerPreview --selftest`; `manylinux_build.sh` installs `vulkan-devel`/`vulkan-loader` and verifies the linked/bundled loader.
 - CI packaging: platform workflows upload GPU-enabled (Vulkan) `package-*` artifacts on `main` pushes (not PRs); the Python-wheels workflow builds GPU-enabled (Vulkan, macOS MoltenVK) packages on `v*` tags and attaches them to the Release. All app package jobs also enable `MANDELBROT_EXPLORER_WITH_HP=ON` (Boost.Multiprecision `mpfr_float` + MPFR/GMP) and `MANDELBROT_EXPLORER_WITH_GUI=ON` (vcpkg GLFW/ImGui/glad): Linux bundles runtime deps through the updated `package_linux_app.sh` (processes both CLI and preview executables), Windows copies the vcpkg DLLs including `glfw3.dll`, macOS requires Homebrew `mpfr`/`gmp` and links GUI deps statically from arm64-osx. Package smoke tests run both the CLI and `MandelbrotExplorerPreview --selftest` from a temporary directory. Its `publish` job depends on `release`, so a packaging/asset failure blocks PyPI. Release notes are auto-generated only when the release is first created; manual edits (e.g. from `CHANGELOG.md`) survive asset re-uploads. See `packaging/README.md`.
 
 ## Docs

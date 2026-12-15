@@ -110,6 +110,16 @@
   Windows `glfw3.dll`；`tools/package_linux_app.sh` 处理 `MandelbrotExplorerPreview` 及其
   依赖；三平台应用包新增 `docs/preview.md` 与 `MandelbrotExplorerPreview --selftest` 冒烟；
   平台 workflow 增加 `workflow_dispatch` 便于手动触发验证（wheel job 保持 GUI-free）。
+- 构建目录统一与重组：所有构建统一放在 `build/` 下，目录名遵循
+  `平台-构建方式-携带模块`（如 `build/windows-msvc-vs2026-cuda-hp-gui`、
+  `build/windows-msvc-vs2026-gui-novideo`、`build/linux-gcc-gpu-hp-gui`、
+  `build/macos-brew-gpu-hp-gui`；模块含 `base/gui/gpu/cuda/hp/novideo` 以及 CI 的
+  `sanitize/coverage/lavapipe/package/wheel` 后缀）。`CMakePresets.json` 预设名与
+  `binaryDir` 同步改为包含模块/`-base` 的新名称；CI workflow、manylinux 脚本、README 与
+  docs 路径全部更新；根目录不再保留 `build-*` 目录（`.gitignore` 移除 `build-*/`）。
+- 预览中文输入法兼容：Windows 上无文本输入焦点时临时解除窗口 IME 关联，使 `H` 等单键快捷键
+  在中英文输入法开启时仍正常触发；点击 ImGui 输入框（`io.WantTextInput`）时恢复原 IME
+  上下文以正常输入中文，退出时恢复（`imm32` 链接）。
 - 预览界面调整：移除画布左上角 HUD 小字叠加；Overlay/叠加显示 区域改为 **Show sidebar
   (H)/显示侧边栏 (H)**（H 显示/隐藏整个侧边栏，性能与状态信息保留在侧边栏底部；旧配置
   `show_hud` 兼容读取为 `show_sidebar`）。新增 **Export resolution/导出分辨率** 区域，默认

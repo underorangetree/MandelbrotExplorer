@@ -3,6 +3,9 @@
 #include <GLFW/glfw3.h>
 #ifdef _WIN32
 #include <windows.h>
+#include <imm.h>
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include <GLFW/glfw3native.h>
 #endif
 #include <algorithm>
 #include <array>
@@ -337,6 +340,45 @@ void collect_preview_config(const PreviewController& controller,
 }
 
 #ifdef _WIN32
+struct WindowsImeState {
+    HWND window = nullptr;
+    HIMC context = nullptr;
+    bool enabled = false;
+};
+
+auto disable_ime_for_window(GLFWwindow* glfw_window) -> WindowsImeState {
+    WindowsImeState state;
+    state.window = glfwGetWin32Window(glfw_window);
+    if (state.window != nullptr) {
+        // Detach the IME while no text field is active so single-key
+        // shortcuts (H sidebar, R reset, etc.) work while a Chinese IME is
+        // selected. InputText activation re-attaches the original context.
+        state.context = ImmAssociateContext(state.window, nullptr);
+    }
+    return state;
+}
+
+void update_ime_for_text_input(WindowsImeState& state, bool text_input_active) {
+    if (state.window == nullptr || text_input_active == state.enabled) {
+        return;
+    }
+    if (text_input_active) {
+        if (state.context != nullptr) {
+            ImmAssociateContext(state.window, state.context);
+        }
+    } else {
+        ImmAssociateContext(state.window, nullptr);
+    }
+    state.enabled = text_input_active;
+}
+
+void restore_ime(WindowsImeState& state) {
+    if (state.window != nullptr && state.context != nullptr && !state.enabled) {
+        ImmAssociateContext(state.window, state.context);
+    }
+    state = {};
+}
+
 void enable_dpi_awareness() {
 #ifndef DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
 #define DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 ((DPI_AWARENESS_CONTEXT)-4)
@@ -1159,6 +1201,9 @@ auto run_gui() -> int {
         glfwTerminate();
         return 1;
     }
+#ifdef _WIN32
+    WindowsImeState ime_state = disable_ime_for_window(window);
+#endif
     std::vector<unsigned char> icon_pixels;
     make_window_icon(icon_pixels);
     GLFWimage icon{};
@@ -1261,6 +1306,9 @@ auto run_gui() -> int {
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
+#ifdef _WIN32
+        update_ime_for_text_input(ime_state, io.WantTextInput);
+#endif
 
         const ImVec2 display = io.DisplaySize;
         const float sidebar_width =
@@ -1369,6 +1417,9 @@ auto run_gui() -> int {
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
+#ifdef _WIN32
+    restore_ime(ime_state);
+#endif
     glfwDestroyWindow(window);
     glfwTerminate();
     return 0;

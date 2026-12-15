@@ -10,12 +10,14 @@
 
 ```bash
 vcpkg install "imgui[glfw-binding,opengl3-binding]:x64-windows" glfw3 glad
-cmake --preset windows-msvc-vs2026 -DMANDELBROT_EXPLORER_WITH_GUI=ON
-cmake --build --preset windows-msvc-vs2026-release --target MandelbrotExplorerPreview
+cmake --preset windows-msvc-vs2026-gui
+cmake --build --preset windows-msvc-vs2026-gui-release --target MandelbrotExplorerPreview
 ```
 
+对应构建目录为 `build/windows-msvc-vs2026-gui`（命名规则 `平台-构建方式-携带模块`）。
 Linux/macOS 可使用系统或 vcpkg 提供的同名 CMake 包（`glfw3`、`glad`、`imgui` 需带
-`imgui_impl_glfw.h`/`imgui_impl_opengl3.h`）；构建目标同上。GPU 后端仍通过
+`imgui_impl_glfw.h`/`imgui_impl_opengl3.h`），预设有 `linux-gcc-gui`、`macos-brew-gui`
+（CI 完整组合为 `macos-brew-gpu-hp-gui`）；GPU 后端仍通过
 `-DMANDELBROT_EXPLORER_WITH_GPU=ON` / `-DMANDELBROT_EXPLORER_WITH_CUDA=ON` 单独开启，
 高精度深缩放通过 `-DMANDELBROT_EXPLORER_WITH_HP=ON` 开启；预览窗口会自动链接已启用的后端。
 `MANDELBROT_EXPLORER_WITH_GUI=OFF`（默认）不会查找或依赖这些 GUI 库。
@@ -54,6 +56,9 @@ vcpkg 动态 `glfw3.dll` 并随应用包复制；应用包还会在临时目录�
 - **即时调整**：左侧面板可切换后端（`auto|cpu|gpu|vulkan|cuda`）、精度
   （`double-single|float32|float64`，预览默认 `double-single`）、调色板、CPU 内核、
   max iterations、线程数、多参考 rebasing、强制 GPU BLA，以及重试已失败的 GPU 后端。
+- **中文输入法**：Windows 下无输入框焦点时临时解除窗口 IME 关联，所以中文输入法开启时
+  `H`/`R`/`Space`/方向键等单键快捷键不会被当作输入；点击 ImGui 文本框时恢复原 IME 上下文
+  以正常输入中文，失去焦点后再次解除关联。
 - **预设与书签**：Presets & bookmarks 区域可从内置著名坐标（Seahorse Valley、1e6/1e12
   深缩放、Misiurewicz 1e35、Elephant Valley、Triple Spiral、Scepter Valley 等）选择并
   **Apply preset**；输入名称后 **Save bookmark** 保存当前视角（含完整高精度中心文本），

@@ -49,17 +49,14 @@ jobs:
 
     - name: Configure CMake
       run: >-
-        cmake --preset macos-brew
+        cmake --preset macos-brew-gpu-hp-gui
         -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
-        -DMANDELBROT_EXPLORER_WITH_GPU=ON
-        -DMANDELBROT_EXPLORER_WITH_HP=ON
-        -DMANDELBROT_EXPLORER_WITH_GUI=ON
 
     - name: Build
-      run: cmake --build --preset macos-brew-release --parallel
+      run: cmake --build --preset macos-brew-gpu-hp-gui-release --parallel
 
     - name: Test
-      run: ctest --test-dir build/macos-brew --output-on-failure
+      run: ctest --test-dir build/macos-brew-gpu-hp-gui --output-on-failure
 
     # The macOS package is built on the macOS runner; it requires Homebrew
     # OpenCV at runtime (the other bundles carry their OpenCV runtime).
@@ -67,7 +64,7 @@ jobs:
       if: github.event_name != 'pull_request'
       run: |
         stage="dist/stage/MandelbrotExplorer-0.7.0-macos-arm64"
-        cmake --install build/macos-brew --prefix "$stage"
+        cmake --install build/macos-brew-gpu-hp-gui --prefix "$stage"
         cp README.md LICENSE CHANGELOG.md "$stage/"
         cp bindings/python/mandelbrot_explorer/THIRD_PARTY_NOTICES.txt "$stage/"
         cp packaging/macos/RUNNING-release.txt "$stage/RUNNING.txt"
