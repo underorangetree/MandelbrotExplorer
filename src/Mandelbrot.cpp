@@ -100,8 +100,9 @@ void Mandelbrot::rebuild_color_map() {
             const float sector_float = std::floor(scaled);
             const int sector = static_cast<int>(sector_float) % 6;
             const float f = scaled - sector_float;
-            constexpr float saturation = 0.55F;
-            const float value = 255.0F;
+            constexpr float saturation = 0.8F;
+            constexpr float brightness = 0.8F;
+            const float value = 255.0F * brightness;
             const float p = value * (1.0F - saturation);
             const float q = value * (1.0F - (saturation * f));
             const float u = value * (1.0F - (saturation * (1.0F - f)));
