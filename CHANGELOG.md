@@ -103,6 +103,12 @@
 - 预览窗口完善：Windows 启用 Per-Monitor V2 DPI 感知并按内容缩放 ImGui，生成窗口图标，
   标题栏同步显示视频/单帧导出进度；`--selftest` 扩展覆盖预设、PNG 导出与配置往返。
   里程碑 C（GUI）并入 0.8 发布路线，不再单独保留 0.9。
+- 预览窗口新增中英双语界面：顶部 **Language / 语言** 支持“自动（跟随系统）/English/中文”，
+  面板标签/按钮/提示、HUD、常见状态与导出/图片错误信息均有中英文；选择保存到配置
+  `language=auto|en|zh`（默认 `auto`，缺失字段兼容）。自动加载系统 CJK 字体（Windows
+  微软雅黑/黑体/宋体、macOS PingFang/Heiti、Linux Noto CJK/文泉驿），无 CJK 字体时回退
+  默认字体；MSVC 预览目标启用 `/utf-8` 保证中文字面量编码正确。`preview_tests` 覆盖
+  语言字段往返与非法值拒绝。
 - 预览交互改进：鼠标拖拽按子像素累积并以整像素平移，低速移动不再丢失；深缩放平移/缩放
   通过 `HighPrecision::shift_center`/`center_shift_pixels` 在 MPFR 中更新完整中心文本，
   突破 double 的亚 ULP 中心限制。新增 `Mandelbrot::generate_region()`（CPU direct、GPU

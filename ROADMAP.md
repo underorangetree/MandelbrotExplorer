@@ -122,7 +122,8 @@ wheel 与现有 CI 不受影响。
 - [ ] 打包：GUI 作为可选组件（不影响 core/wheel/headless）；CPack 含 GUI；Windows 随包 GUI 运行库；
       （可选）Windows 安装器（NSIS/WiX）
 - [ ] 测试：CI 编译 GUI + headless 冒烟，人工验收清单（本地 `preview_selftest`/`preview_tests` 已覆盖）
-- [ ] （可选）中英双语界面
+- [x] 中英双语界面：界面/渲染/预设书签/动画/图片与视频导出/叠加显示、HUD 与常见状态/错误提示
+      均可切换英文/中文；默认自动跟随系统语言，选择随配置持久化；自动加载系统 CJK 字体
 
 ## 0.7 发布条件（已完成）
 

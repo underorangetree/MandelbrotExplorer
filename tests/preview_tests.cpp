@@ -486,6 +486,7 @@ void test_preview_config_roundtrip() {
     expected.animation_duration = 3.25;
     expected.animation_fps = 24.0;
     expected.show_hud = false;
+    expected.language = "zh";
     expected.export_settings.video_output = "my video output.mp4";
     expected.export_settings.frame_output = "frame out.png";
     expected.export_settings.codec = "h265";
@@ -525,6 +526,7 @@ void test_preview_config_roundtrip() {
     CHECK(loaded.animation_duration == expected.animation_duration);
     CHECK(loaded.animation_fps == expected.animation_fps);
     CHECK(loaded.show_hud == expected.show_hud);
+    CHECK(loaded.language == expected.language);
     CHECK(loaded.export_settings.video_output == expected.export_settings.video_output);
     CHECK(loaded.export_settings.frame_output == expected.export_settings.frame_output);
     CHECK(loaded.export_settings.codec == expected.export_settings.codec);
@@ -558,6 +560,13 @@ void test_preview_config_roundtrip() {
     PreviewConfig bad;
     CHECK(!load_preview_config(bad_path, bad, error));
     CHECK(!error.empty());
+    std::remove(bad_path.c_str());
+    {
+        std::ofstream bad_language(bad_path, std::ios::binary | std::ios::trunc);
+        bad_language << "version=1\nlanguage=fr\n";
+    }
+    CHECK(!load_preview_config(bad_path, bad, error));
+    CHECK(error.find("language") != std::string::npos);
     std::remove(bad_path.c_str());
 
     const auto presets = builtin_preview_presets();

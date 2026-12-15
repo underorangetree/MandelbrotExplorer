@@ -130,6 +130,10 @@ auto validate_config(const PreviewConfig& config, std::string& error) -> bool {
         error = "invalid view or animation timing in preview config";
         return false;
     }
+    if (!is_one_of(config.language, {"auto", "en", "zh"})) {
+        error = "invalid language in preview config: " + config.language;
+        return false;
+    }
     if (config.export_settings.quality < -1 || config.export_settings.quality > 100) {
         error = "invalid export quality in preview config";
         return false;
@@ -332,6 +336,7 @@ auto load_preview_config(const std::string& path, PreviewConfig& config,
         !read_bool("show_hud", loaded.show_hud)) {
         return false;
     }
+    read_string("language", loaded.language);
     read_string("export_video_output", loaded.export_settings.video_output);
     read_string("export_frame_output", loaded.export_settings.frame_output);
     read_string("export_codec", loaded.export_settings.codec);
@@ -450,6 +455,7 @@ auto save_preview_config(const std::string& path, const PreviewConfig& config,
     write_double("animation_duration", config.animation_duration);
     write_double("animation_fps", config.animation_fps);
     write_bool("show_hud", config.show_hud);
+    write_string("language", config.language);
     write_string("export_video_output", config.export_settings.video_output);
     write_string("export_frame_output", config.export_settings.frame_output);
     write_string("export_codec", config.export_settings.codec);

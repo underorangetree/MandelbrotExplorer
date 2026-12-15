@@ -404,6 +404,9 @@ if(MANDELBROT_EXPLORER_WITH_GUI)
     endif()
     if(MSVC)
         target_compile_definitions(MandelbrotExplorerPreview PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+        # The interface contains UTF-8 Chinese string literals; /utf-8 makes
+        # MSVC use UTF-8 as both the source and execution character set.
+        target_compile_options(MandelbrotExplorerPreview PRIVATE /utf-8)
     endif()
     if(WIN32)
         target_link_libraries(MandelbrotExplorerPreview PRIVATE user32)

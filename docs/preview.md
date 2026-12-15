@@ -57,11 +57,16 @@ ctest --test-dir build/... -R "preview|preview_selftest"
   设置导出；进度条显示帧数、渲染 FPS、已用时间/预计剩余时间，可 **Cancel export**，窗口
   标题栏同步显示导出百分比。导出在后台线程运行，先写同目录临时文件，成功后才替换目标文件，
   失败/取消不会留下半成品。
+- **中英双语界面**：面板顶部的 **Language / 语言** 可在“自动（跟随系统）/English/中文”间
+  切换；默认自动识别系统语言（中文系统显示中文，其它显示英文），切换立即生效并随配置持久化。
+  界面标签、按钮、提示、HUD、常见状态/错误信息均有中英文；会优先加载系统 CJK 字体
+  （Windows 微软雅黑/黑体/宋体，macOS PingFang/Heiti，Linux Noto CJK/文泉驿/DejaVu 回退），
+  中文界面建议安装任一 CJK 字体，未找到时回退 ImGui 默认字体。
 - **窗口与配置**：Windows 启用 Per-Monitor V2 DPI 感知，ImGui 按内容缩放调整字体/间距，
   窗口带程序生成的图标。配置保存在平台默认路径（Windows `%APPDATA%\MandelbrotExplorer\preview.ini`，
   Linux `$XDG_CONFIG_HOME/mandelbrot-explorer/preview.ini` 或 `~/.config/...`，macOS
   `~/Library/Application Support/MandelbrotExplorer/preview.ini`）；可用环境变量
-  `MB_PREVIEW_CONFIG` 指定其它路径。
+  `MB_PREVIEW_CONFIG` 指定其它路径。配置包含上次的语言选择。
 
 ## 渲染流程与精度策略
 

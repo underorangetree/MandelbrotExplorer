@@ -215,6 +215,7 @@ auto run_preview_selftest(std::string& error) -> bool {
     config.zoom = 2.0;
     config.animation_duration = 1.5;
     config.animation_fps = 24.0;
+    config.language = "zh";
     config.export_settings.frame_output = "selftest_frame.bmp";
     config.export_settings.quality = 70;
     config.bookmarks.push_back({"Selftest", 2.0, -0.5, 0.0, "-0.5", "0"});
@@ -233,7 +234,7 @@ auto run_preview_selftest(std::string& error) -> bool {
     std::remove(config_path.c_str());
     if (!check(loaded.zoom == 2.0 && loaded.bookmarks.size() == 1 &&
                    loaded.bookmarks[0].name == "Selftest" &&
-                   loaded.export_settings.quality == 70,
+                   loaded.export_settings.quality == 70 && loaded.language == "zh",
                "selftest config roundtrip mismatch", error)) {
         return false;
     }

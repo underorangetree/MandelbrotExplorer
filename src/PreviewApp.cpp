@@ -39,6 +39,173 @@ using namespace mandelbrot_preview;
 
 constexpr const char* preview_codecs[] = {"mp4v", "h264", "h265", "vp9", "av1", "mjpg"};
 constexpr int preview_codec_count = static_cast<int>(std::size(preview_codecs));
+constexpr const char* language_values[] = {"auto", "en", "zh"};
+
+auto tr(bool chinese, const char* english, const char* chinese_text) -> const char* {
+    return chinese ? chinese_text : english;
+}
+
+void replace_all_text(std::string& text, const std::string& from, const std::string& to) {
+    if (from.empty()) {
+        return;
+    }
+    std::size_t position = 0;
+    while ((position = text.find(from, position)) != std::string::npos) {
+        text.replace(position, from.size(), to);
+        position += to.size();
+    }
+}
+
+auto localize_status_text(std::string text, bool chinese) -> std::string {
+    if (!chinese) {
+        return text;
+    }
+    replace_all_text(text, "GPU HP/BLA+SA", "GPU 高精度 BLA+SA");
+    replace_all_text(text, "CPU HP/BLA+SA", "CPU 高精度 BLA+SA");
+    replace_all_text(text, "CPU HP perturbation", "CPU 高精度扰动");
+    replace_all_text(text, "GPU realtime", "GPU 实时");
+    replace_all_text(text, "CPU progressive", "CPU 渐进");
+    replace_all_text(text, "CPU draft", "CPU 草稿");
+    replace_all_text(text, "pan reuse", "平移复用");
+    replace_all_text(text, "cached frame", "缓存帧");
+    replace_all_text(text, "precision limited", "精度受限");
+    replace_all_text(text, "CPU fallback", "CPU 回退");
+    replace_all_text(text, "CPU BLA fallback", "CPU BLA 回退");
+    replace_all_text(text, "GPU backend failed", "GPU 后端失败");
+    replace_all_text(text, "GPU perturbation failed", "GPU 扰动失败");
+    replace_all_text(text, "GPU unavailable", "GPU 不可用");
+    replace_all_text(text, "no GPU backend available", "没有可用的 GPU 后端");
+    replace_all_text(text, "HP orbit ", "高精度轨道 ");
+    replace_all_text(text, " pts", " 点");
+    replace_all_text(text, "(early escape)", "（提前逃逸）");
+    replace_all_text(text, "render error", "渲染错误");
+    return text;
+}
+
+auto localize_ui_message(std::string text, bool chinese) -> std::string {
+    if (!chinese) {
+        return text;
+    }
+    replace_all_text(text, "Preparing export...", "正在准备导出…");
+    replace_all_text(text, "Preparing renderer...", "正在准备渲染器…");
+    replace_all_text(text, "Rendering on CPU", "使用 CPU 渲染");
+    replace_all_text(text, "Rendering on ", "渲染后端：");
+    replace_all_text(text, "Computing high-precision reference orbit...", "正在计算高精度参考轨道…");
+    replace_all_text(text, "Export cancelled; partial file removed", "导出已取消，临时文件已删除");
+    replace_all_text(text, "Export stopped before completion", "导出在完成前停止");
+    replace_all_text(text, "Saved ", "已保存 ");
+    replace_all_text(text, " frames to ", " 帧到 ");
+    replace_all_text(text, "CPU fallback", "CPU 回退");
+    replace_all_text(text, "GPU backend failed", "GPU 后端失败");
+    replace_all_text(text, "unknown export error", "未知导出错误");
+    replace_all_text(text, "encoder ignored quality", "编码器忽略了质量设置");
+    replace_all_text(text, "HP orbit ", "高精度轨道 ");
+    replace_all_text(text, " pts", " 点");
+    replace_all_text(text, "(early escape)", "（提前逃逸）");
+    replace_all_text(text, "an export is already running", "已有导出任务在运行");
+    replace_all_text(text, "output path must not be empty", "输出路径不能为空");
+    replace_all_text(text, "FPS must be finite and positive", "FPS 必须为正有限数");
+    replace_all_text(text, "duration must be finite and positive", "时长必须为正有限数");
+    replace_all_text(text, "FPS * duration must be at least one frame",
+                     "FPS × 时长必须至少为一帧");
+    replace_all_text(text, "unknown codec: ", "未知编码器：");
+    replace_all_text(text, "quality must be -1 (encoder default) or between 0 and 100",
+                     "质量必须为 -1（编码器默认）或 0–100");
+    replace_all_text(text, "invalid export resolution", "导出分辨率无效");
+    replace_all_text(text, "invalid max iterations", "最大迭代次数无效");
+    replace_all_text(text, "invalid thread count", "线程数无效");
+    replace_all_text(text, "could not open the output video file (codec: ",
+                     "无法打开输出视频文件（编码器：");
+    replace_all_text(text, "this animation needs high-precision support; rebuild with "
+                           "-DMANDELBROT_EXPLORER_WITH_HP=ON",
+                     "该动画需要高精度支持；请使用 -DMANDELBROT_EXPLORER_WITH_HP=ON 重新构建");
+    replace_all_text(text, "image output path must not be empty", "图片输出路径不能为空");
+    replace_all_text(text, "unsupported image extension (use .png or .bmp): ",
+                     "不支持的图片扩展名（请使用 .png 或 .bmp）：");
+    replace_all_text(text, "could not open image file for write: ", "无法打开图片文件进行写入：");
+    replace_all_text(text, "could not write image file: ", "无法写入图片文件：");
+    return text;
+}
+
+auto system_prefers_chinese() -> bool {
+#ifdef _WIN32
+    return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE;
+#else
+    const char* locale = std::getenv("LC_ALL");
+    if (locale == nullptr || locale[0] == '\0') {
+        locale = std::getenv("LC_MESSAGES");
+    }
+    if (locale == nullptr || locale[0] == '\0') {
+        locale = std::getenv("LANG");
+    }
+    if (locale == nullptr) {
+        return false;
+    }
+    const std::string value(locale);
+    return value.rfind("zh", 0) == 0 || value.rfind("chinese", 0) == 0;
+#endif
+}
+
+auto effective_chinese(const std::string& language) -> bool {
+    if (language == "zh") {
+        return true;
+    }
+    if (language == "en") {
+        return false;
+    }
+    return system_prefers_chinese();
+}
+
+auto find_cjk_font_path() -> std::string {
+    std::vector<std::string> candidates;
+#ifdef _WIN32
+    char windows_dir[MAX_PATH] = {};
+    const UINT length = GetWindowsDirectoryA(windows_dir, MAX_PATH);
+    if (length > 0 && length < MAX_PATH) {
+        const std::string fonts = std::string(windows_dir) + "\\Fonts\\";
+        for (const char* name : {"msyh.ttc", "msyh.ttf", "simhei.ttf", "simsun.ttc",
+                                 "msjh.ttc", "Deng.ttf"}) {
+            candidates.push_back(fonts + name);
+        }
+    }
+#elif defined(__APPLE__)
+    candidates = {
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/STHeiti Light.ttc",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/Library/Fonts/Arial Unicode.ttf",
+    };
+#else
+    candidates = {
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+    };
+#endif
+    for (const std::string& candidate : candidates) {
+        std::error_code error;
+        if (std::filesystem::is_regular_file(candidate, error)) {
+            return candidate;
+        }
+    }
+    return {};
+}
+
+void load_ui_fonts() {
+    ImGuiIO& io = ImGui::GetIO();
+    const std::string font_path = find_cjk_font_path();
+    if (font_path.empty()) {
+        return;
+    }
+    ImFont* font = io.Fonts->AddFontFromFileTTF(
+        font_path.c_str(), 16.0f, nullptr, io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+    if (font != nullptr) {
+        io.FontDefault = font;
+    }
+}
 
 template <std::size_t N>
 void copy_text(std::array<char, N>& buffer, const std::string& text) {
@@ -103,6 +270,7 @@ struct PreviewExportUi {
     std::string pending_frame_path;
     std::string config_message;
     bool config_message_error = false;
+    std::string language = "auto";
 
     PreviewExportUi() {
         copy_text(output_path, "mandelbrot_preview.mp4");
@@ -135,6 +303,7 @@ void apply_preview_config(PreviewController& controller, const PreviewConfig& co
     export_ui.quality = config.export_settings.quality;
     export_ui.bookmarks = config.bookmarks;
     export_ui.bookmark_index = 0;
+    export_ui.language = config.language;
     show_hud = config.show_hud;
 }
 
@@ -147,6 +316,7 @@ void collect_preview_config(const PreviewController& controller,
     config.animation_duration = controller.animation_duration();
     config.animation_fps = controller.animation_fps();
     config.show_hud = show_hud;
+    config.language = export_ui.language;
     config.export_settings.video_output = export_ui.output_path.data();
     config.export_settings.frame_output = export_ui.frame_output_path.data();
     config.export_settings.codec =
@@ -295,72 +465,97 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
     constexpr const char* precisions[] = {"double-single", "float32", "float64"};
     constexpr const char* palettes[] = {"blackbody", "grayscale", "classic"};
     constexpr const char* kernels[] = {"auto", "scalar", "avx2", "avx512", "neon"};
+    bool chinese = effective_chinese(export_ui.language);
     // Leave enough room for labels to the right of controls, including when
     // DPI scaling makes the ImGui font larger and the panel is narrow.
     const float item_width =
         std::max(120.0f, ImGui::GetContentRegionAvail().x - (ImGui::GetFontSize() * 10.0f));
     ImGui::PushItemWidth(item_width);
 
-    ImGui::SeparatorText("Render");
+    ImGui::SeparatorText(tr(chinese, "Interface", "界面"));
     {
-        const int selected = string_combo("Backend", controller.settings().backend, backends,
+        const char* language_items_en[] = {"Auto (system)", "English", "中文"};
+        const char* language_items_zh[] = {"自动（跟随系统）", "English", "中文"};
+        int language_index = 0;
+        for (int index = 0; index < static_cast<int>(std::size(language_values)); ++index) {
+            if (export_ui.language == language_values[index]) {
+                language_index = index;
+                break;
+            }
+        }
+        if (ImGui::Combo(tr(chinese, "Language", "语言"), &language_index,
+                         chinese ? language_items_zh : language_items_en,
+                         static_cast<int>(std::size(language_values)))) {
+            export_ui.language = language_values[language_index];
+            export_ui.config_message.clear();
+            chinese = effective_chinese(export_ui.language);
+        }
+    }
+
+    ImGui::SeparatorText(tr(chinese, "Render", "渲染"));
+    {
+        const int selected = string_combo(tr(chinese, "Backend", "后端"),
+                                          controller.settings().backend, backends,
                                           static_cast<int>(std::size(backends)));
         if (selected >= 0) {
             controller.set_backend(backends[selected]);
         }
         const int precision_index =
-            string_combo("Precision", controller.settings().precision, precisions,
-                         static_cast<int>(std::size(precisions)));
+            string_combo(tr(chinese, "Precision", "精度"), controller.settings().precision,
+                         precisions, static_cast<int>(std::size(precisions)));
         if (precision_index >= 0) {
             controller.set_precision(precisions[precision_index]);
         }
-        const int palette_index = string_combo("Palette", controller.settings().palette,
-                                               palettes, static_cast<int>(std::size(palettes)));
+        const int palette_index = string_combo(tr(chinese, "Palette", "调色板"),
+                                               controller.settings().palette, palettes,
+                                               static_cast<int>(std::size(palettes)));
         if (palette_index >= 0) {
             controller.set_palette(palettes[palette_index]);
         }
-        const int kernel_index = string_combo("Kernel", controller.settings().kernel, kernels,
+        const int kernel_index = string_combo(tr(chinese, "Kernel", "内核"),
+                                              controller.settings().kernel, kernels,
                                               static_cast<int>(std::size(kernels)));
         if (kernel_index >= 0) {
             controller.set_kernel(kernels[kernel_index]);
         }
         int max_iterations = controller.settings().max_iterations;
-        if (ImGui::SliderInt("Max iterations", &max_iterations, 16, 100000, "%d",
-                             ImGuiSliderFlags_Logarithmic)) {
+        if (ImGui::SliderInt(tr(chinese, "Max iterations", "最大迭代次数"), &max_iterations,
+                             16, 100000, "%d", ImGuiSliderFlags_Logarithmic)) {
             controller.set_max_iterations(max_iterations);
         }
         int threads = controller.settings().threads;
-        if (ImGui::InputInt("Threads (0=auto)", &threads, 1, 4)) {
+        if (ImGui::InputInt(tr(chinese, "Threads (0=auto)", "线程数（0=自动）"), &threads, 1, 4)) {
             controller.set_threads(threads);
         }
         bool multi_reference = controller.settings().multi_reference;
-        if (ImGui::Checkbox("Multi-reference rebasing", &multi_reference)) {
+        if (ImGui::Checkbox(tr(chinese, "Multi-reference rebasing", "多参考重基"),
+                            &multi_reference)) {
             controller.set_multi_reference(multi_reference);
         }
         bool gpu_bla = controller.settings().gpu_bla;
-        if (ImGui::Checkbox("Force GPU BLA", &gpu_bla)) {
+        if (ImGui::Checkbox(tr(chinese, "Force GPU BLA", "强制 GPU BLA"), &gpu_bla)) {
             controller.set_gpu_bla(gpu_bla);
         }
-        if (ImGui::Button("Retry GPU backend")) {
+        if (ImGui::Button(tr(chinese, "Retry GPU backend", "重试 GPU 后端"))) {
             controller.retry_backend();
         }
     }
 
-    ImGui::SeparatorText("View");
-    ImGui::Text("Zoom: %.9g", controller.zoom());
-    ImGui::Text("Center X: %.12g", controller.center_x());
+    ImGui::SeparatorText(tr(chinese, "View", "视图"));
+    ImGui::Text(tr(chinese, "Zoom: %.9g", "缩放：%.9g"), controller.zoom());
+    ImGui::Text(tr(chinese, "Center X: %.12g", "中心 X：%.12g"), controller.center_x());
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("%s", controller.center_x_text().c_str());
     }
-    ImGui::Text("Center Y: %.12g", controller.center_y());
+    ImGui::Text(tr(chinese, "Center Y: %.12g", "中心 Y：%.12g"), controller.center_y());
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("%s", controller.center_y_text().c_str());
     }
-    if (ImGui::Button("Reset view (R)")) {
+    if (ImGui::Button(tr(chinese, "Reset view (R)", "重置视图 (R)"))) {
         controller.reset_view();
     }
 
-    ImGui::SeparatorText("Presets & bookmarks");
+    ImGui::SeparatorText(tr(chinese, "Presets & bookmarks", "预设与书签"));
     {
         const std::vector<PreviewBookmark>& presets = builtin_presets();
         std::vector<const char*> labels;
@@ -370,21 +565,23 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
         }
         export_ui.preset_index =
             std::clamp(export_ui.preset_index, 0, static_cast<int>(presets.size()) - 1);
-        ImGui::Combo("Preset", &export_ui.preset_index, labels.data(),
+        ImGui::Combo(tr(chinese, "Preset", "预设"), &export_ui.preset_index, labels.data(),
                      static_cast<int>(labels.size()));
-        if (ImGui::Button("Apply preset")) {
+        if (ImGui::Button(tr(chinese, "Apply preset", "应用预设"))) {
             const PreviewBookmark& bookmark =
                 presets[static_cast<std::size_t>(export_ui.preset_index)];
             apply_bookmark(controller, bookmark);
-            export_ui.config_message = "Applied preset: " + bookmark.name;
+            export_ui.config_message =
+                std::string(tr(chinese, "Applied preset: ", "已应用预设：")) + bookmark.name;
             export_ui.config_message_error = false;
         }
-        ImGui::InputText("Bookmark name", export_ui.bookmark_name.data(),
-                         export_ui.bookmark_name.size());
-        if (ImGui::Button("Save bookmark")) {
+        ImGui::InputText(tr(chinese, "Bookmark name", "书签名称"),
+                         export_ui.bookmark_name.data(), export_ui.bookmark_name.size());
+        if (ImGui::Button(tr(chinese, "Save bookmark", "保存书签"))) {
             const std::string name = trim_copy(export_ui.bookmark_name.data());
             if (name.empty()) {
-                export_ui.config_message = "Bookmark name must not be empty";
+                export_ui.config_message =
+                    tr(chinese, "Bookmark name must not be empty", "书签名称不能为空");
                 export_ui.config_message_error = true;
             } else {
                 PreviewBookmark bookmark;
@@ -409,12 +606,14 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
                     static_cast<int>(export_ui.bookmarks.size()) - 1;
                 export_ui.bookmark_name[0] = '\0';
                 export_ui.config_message =
-                    (replaced ? "Updated bookmark: " : "Saved bookmark: ") + name;
+                    std::string(replaced ? tr(chinese, "Updated bookmark: ", "已更新书签：")
+                                         : tr(chinese, "Saved bookmark: ", "已保存书签：")) +
+                    name;
                 export_ui.config_message_error = false;
             }
         }
         if (export_ui.bookmarks.empty()) {
-            ImGui::TextDisabled("No saved bookmarks yet.");
+            ImGui::TextDisabled(tr(chinese, "No saved bookmarks yet.", "暂无已保存书签。"));
         } else {
             labels.clear();
             for (const PreviewBookmark& bookmark : export_ui.bookmarks) {
@@ -422,17 +621,19 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
             }
             export_ui.bookmark_index = std::clamp(
                 export_ui.bookmark_index, 0, static_cast<int>(labels.size()) - 1);
-            ImGui::Combo("Bookmark", &export_ui.bookmark_index, labels.data(),
-                         static_cast<int>(labels.size()));
-            if (ImGui::Button("Go to bookmark")) {
+            ImGui::Combo(tr(chinese, "Bookmark", "书签"), &export_ui.bookmark_index,
+                         labels.data(), static_cast<int>(labels.size()));
+            if (ImGui::Button(tr(chinese, "Go to bookmark", "跳转书签"))) {
                 const PreviewBookmark& bookmark =
                     export_ui.bookmarks[static_cast<std::size_t>(export_ui.bookmark_index)];
                 apply_bookmark(controller, bookmark);
-                export_ui.config_message = "Jumped to bookmark: " + bookmark.name;
+                export_ui.config_message =
+                    std::string(tr(chinese, "Jumped to bookmark: ", "已跳转到书签：")) +
+                    bookmark.name;
                 export_ui.config_message_error = false;
             }
             ImGui::SameLine();
-            if (ImGui::Button("Delete bookmark")) {
+            if (ImGui::Button(tr(chinese, "Delete bookmark", "删除书签"))) {
                 const std::size_t index =
                     static_cast<std::size_t>(export_ui.bookmark_index);
                 const std::string removed = export_ui.bookmarks[index].name;
@@ -441,7 +642,8 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
                 export_ui.bookmark_index = std::clamp(
                     export_ui.bookmark_index, 0,
                     std::max(0, static_cast<int>(export_ui.bookmarks.size()) - 1));
-                export_ui.config_message = "Deleted bookmark: " + removed;
+                export_ui.config_message =
+                    std::string(tr(chinese, "Deleted bookmark: ", "已删除书签：")) + removed;
                 export_ui.config_message_error = false;
             }
         }
@@ -453,7 +655,7 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
         }
     }
 
-    ImGui::SeparatorText("Animation");
+    ImGui::SeparatorText(tr(chinese, "Animation", "动画"));
     {
         mandelbrot::ZoomAnimation animation = controller.animation();
         double start_zoom = animation.start_zoom;
@@ -462,7 +664,8 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
         double fps = controller.animation_fps();
         bool animation_changed = false;
         bool timing_changed = false;
-        if (ImGui::InputDouble("Start zoom", &start_zoom, 0.0, 0.0, "%.6g")) {
+        if (ImGui::InputDouble(tr(chinese, "Start zoom", "起始缩放"), &start_zoom, 0.0,
+                               0.0, "%.6g")) {
             if (start_zoom > 0.0 && std::isfinite(start_zoom)) {
                 animation.start_zoom = start_zoom;
                 if (animation.end_zoom <= 0.0) {
@@ -471,18 +674,20 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
                 animation_changed = true;
             }
         }
-        if (ImGui::InputDouble("End zoom", &end_zoom, 0.0, 0.0, "%.6g")) {
+        if (ImGui::InputDouble(tr(chinese, "End zoom", "结束缩放"), &end_zoom, 0.0, 0.0,
+                               "%.6g")) {
             if (end_zoom > 0.0 && std::isfinite(end_zoom)) {
                 animation.end_zoom = end_zoom;
                 animation_changed = true;
             }
         }
-        if (ImGui::InputDouble("Duration (s)", &duration, 0.0, 0.0, "%.3g")) {
+        if (ImGui::InputDouble(tr(chinese, "Duration (s)", "时长（秒）"), &duration, 0.0,
+                               0.0, "%.3g")) {
             if (duration > 0.0 && std::isfinite(duration)) {
                 timing_changed = true;
             }
         }
-        if (ImGui::InputDouble("FPS", &fps, 0.0, 0.0, "%.3g")) {
+        if (ImGui::InputDouble(tr(chinese, "FPS", "帧率"), &fps, 0.0, 0.0, "%.3g")) {
             if (fps > 0.0 && std::isfinite(fps)) {
                 timing_changed = true;
             }
@@ -490,14 +695,19 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
         if (animation_changed || timing_changed) {
             controller.set_animation(animation, duration, fps);
         }
-        if (ImGui::Button("Set current as end")) {
+        if (ImGui::Button(tr(chinese, "Set current as end", "将当前设为终点"))) {
             controller.set_animation_end_to_current();
         }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Use the current view (center and zoom) as the animation end point");
+            ImGui::SetTooltip("%s",
+                              tr(chinese,
+                                 "Use the current view (center and zoom) as the animation end point",
+                                 "把当前视角（中心和缩放）设为动画终点"));
         }
 
-        if (ImGui::Button(controller.animation_playing() ? "Pause (Space)" : "Play (Space)")) {
+        if (ImGui::Button(controller.animation_playing()
+                              ? tr(chinese, "Pause (Space)", "暂停 (Space)")
+                              : tr(chinese, "Play (Space)", "播放 (Space)"))) {
             controller.toggle_play();
         }
         ImGui::SameLine();
@@ -517,12 +727,13 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
             controller.seek(1.0);
         }
         float progress = static_cast<float>(controller.animation_progress());
-        if (ImGui::SliderFloat("Timeline", &progress, 0.0f, 1.0f, "%.3f")) {
+        if (ImGui::SliderFloat(tr(chinese, "Timeline", "时间轴"), &progress, 0.0f, 1.0f,
+                               "%.3f")) {
             controller.seek(static_cast<double>(progress));
         }
     }
 
-    ImGui::SeparatorText("Frame export");
+    ImGui::SeparatorText(tr(chinese, "Frame export", "单帧导出"));
     {
         bool exporting_video = false;
 #ifdef MANDELBROT_EXPLORER_PREVIEW_VIDEO
@@ -532,16 +743,22 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
 #endif
         const bool busy = export_ui.pending_frame_export || exporting_video;
         ImGui::BeginDisabled(busy);
-        ImGui::InputText("Image output", export_ui.frame_output_path.data(),
+        ImGui::InputText(tr(chinese, "Image output", "图片输出"),
+                         export_ui.frame_output_path.data(),
                          export_ui.frame_output_path.size());
-        ImGui::TextDisabled("Format: PNG (default) or BMP selected by file extension");
-        if (ImGui::Button("Export current frame")) {
+        ImGui::TextDisabled(
+            tr(chinese, "Format: PNG (default) or BMP selected by file extension",
+               "格式：按扩展名选择 PNG（默认）或 BMP"));
+        if (ImGui::Button(tr(chinese, "Export current frame", "导出当前帧"))) {
             const std::string path(export_ui.frame_output_path.data());
             if (path.empty()) {
-                export_ui.frame_status = "Image output path must not be empty";
+                export_ui.frame_status =
+                    tr(chinese, "Image output path must not be empty", "图片输出路径不能为空");
                 export_ui.frame_status_error = true;
             } else {
-                export_ui.frame_status = "Rendering final frame for image export...";
+                export_ui.frame_status =
+                    tr(chinese, "Rendering final frame for image export...",
+                       "正在渲染最终帧以导出图片…");
                 export_ui.frame_status_error = false;
                 export_ui.pending_frame_export = true;
                 export_ui.pending_frame_path = path;
@@ -551,7 +768,7 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
         }
         ImGui::EndDisabled();
         if (export_ui.pending_frame_export) {
-            ImGui::TextDisabled("Waiting for the final frame...");
+            ImGui::TextDisabled(tr(chinese, "Waiting for the final frame...", "等待最终帧…"));
         } else if (!export_ui.frame_status.empty()) {
             ImGui::TextColored(
                 export_ui.frame_status_error ? ImVec4(1.0f, 0.45f, 0.45f, 1.0f)
@@ -559,36 +776,40 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
                 "%s", export_ui.frame_status.c_str());
         } else {
             ImGui::TextDisabled(
-                "Exports the current view as a PNG/BMP using the current viewport and settings.");
+                tr(chinese,
+                   "Exports the current view as a PNG/BMP using the current viewport and settings.",
+                   "按当前视口和设置将当前视角导出为 PNG/BMP。"));
         }
     }
 
 #ifdef MANDELBROT_EXPLORER_PREVIEW_VIDEO
-    ImGui::SeparatorText("Video export");
+    ImGui::SeparatorText(tr(chinese, "Video export", "视频导出"));
     {
         const VideoExportProgress progress = export_ui.exporter.progress();
         const bool exporting = export_ui.exporter.running() ||
                                progress.state == VideoExportState::Running;
         ImGui::BeginDisabled(exporting);
-        ImGui::InputText("Output", export_ui.output_path.data(),
+        ImGui::InputText(tr(chinese, "Output", "输出文件"), export_ui.output_path.data(),
                          export_ui.output_path.size());
-        ImGui::Combo("Codec", &export_ui.codec_index, preview_codecs,
+        ImGui::Combo(tr(chinese, "Codec", "编码器"), &export_ui.codec_index, preview_codecs,
                      preview_codec_count);
         bool use_default_quality = export_ui.quality < 0;
-        if (ImGui::Checkbox("Encoder default quality", &use_default_quality)) {
+        if (ImGui::Checkbox(tr(chinese, "Encoder default quality", "使用编码器默认质量"),
+                            &use_default_quality)) {
             export_ui.quality = use_default_quality ? -1 : 80;
         }
         if (!use_default_quality) {
             int quality = std::clamp(export_ui.quality, 0, 100);
-            if (ImGui::SliderInt("Quality", &quality, 0, 100)) {
+            if (ImGui::SliderInt(tr(chinese, "Quality", "质量"), &quality, 0, 100)) {
                 export_ui.quality = quality;
             }
         }
         const int export_width = controller.viewport_width() & ~1;
         const int export_height = controller.viewport_height() & ~1;
-        ImGui::Text("Resolution: %dx%d (current viewport)", export_width,
-                    export_height);
-        if (ImGui::Button("Generate video")) {
+        ImGui::Text(tr(chinese, "Resolution: %dx%d (current viewport)",
+                       "分辨率：%dx%d（当前视口）"),
+                    export_width, export_height);
+        if (ImGui::Button(tr(chinese, "Generate video", "生成视频"))) {
             export_ui.start_error.clear();
             std::string error;
             const std::string codec =
@@ -608,56 +829,66 @@ void draw_panel(PreviewController& controller, bool& show_hud, PreviewExportUi& 
                           progress.fraction * 100.0);
             ImGui::ProgressBar(static_cast<float>(progress.fraction),
                                ImVec2(-1.0f, 0.0f), overlay);
-            ImGui::Text("%d/%d frames  %.1f fps  ETA %.1fs", progress.frame,
-                        progress.total_frames, progress.render_fps,
+            ImGui::Text(tr(chinese, "%d/%d frames  %.1f fps  ETA %.1fs",
+                           "%d/%d 帧  %.1f fps  预计剩余 %.1fs"),
+                        progress.frame, progress.total_frames, progress.render_fps,
                         progress.estimated_remaining_seconds);
             if (!progress.message.empty()) {
-                ImGui::TextWrapped("%s", progress.message.c_str());
+                const std::string message = localize_ui_message(progress.message, chinese);
+                ImGui::TextWrapped("%s", message.c_str());
             }
-            if (ImGui::Button("Cancel export")) {
+            if (ImGui::Button(tr(chinese, "Cancel export", "取消导出"))) {
                 export_ui.exporter.cancel();
             }
         } else if (!export_ui.start_error.empty()) {
-            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "%s",
-                               export_ui.start_error.c_str());
+            const std::string message = localize_ui_message(export_ui.start_error, chinese);
+            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "%s", message.c_str());
         } else if (progress.state == VideoExportState::Completed) {
-            ImGui::TextColored(ImVec4(0.45f, 1.0f, 0.55f, 1.0f), "%s",
-                               progress.message.c_str());
-            ImGui::Text("Elapsed: %.1f s", progress.elapsed_seconds);
+            const std::string message = localize_ui_message(progress.message, chinese);
+            ImGui::TextColored(ImVec4(0.45f, 1.0f, 0.55f, 1.0f), "%s", message.c_str());
+            ImGui::Text(tr(chinese, "Elapsed: %.1f s", "已用时间：%.1f 秒"),
+                        progress.elapsed_seconds);
         } else if (progress.state == VideoExportState::Failed) {
-            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "%s",
-                               progress.message.c_str());
+            const std::string message = localize_ui_message(progress.message, chinese);
+            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "%s", message.c_str());
         } else if (progress.state == VideoExportState::Cancelled) {
-            ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.35f, 1.0f), "%s",
-                               progress.message.c_str());
+            const std::string message = localize_ui_message(progress.message, chinese);
+            ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.35f, 1.0f), "%s", message.c_str());
         } else {
             ImGui::TextDisabled(
-                "Exports the current animation using the current viewport and render settings.");
+                tr(chinese,
+                   "Exports the current animation using the current viewport and render settings.",
+                   "使用当前视口与渲染设置导出当前动画。"));
         }
     }
 #else
-    ImGui::SeparatorText("Video export");
+    ImGui::SeparatorText(tr(chinese, "Video export", "视频导出"));
     ImGui::TextDisabled(
-        "Build with -DMANDELBROT_EXPLORER_WITH_VIDEO=ON to enable video export.");
+        tr(chinese,
+           "Build with -DMANDELBROT_EXPLORER_WITH_VIDEO=ON to enable video export.",
+           "使用 -DMANDELBROT_EXPLORER_WITH_VIDEO=ON 构建以启用视频导出。"));
 #endif
 
-    ImGui::SeparatorText("Overlay");
-    ImGui::Checkbox("Show HUD (H)", &show_hud);
+    ImGui::SeparatorText(tr(chinese, "Overlay", "叠加显示"));
+    ImGui::Checkbox(tr(chinese, "Show HUD (H)", "显示 HUD (H)"), &show_hud);
     const PreviewHud hud = controller.hud();
-    ImGui::Text("Backend: %s", hud.backend_name.c_str());
+    ImGui::Text(tr(chinese, "Backend: %s", "后端：%s"), hud.backend_name.c_str());
     if (!hud.device_name.empty()) {
-        ImGui::TextWrapped("Device: %s", hud.device_name.c_str());
+        ImGui::TextWrapped(tr(chinese, "Device: %s", "设备：%s"), hud.device_name.c_str());
     }
     if (hud.precision_limited) {
-        ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.2f, 1.0f),
-                           "Precision limited at this depth");
+        ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.2f, 1.0f), "%s",
+                           tr(chinese, "Precision limited at this depth", "当前深度精度受限"));
     }
     if (!hud.status.empty()) {
-        ImGui::TextWrapped("%s", hud.status.c_str());
+        const std::string status = localize_status_text(hud.status, chinese);
+        ImGui::TextWrapped("%s", status.c_str());
     }
-    ImGui::Text("Frame: %.2f ms (draft %.2f ms)", hud.frame_ms, hud.draft_ms);
-    ImGui::Text("FPS: %.1f   Dropped: %llu", hud.fps,
-                static_cast<unsigned long long>(hud.frames_dropped));
+    ImGui::Text(tr(chinese, "Frame: %.2f ms (draft %.2f ms)",
+                   "帧耗时：%.2f 毫秒（草稿 %.2f 毫秒）"),
+                hud.frame_ms, hud.draft_ms);
+    ImGui::Text(tr(chinese, "FPS: %.1f   Dropped: %llu", "帧率：%.1f   丢弃：%llu"),
+                hud.fps, static_cast<unsigned long long>(hud.frames_dropped));
     ImGui::PopItemWidth();
 }
 
@@ -669,7 +900,7 @@ struct CanvasDragState {
 };
 
 void draw_canvas(PreviewController& controller, TextureState& texture, const ImVec2& position,
-                 const ImVec2& size, bool show_hud, CanvasDragState& drag) {
+                 const ImVec2& size, bool show_hud, bool chinese, CanvasDragState& drag) {
     ImGui::SetNextWindowPos(position);
     ImGui::SetNextWindowSize(size);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
@@ -727,7 +958,8 @@ void draw_canvas(PreviewController& controller, TextureState& texture, const ImV
         }
     } else {
         draw_list->AddText(ImVec2(origin.x + 16.0f, origin.y + 16.0f),
-                           IM_COL32(200, 200, 210, 255), "Rendering preview...");
+                           IM_COL32(200, 200, 210, 255),
+                           tr(chinese, "Rendering preview...", "正在渲染预览…"));
     }
 
     const float scale_x = static_cast<float>(controller.viewport_width()) / avail.x;
@@ -780,17 +1012,24 @@ void draw_canvas(PreviewController& controller, TextureState& texture, const ImV
             backend += " (" + hud.device_name + ")";
         }
         const std::string line1 =
-            std::format("FPS {:.1f}   frame {:.2f} ms   draft {:.2f} ms", hud.fps,
-                        hud.frame_ms, hud.draft_ms);
+            chinese ? std::format("帧率 {:.1f}   单帧 {:.2f} 毫秒   草稿 {:.2f} 毫秒",
+                                  hud.fps, hud.frame_ms, hud.draft_ms)
+                    : std::format("FPS {:.1f}   frame {:.2f} ms   draft {:.2f} ms",
+                                  hud.fps, hud.frame_ms, hud.draft_ms);
         const std::string line2 =
-            std::format("stage {}/{}   {}   zoom {:.6g}", hud.stage_index + 1,
-                        hud.stage_count, backend, controller.zoom());
+            chinese ? std::format("阶段 {}/{}   {}   缩放 {:.6g}", hud.stage_index + 1,
+                                  hud.stage_count, backend, controller.zoom())
+                    : std::format("stage {}/{}   {}   zoom {:.6g}", hud.stage_index + 1,
+                                  hud.stage_count, backend, controller.zoom());
         std::vector<std::string> lines = {line1, line2};
         if (!hud.status.empty()) {
-            wrap_text(hud.status, std::max(120.0f, std::min(avail.x - 40.0f, 520.0f)), lines);
+            const std::string status = localize_status_text(hud.status, chinese);
+            wrap_text(status, std::max(120.0f, std::min(avail.x - 40.0f, 520.0f)), lines);
         }
         if (hud.precision_limited) {
-            lines.emplace_back("Precision limited: settle renders on CPU HP when available");
+            lines.emplace_back(
+                tr(chinese, "Precision limited: settle renders on CPU HP when available",
+                   "精度受限：停止交互后尝试 CPU HP 细化"));
         }
         float max_width = 0.0f;
         for (const std::string& line : lines) {
@@ -879,6 +1118,7 @@ auto run_gui() -> int {
     ImGui::StyleColorsDark();
     ImGui::GetStyle().WindowRounding = 0.0f;
     ImGui::GetStyle().WindowBorderSize = 0.0f;
+    load_ui_fonts();
     {
         float scale_x = 1.0f;
         float scale_y = 1.0f;
@@ -928,8 +1168,7 @@ auto run_gui() -> int {
             }
         }
     }
-    constexpr const char* base_title = "Mandelbrot Explorer Preview";
-    std::string last_window_title = base_title;
+    std::string last_window_title;
     double last_time = glfwGetTime();
 
     while (glfwWindowShouldClose(window) == GLFW_FALSE) {
@@ -958,10 +1197,13 @@ auto run_gui() -> int {
         controller.set_viewport(static_cast<int>(canvas_width),
                                 static_cast<int>(canvas_height));
         controller.tick(delta);
+        const bool chinese_before_panel = effective_chinese(export_ui.language);
         if (export_ui.pending_frame_export &&
             controller.current_revision() != export_ui.pending_frame_revision) {
             export_ui.pending_frame_export = false;
-            export_ui.frame_status = "Frame export cancelled (view changed)";
+            export_ui.frame_status =
+                tr(chinese_before_panel, "Frame export cancelled (view changed)",
+                   "视角已改变，单帧导出已取消");
             export_ui.frame_status_error = false;
         }
         {
@@ -978,11 +1220,15 @@ auto run_gui() -> int {
                             export_ui.pending_frame_path, frame.rgb.data(), frame.width,
                             frame.height, stride, image_error)) {
                         export_ui.frame_status =
-                            "Saved frame to " + export_ui.pending_frame_path;
+                            std::string(tr(chinese_before_panel, "Saved frame to ",
+                                           "已保存图片：")) +
+                            export_ui.pending_frame_path;
                         export_ui.frame_status_error = false;
                     } else {
                         export_ui.frame_status =
-                            "Frame export failed: " + image_error;
+                            std::string(tr(chinese_before_panel, "Frame export failed: ",
+                                           "图片导出失败：")) +
+                            localize_ui_message(image_error, chinese_before_panel);
                         export_ui.frame_status_error = true;
                     }
                     export_ui.pending_frame_export = false;
@@ -1018,12 +1264,14 @@ auto run_gui() -> int {
         ImGui::End();
         ImGui::PopStyleColor();
 
+        const bool chinese = effective_chinese(export_ui.language);
         draw_canvas(controller, texture, ImVec2(panel_width, 0.0f),
-                    ImVec2(canvas_width, canvas_height), show_hud, drag);
+                    ImVec2(canvas_width, canvas_height), show_hud, chinese, drag);
 
-        std::string window_title = base_title;
+        std::string window_title =
+            tr(chinese, "Mandelbrot Explorer Preview", "Mandelbrot Explorer 预览");
         if (export_ui.pending_frame_export) {
-            window_title += " - Exporting frame...";
+            window_title += tr(chinese, " - Exporting frame...", " - 正在导出当前帧…");
         }
 #ifdef MANDELBROT_EXPLORER_PREVIEW_VIDEO
         {
@@ -1033,7 +1281,8 @@ auto run_gui() -> int {
             if (exporting) {
                 char title_suffix[128];
                 std::snprintf(title_suffix, sizeof(title_suffix),
-                              " - Exporting %.1f%% (%d/%d)",
+                              chinese ? " - 正在导出 %.1f%% (%d/%d)"
+                                      : " - Exporting %.1f%% (%d/%d)",
                               progress.fraction * 100.0, progress.frame,
                               progress.total_frames);
                 window_title += title_suffix;

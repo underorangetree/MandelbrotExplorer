@@ -30,6 +30,8 @@ struct PreviewConfig {
     double animation_duration = 10.0;
     double animation_fps = 60.0;
     bool show_hud = true;
+    // UI language: "auto" (follow the system locale), "en" or "zh".
+    std::string language = "auto";
     PreviewExportSettings export_settings;
     std::vector<PreviewBookmark> bookmarks;
 };
