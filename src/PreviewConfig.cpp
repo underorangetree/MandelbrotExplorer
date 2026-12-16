@@ -1,4 +1,5 @@
 #include "PreviewConfig.h"
+#include <cerrno>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -42,10 +43,22 @@ auto parse_int(std::string_view text, int& value) -> bool {
 }
 
 auto parse_double(std::string_view text, double& value) -> bool {
-    const char* begin = text.data();
-    const char* end = begin + text.size();
-    const auto result = std::from_chars(begin, end, value);
-    return result.ec == std::errc{} && result.ptr == end && std::isfinite(value);
+    // std::from_chars for floating-point values is not available in older
+    // libc++ (notably the Apple Clang toolchain used by macOS CI), so parse
+    // through strtod while still requiring the whole trimmed value to match.
+    if (text.empty()) {
+        return false;
+    }
+    const std::string buffer(text);
+    char* end = nullptr;
+    errno = 0;
+    const double parsed = std::strtod(buffer.c_str(), &end);
+    if (end != buffer.c_str() + buffer.size() || errno == ERANGE ||
+        !std::isfinite(parsed)) {
+        return false;
+    }
+    value = parsed;
+    return true;
 }
 
 auto parse_bool(std::string_view text, bool& value) -> bool {

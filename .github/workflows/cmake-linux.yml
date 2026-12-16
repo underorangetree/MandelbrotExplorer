@@ -43,7 +43,7 @@ jobs:
     - name: Install OpenCV, Vulkan, high-precision, GUI build deps, Clang and numpy
       run: |
         sudo apt-get update
-        sudo apt-get install -y libopencv-dev libvulkan-dev libboost-dev libmpfr-dev libgmp-dev clang python3-numpy patchelf xorg-dev libglu1-mesa-dev libgl1-mesa-dev pkg-config
+        sudo apt-get install -y libopencv-dev libvulkan-dev libboost-dev libmpfr-dev libgmp-dev clang python3-numpy patchelf xorg-dev libglu1-mesa-dev libgl1-mesa-dev pkg-config autoconf autoconf-archive automake libtool
 
     - name: Setup vcpkg GUI dependencies
       run: bash tools/setup_vcpkg_gui.sh
