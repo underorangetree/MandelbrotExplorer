@@ -10,9 +10,9 @@ present in the default installation directory.
 
 .EXAMPLE
 ./tools/build_windows_installer.ps1 `
-    -StageDir dist/stage/MandelbrotExplorer-0.7.0-windows-x64 `
-    -OutputFile dist/MandelbrotExplorer-0.7.0-windows-x64-setup.exe `
-    -Version 0.7.0
+    -StageDir dist/stage/MandelbrotExplorer-0.8.0-windows-x64 `
+    -OutputFile dist/MandelbrotExplorer-0.8.0-windows-x64-setup.exe `
+    -Version 0.8.0
 #>
 [CmdletBinding()]
 param(

@@ -26,26 +26,26 @@
 ### 预编译发布包
 
 从 [GitHub Releases](https://github.com/underorangetree/MandelbrotExplorer/releases/latest) 下载
-`0.7.0` 的三平台应用包（每个包内含 `RUNNING.txt`、`README.md`、`CHANGELOG.md` 与
+`0.8.0` 的三平台应用包（每个包内含 `RUNNING.txt`、`README.md`、`CHANGELOG.md` 与
 `THIRD_PARTY_NOTICES.txt`）：
 
 | 平台 | 文件 | GPU 支持 |
 | --- | --- | --- |
-| Windows x64 | `MandelbrotExplorer-0.7.0-windows-x64.zip` / `.tar.gz` | Vulkan，随包 `vulkan-1.dll` 与 OpenCV/VC++ 运行库；CUDA 未包含 |
-| Linux x86_64 | `MandelbrotExplorer-0.7.0-linux-x86_64.tar.gz` | Vulkan，随包 loader 与 OpenCV/FFmpeg 运行库 |
-| macOS 15+ arm64 | `MandelbrotExplorer-0.7.0-macos-arm64.zip` / `.tar.gz` | Vulkan via MoltenVK；需 `brew install opencv vulkan-loader molten-vk` |
+| Windows x64 | `MandelbrotExplorer-0.8.0-windows-x64.zip` / `.tar.gz` / `-setup.exe` | Vulkan，随包 `vulkan-1.dll` 与 OpenCV/VC++ 运行库；CUDA 未包含 |
+| Linux x86_64 | `MandelbrotExplorer-0.8.0-linux-x86_64.tar.gz` | Vulkan，随包 loader 与 OpenCV/FFmpeg 运行库 |
+| macOS 15+ arm64 | `MandelbrotExplorer-0.8.0-macos-arm64.zip` / `.tar.gz` | Vulkan via MoltenVK；需 `brew install opencv vulkan-loader molten-vk` |
 
 发布包中的 CLI 默认 `--backend auto`，有可用 GPU 时自动尝试 CUDA/Vulkan，否则回退 CPU。
 消费级 GPU 的 FP64 吞吐通常远低于 FP32，默认 `float64` 时 `auto` 可能选择 CPU；需要 GPU
 渲染时加 `--precision float32`（仅适合浅层缩放）。Windows/Linux 包自带运行库，macOS 包使用
 Homebrew 的 OpenCV 与 MoltenVK；Linux 包的 glibc 符号下限记录在包内 `glibc_requirement.txt`。
-`0.7.0` 发布包尚未包含高精度深缩放（该功能在 0.7.0 tag 之后加入）；需要时按下方
-「启用高精度中心与参考轨道」从源码构建。后续发布包会启用并捆绑/依赖 MPFR/GMP。
-解压后 CLI 为 `bin/MandelbrotExplorerCLI`（Windows 为 `bin\MandelbrotExplorerCLI.exe`）；
-可选 GUI 实时预览窗口为 `bin/MandelbrotExplorer`（Windows 为 `bin\MandelbrotExplorer.exe`）。
+`0.8.0` 发布包包含高精度深缩放（MPFR/GMP、BLA/SA 与多参考）、可选 GUI 实时预览窗口与
+Windows NSIS 安装器；`0.7.0` 旧发布资产早于这些集成。解压后 CLI 为
+`bin/MandelbrotExplorerCLI`（Windows 为 `bin\MandelbrotExplorerCLI.exe`）；可选 GUI 实时预览
+窗口为 `bin/MandelbrotExplorer`（Windows 为 `bin\MandelbrotExplorer.exe`）。
 
-Windows 的后续发布包与 CI 还会附带 NSIS 安装器
-`MandelbrotExplorer-<version>-windows-x64-setup.exe`（当前代码的打包流程已支持）：
+Windows 发布包与 CI 还会附带 NSIS 安装器
+`MandelbrotExplorer-0.8.0-windows-x64-setup.exe`：
 默认按用户安装到 `%LOCALAPPDATA%\Programs\MandelbrotExplorer`，无需管理员权限，创建开始
 菜单及可选桌面快捷方式、可选 C ABI 开发文件，并在“应用和功能”中注册卸载程序；支持
 `/S` 静默安装/卸载。当前未签名，下载后首次运行可能出现 SmartScreen“未知发布者”提示。
@@ -53,7 +53,7 @@ Windows 的后续发布包与 CI 还会附带 NSIS 安装器
 ### Python
 
 ```bash
-pip install mandelbrot-explorer==0.7.0
+pip install mandelbrot-explorer==0.8.0
 ```
 
 PyPI 提供 Linux x86_64、Windows x64 与 macOS 15+ arm64 wheel；Linux/Windows wheel 自带 Vulkan
@@ -250,11 +250,11 @@ Windows 可选 NSIS 安装器（需要安装 NSIS 3，使 `makensis.exe` 在 `PA
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools/build_windows_installer.ps1 `
-  -StageDir dist/stage/MandelbrotExplorer-0.7.0-windows-x64 `
-  -OutputFile dist/MandelbrotExplorer-0.7.0-windows-x64-setup.exe `
-  -Version 0.7.0
+  -StageDir dist/stage/MandelbrotExplorer-0.8.0-windows-x64 `
+  -OutputFile dist/MandelbrotExplorer-0.8.0-windows-x64-setup.exe `
+  -Version 0.8.0
 powershell -ExecutionPolicy Bypass -File tools/smoke_test_windows_installer.ps1 `
-  -Installer dist/MandelbrotExplorer-0.7.0-windows-x64-setup.exe
+  -Installer dist/MandelbrotExplorer-0.8.0-windows-x64-setup.exe
 ```
 
 安装器脚本在 `packaging/windows/installer.nsi`。
@@ -505,7 +505,7 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 
 三者遵循[语义化版本](https://semver.org/lang/zh-CN/)：**0.x 期间次版本号递增表示可能包含破坏性
 变更**（会记录在 [CHANGELOG.md](CHANGELOG.md)），修订号只修复问题；1.0 之后破坏性变更只随主版本号
-发生。0.x 期间依赖 C ABI 的程序建议固定到具体版本（如 `mandelbrot-explorer==0.7.0`）。动态库的
+发生。0.x 期间依赖 C ABI 的程序建议固定到具体版本（如 `mandelbrot-explorer==0.8.0`）。动态库的
 `SOVERSION` 目前为 `0`，1.0 起跟随主版本号。
 
 ## 平台支持与已知限制

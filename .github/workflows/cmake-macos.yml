@@ -63,7 +63,7 @@ jobs:
     - name: Package
       if: github.event_name != 'pull_request'
       run: |
-        stage="dist/stage/MandelbrotExplorer-0.7.0-macos-arm64"
+        stage="dist/stage/MandelbrotExplorer-0.8.0-macos-arm64"
         cmake --install build/macos-brew-gpu-hp-gui --prefix "$stage"
         cp README.md LICENSE CHANGELOG.md "$stage/"
         cp bindings/python/mandelbrot_explorer/THIRD_PARTY_NOTICES.txt "$stage/"
@@ -78,15 +78,15 @@ jobs:
         (cd "$smoke_dir" && "$preview" --selftest)
         rm -rf "$smoke_dir"
         mkdir -p dist
-        tar -czf "dist/MandelbrotExplorer-0.7.0-macos-arm64.tar.gz" -C dist/stage MandelbrotExplorer-0.7.0-macos-arm64
-        (cd dist/stage && zip -qry "../MandelbrotExplorer-0.7.0-macos-arm64.zip" MandelbrotExplorer-0.7.0-macos-arm64)
-        shasum -a 256 dist/MandelbrotExplorer-0.7.0-macos-arm64.tar.gz dist/MandelbrotExplorer-0.7.0-macos-arm64.zip > dist/SHA256SUMS-macos.txt
+        tar -czf "dist/MandelbrotExplorer-0.8.0-macos-arm64.tar.gz" -C dist/stage MandelbrotExplorer-0.8.0-macos-arm64
+        (cd dist/stage && zip -qry "../MandelbrotExplorer-0.8.0-macos-arm64.zip" MandelbrotExplorer-0.8.0-macos-arm64)
+        shasum -a 256 dist/MandelbrotExplorer-0.8.0-macos-arm64.tar.gz dist/MandelbrotExplorer-0.8.0-macos-arm64.zip > dist/SHA256SUMS-macos.txt
 
     - uses: actions/upload-artifact@v4
       if: github.event_name != 'pull_request'
       with:
         name: package-macos-arm64
         path: |
-          dist/MandelbrotExplorer-0.7.0-macos-arm64.tar.gz
-          dist/MandelbrotExplorer-0.7.0-macos-arm64.zip
+          dist/MandelbrotExplorer-0.8.0-macos-arm64.tar.gz
+          dist/MandelbrotExplorer-0.8.0-macos-arm64.zip
           dist/SHA256SUMS-macos.txt

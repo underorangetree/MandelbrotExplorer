@@ -10,7 +10,7 @@ is used automatically and CPU fallback works everywhere.
    artifacts (pull requests build/test but skip packaging).
 2. **`v*` tags (Python wheels workflow)** — GPU packages built by the release
    jobs and attached to the GitHub Release together with the wheels:
-   - `package-linux-x86_64`: `MandelbrotExplorer-0.7.0-linux-x86_64.tar.gz`
+   - `package-linux-x86_64`: `MandelbrotExplorer-0.8.0-linux-x86_64.tar.gz`
      (Vulkan + bundled loader/OpenCV/FFmpeg/MPFR/GMP + optional GUI preview)
    - `package-windows-x64`: `...-windows-x64.zip` / `.tar.gz` plus
      `...-windows-x64-setup.exe` (NSIS installer)
@@ -76,7 +76,7 @@ runtime with GUI dependencies linked statically from vcpkg. The GUI preview
 needs a desktop OpenGL environment (Windows/macOS or X11/OpenGL on Linux); the
 Chinese interface needs a system CJK font (Windows/macOS/Linux fonts are
 auto-detected, with ImGui's default fallback). The v0.7.0 release assets predate
-the HP/GUI integration; the next tag builds include both.
+the HP/GUI integration; the v0.8.0 tag builds include both and the Windows NSIS installer.
 
 ## Manual upload
 
@@ -86,11 +86,12 @@ For releases that include the optional Windows installer, upload its
 `MandelbrotExplorer-<version>-windows-x64-setup.exe` alongside the archives.
 
 ```bash
-gh release upload v0.7.0 \
-  MandelbrotExplorer-0.7.0-windows-x64.zip \
-  MandelbrotExplorer-0.7.0-windows-x64.tar.gz \
-  MandelbrotExplorer-0.7.0-linux-x86_64.tar.gz \
-  MandelbrotExplorer-0.7.0-macos-arm64.tar.gz \
-  MandelbrotExplorer-0.7.0-macos-arm64.zip \
+gh release upload v0.8.0 \
+  MandelbrotExplorer-0.8.0-windows-x64.zip \
+  MandelbrotExplorer-0.8.0-windows-x64.tar.gz \
+  MandelbrotExplorer-0.8.0-windows-x64-setup.exe \
+  MandelbrotExplorer-0.8.0-linux-x86_64.tar.gz \
+  MandelbrotExplorer-0.8.0-macos-arm64.tar.gz \
+  MandelbrotExplorer-0.8.0-macos-arm64.zip \
   --clobber
 ```

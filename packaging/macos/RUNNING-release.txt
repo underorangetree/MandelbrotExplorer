@@ -1,4 +1,4 @@
-MandelbrotExplorer 0.7.0 — macOS 15+ arm64 (GPU)
+MandelbrotExplorer 0.8.0 — macOS 15+ arm64 (GPU)
 ================================================
 
 Requires macOS 15+ and Homebrew OpenCV plus the Vulkan/MoltenVK and high-precision runtime:

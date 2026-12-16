@@ -30,7 +30,7 @@ _VIDEO_STEM = "mandelbrot_explorer_video"
 _VULKAN_LOADER = "vulkan-1.dll"
 
 # Only the canonical loadable names are staged; versioned CMake outputs such as
-# libmandelbrot_explorer.so.0.7.0 are redundant and would bloat the wheel.
+# libmandelbrot_explorer.so.0.8.0 are redundant and would bloat the wheel.
 _CORE_NAMES = {"mandelbrot_explorer.dll",
                "libmandelbrot_explorer.so",
                "libmandelbrot_explorer.dylib"}

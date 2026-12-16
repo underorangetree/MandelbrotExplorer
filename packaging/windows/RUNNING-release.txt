@@ -1,4 +1,4 @@
-MandelbrotExplorer 0.7.0 — Windows x64 (GPU)
+MandelbrotExplorer 0.8.0 — Windows x64 (GPU)
 ============================================
 
 Run:

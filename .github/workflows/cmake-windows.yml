@@ -98,7 +98,7 @@ jobs:
       if: github.event_name != 'pull_request'
       shell: pwsh
       run: |
-        $name = "MandelbrotExplorer-0.7.0-windows-x64"
+        $name = "MandelbrotExplorer-0.8.0-windows-x64"
         $stage = "dist/stage/$name"
         cmake --install build/windows-msvc-vs2022-gpu-hp-gui --config Release --prefix $stage
         # The choco package ships release and debug DLLs; only the release set
@@ -156,7 +156,7 @@ jobs:
       if: github.event_name != 'pull_request'
       shell: pwsh
       run: |
-        $name = "MandelbrotExplorer-0.7.0-windows-x64"
+        $name = "MandelbrotExplorer-0.8.0-windows-x64"
         powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/smoke_test_windows_installer.ps1 `
           -Installer "dist/$name-setup.exe"
         if ($LASTEXITCODE -ne 0) { throw "windows installer smoke test failed" }
@@ -166,7 +166,7 @@ jobs:
       with:
         name: package-windows-x64
         path: |
-          dist/MandelbrotExplorer-0.7.0-windows-x64.zip
-          dist/MandelbrotExplorer-0.7.0-windows-x64.tar.gz
-          dist/MandelbrotExplorer-0.7.0-windows-x64-setup.exe
+          dist/MandelbrotExplorer-0.8.0-windows-x64.zip
+          dist/MandelbrotExplorer-0.8.0-windows-x64.tar.gz
+          dist/MandelbrotExplorer-0.8.0-windows-x64-setup.exe
           dist/SHA256SUMS-windows.txt

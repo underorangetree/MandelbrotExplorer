@@ -10,7 +10,7 @@ removed. Intended for local checks and CI packaging jobs.
 
 .EXAMPLE
 ./tools/smoke_test_windows_installer.ps1 `
-    -Installer dist/MandelbrotExplorer-0.7.0-windows-x64-setup.exe
+    -Installer dist/MandelbrotExplorer-0.8.0-windows-x64-setup.exe
 #>
 [CmdletBinding()]
 param(

@@ -4,15 +4,15 @@
 GPU 加速（CPU 预览、GPU 实时渲染）**。GUI 与 GPU 都是可选组件：核心库保持零依赖，headless、Python
 wheel 与现有 CI 不受影响。
 
-## 当前状态（2026-12-15，0.7.0 已发布）
+## 当前状态（2026-12-16，0.8.0 准备中）
 
 - `v0.7.0` 已发布：GitHub Release + PyPI（`mandelbrot-explorer` 0.7.0，Trusted Publishing）。
   Release 附带三平台 GPU 应用包（Windows/Linux 带 Vulkan，macOS 经 MoltenVK）与三平台 wheel；
   CLI、C ABI 共享库、视频 API、Python 绑定、CMake 包与 CPack 均已就绪。
 - 里程碑 A（GPU 后端）已完成，细节见下节；0.7 的 wheel 带 Vulkan（Linux/Windows，macOS wheel
   仍为 CPU-only），release 应用包带 Vulkan（macOS 经 MoltenVK）。
-- 里程碑 B（0.8）与里程碑 C（GUI，已并入 0.8，不再单独发 0.9）功能已在 main 落地
-  （版本仍为 0.7.0，尚未打 v0.8.0 tag/发布）：高精度中心、
+- 里程碑 B（0.8）与里程碑 C（GUI，已并入 0.8，不再单独发 0.9）功能已在 main 落地，
+  源码版本已升到 `0.8.0`（待推送后远程验证 GitHub CI，尚未打 v0.8.0 tag/发布）：高精度中心、
   `mpfr_float` 完整中心参考轨道（高精度偏移突破 1e30）、AVX2/标量扰动、BLA 跳块、glitch
   检测、CPU+GPU 多参考 rebasing、独立多项式 SA（AVX2/AVX-512/NEON 与 Vulkan/CUDA GPU）、
   GPU BLA/SA 自动策略、提前逃逸辅参考回退、Vulkan/CUDA double-single GPU 直接路径、共享
@@ -154,7 +154,7 @@ wheel 与现有 CI 不受影响。
 
 ## 0.8 发布条件（计划）
 
-- [ ] 版本升到 `0.8.0`：`CMakeLists.txt`、Python `__version__`、`CHANGELOG`
+- [x] 版本升到 `0.8.0`：`CMakeLists.txt`、Python `__version__`、`CHANGELOG`、workflow 包名与发布文档
 - [x] 里程碑 C（GUI）并入 0.8：可选预览窗口、视频导出/进度/取消/质量、单帧导出、配置持久化、
       书签与内置预设、DPI/图标/标题栏进度
 - [x] 高精度中心输入、`mpfr_float` 参考轨道与 SIMD BLA 扰动路径可复现（`high_precision` 测试）

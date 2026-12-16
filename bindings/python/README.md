@@ -9,11 +9,11 @@
 
 CI（`.github/workflows/python-wheels.yml`）为 Linux x86_64 / Windows x64 / macOS 15+ arm64 构建 wheel，
 wheel 内已捆绑对应平台的核心库；Linux wheel 在 manylinux_2_28 容器内构建，兼容较旧的 glibc。
-当前发布版本为 **0.7.0**；推送 `v*` tag 时会自动创建 Release，并在 Release 资产上传完成后
+当前源码版本为 **0.8.0**；推送 `v*` tag 时会自动创建 Release，并在 Release 资产上传完成后
 发布到 PyPI（Trusted Publishing）：
 
 ```bash
-pip install mandelbrot-explorer==0.7.0           # 从 PyPI 安装（0.6.0 起）
+pip install mandelbrot-explorer==0.8.0           # 从 PyPI 安装（0.6.0 起）
 # 或从 Release 下载对应平台的 wheel：
 pip install mandelbrot_explorer-*-py3-none-*.whl
 ```

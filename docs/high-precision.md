@@ -57,8 +57,8 @@ double 的 53 位有效位在 1080p、中心量级 ~1 时大约只能支撑到 `
 `mpfr` 会带入 `gmp` 运行时。启用后，CLI 会链接一个独立的 `mandelbrot_explorer_hp`
 静态库；C ABI/共享库不链接 MPFR，因此 Python wheel 和库使用者不会新增运行时依赖。
 主分支/后续 tag 的应用打包 job 已启用该选项：Linux 由 `package_linux_app.sh` 自动收集
-MPFR/GMP，Windows 复制 vcpkg DLL，macOS 使用 Homebrew 的 `mpfr`/`gmp`。当前的 v0.7.0
-发布资产早于该集成，不包含高精度路径。
+MPFR/GMP，Windows 复制 vcpkg DLL，macOS 使用 Homebrew 的 `mpfr`/`gmp`。v0.7.0
+旧发布资产早于该集成，不包含高精度路径；v0.8.0 发布包包含该路径。
 
 ## 命令行行为
 

@@ -1,4 +1,4 @@
-MandelbrotExplorer 0.7.0 — Linux x86_64 (GPU)
+MandelbrotExplorer 0.8.0 — Linux x86_64 (GPU)
 ==============================================
 
 Run:

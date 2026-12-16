@@ -3,7 +3,7 @@
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)；变更记录格式参考
 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [Unreleased]
+## [0.8.0] - 2026-12-16
 
 ### 新增
 
@@ -304,7 +304,7 @@
   黑体辐射颜色映射，MP4 导出与平滑缩放动画。
 - 参数校验与 `--help`；macOS（Homebrew）构建支持。
 
-[Unreleased]: https://github.com/underorangetree/MandelbrotExplorer/compare/v0.7.0...HEAD
+[0.8.0]: https://github.com/underorangetree/MandelbrotExplorer/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/underorangetree/MandelbrotExplorer/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/underorangetree/MandelbrotExplorer/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/underorangetree/MandelbrotExplorer/releases/tag/v0.5.0

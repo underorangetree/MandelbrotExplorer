@@ -86,7 +86,7 @@ jobs:
 
     - name: Package
       run: |
-        name="MandelbrotExplorer-0.7.0-linux-x86_64"
+        name="MandelbrotExplorer-0.8.0-linux-x86_64"
         stage="dist/stage/$name"
         cmake --install build/linux-gcc-gpu-hp-gui-package --prefix "$stage"
         cp README.md LICENSE CHANGELOG.md "$stage/"
@@ -108,7 +108,7 @@ jobs:
       with:
         name: package-linux-x86_64
         path: |
-          dist/MandelbrotExplorer-0.7.0-linux-x86_64.tar.gz
+          dist/MandelbrotExplorer-0.8.0-linux-x86_64.tar.gz
           dist/SHA256SUMS-linux.txt
 
   package-windows:
@@ -160,7 +160,7 @@ jobs:
     - name: Package
       shell: pwsh
       run: |
-        $name = "MandelbrotExplorer-0.7.0-windows-x64"
+        $name = "MandelbrotExplorer-0.8.0-windows-x64"
         $stage = "dist/stage/$name"
         cmake --install build/windows-msvc-vs2022-gpu-hp-gui-package --config Release --prefix $stage
         Get-ChildItem "$env:OPENCV_BIN\*.dll" |
@@ -212,7 +212,7 @@ jobs:
     - name: Smoke-test Windows installer
       shell: pwsh
       run: |
-        $name = "MandelbrotExplorer-0.7.0-windows-x64"
+        $name = "MandelbrotExplorer-0.8.0-windows-x64"
         powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/smoke_test_windows_installer.ps1 `
           -Installer "dist/$name-setup.exe"
         if ($LASTEXITCODE -ne 0) { throw "windows installer smoke test failed" }
@@ -221,9 +221,9 @@ jobs:
       with:
         name: package-windows-x64
         path: |
-          dist/MandelbrotExplorer-0.7.0-windows-x64.zip
-          dist/MandelbrotExplorer-0.7.0-windows-x64.tar.gz
-          dist/MandelbrotExplorer-0.7.0-windows-x64-setup.exe
+          dist/MandelbrotExplorer-0.8.0-windows-x64.zip
+          dist/MandelbrotExplorer-0.8.0-windows-x64.tar.gz
+          dist/MandelbrotExplorer-0.8.0-windows-x64-setup.exe
           dist/SHA256SUMS-windows.txt
 
   package-macos:
@@ -253,7 +253,7 @@ jobs:
 
     - name: Package
       run: |
-        name="MandelbrotExplorer-0.7.0-macos-arm64"
+        name="MandelbrotExplorer-0.8.0-macos-arm64"
         stage="dist/stage/$name"
         cmake --install build/macos-brew-gpu-hp-gui --prefix "$stage"
         cp README.md LICENSE CHANGELOG.md "$stage/"
@@ -276,8 +276,8 @@ jobs:
       with:
         name: package-macos-arm64
         path: |
-          dist/MandelbrotExplorer-0.7.0-macos-arm64.tar.gz
-          dist/MandelbrotExplorer-0.7.0-macos-arm64.zip
+          dist/MandelbrotExplorer-0.8.0-macos-arm64.tar.gz
+          dist/MandelbrotExplorer-0.8.0-macos-arm64.zip
           dist/SHA256SUMS-macos.txt
 
   wheel:
