@@ -644,7 +644,7 @@ void draw_panel(PreviewController& controller, bool& show_sidebar, PreviewExport
             }
         }
         if (export_ui.bookmarks.empty()) {
-            ImGui::TextDisabled(tr(chinese, "No saved bookmarks yet.", "暂无已保存书签。"));
+            ImGui::TextDisabled("%s", tr(chinese, "No saved bookmarks yet.", "暂无已保存书签。"));
         } else {
             labels.clear();
             for (const PreviewBookmark& bookmark : export_ui.bookmarks) {
@@ -777,7 +777,7 @@ void draw_panel(PreviewController& controller, bool& show_sidebar, PreviewExport
                 std::clamp(height, mandelbrot::min_dimension, mandelbrot::max_dimension);
         }
         ImGui::TextDisabled(
-            tr(chinese,
+            "%s", tr(chinese,
                "Used by frame and video export (video uses even dimensions); the preview fits the window.",
                "用于单帧与视频导出（视频宽高取偶数）；预览画面贴合窗口大小。"));
     }
@@ -802,7 +802,7 @@ void draw_panel(PreviewController& controller, bool& show_sidebar, PreviewExport
                          export_ui.frame_output_path.data(),
                          export_ui.frame_output_path.size());
         ImGui::TextDisabled(
-            tr(chinese, "Format: PNG (default) or BMP selected by file extension",
+            "%s", tr(chinese, "Format: PNG (default) or BMP selected by file extension",
                "格式：按扩展名选择 PNG（默认）或 BMP"));
         if (ImGui::Button(tr(chinese, "Export current frame", "导出当前帧"))) {
             export_ui.frame_start_error.clear();
@@ -820,7 +820,7 @@ void draw_panel(PreviewController& controller, bool& show_sidebar, PreviewExport
         ImGui::EndDisabled();
         const ImageExportProgress frame_progress = export_ui.image_exporter.progress();
         if (image_running) {
-            ImGui::TextDisabled(tr(chinese, "Rendering image...", "正在渲染图片…"));
+            ImGui::TextDisabled("%s", tr(chinese, "Rendering image...", "正在渲染图片…"));
             if (ImGui::Button(tr(chinese, "Cancel image export", "取消图片导出"))) {
                 export_ui.image_exporter.cancel();
             }
@@ -839,7 +839,7 @@ void draw_panel(PreviewController& controller, bool& show_sidebar, PreviewExport
             ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.35f, 1.0f), "%s", message.c_str());
         } else {
             ImGui::TextDisabled(
-                tr(chinese,
+                "%s", tr(chinese,
                    "Exports the current view as a PNG/BMP at the selected resolution.",
                    "按所选分辨率将当前视角导出为 PNG/BMP。"));
         }
@@ -922,7 +922,7 @@ void draw_panel(PreviewController& controller, bool& show_sidebar, PreviewExport
             ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.35f, 1.0f), "%s", message.c_str());
         } else {
             ImGui::TextDisabled(
-                tr(chinese,
+                "%s", tr(chinese,
                    "Exports the current animation at the selected resolution using the render settings.",
                    "按所选分辨率与渲染设置导出当前动画。"));
         }
@@ -930,7 +930,7 @@ void draw_panel(PreviewController& controller, bool& show_sidebar, PreviewExport
 #else
     ImGui::SeparatorText(tr(chinese, "Video export", "视频导出"));
     ImGui::TextDisabled(
-        tr(chinese,
+        "%s", tr(chinese,
            "Build with -DMANDELBROT_EXPLORER_WITH_VIDEO=ON to enable video export.",
            "使用 -DMANDELBROT_EXPLORER_WITH_VIDEO=ON 构建以启用视频导出。"));
 #endif
