@@ -24,7 +24,7 @@
 ## 1.0 前必须完成
 
 - [ ] 推送当前本地提交，确认 Linux/Windows/macOS、wheel、GPU/HP/GUI 工作流全部通过。
-- [ ] 在新构建上完成 `docs/preview.md` 末尾的 GUI 手动验收清单，并更新验证记录。
+- [x] 在新构建上完成 `docs/preview.md` 末尾的 GUI 手动验收清单，并更新验证记录。
 - [ ] 发布 1.0.0：更新版本号、`SOVERSION`（1.0.0 → `libmandelbrot_explorer.so.1`）、
       `CHANGELOG.md` 与路线图状态，按现有流程打 tag → wheel + GPU 应用包 → GitHub Release → PyPI。
 
