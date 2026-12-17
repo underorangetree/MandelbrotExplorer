@@ -45,11 +45,14 @@ the archives; the Windows checksum file includes the installer.
 
 On a `v*` tag, `.github/workflows/python-wheels.yml` runs:
 
-1. `check-version` verifies the tag matches the CMake/Python/CHANGELOG version.
+1. `check-version` verifies the tag matches the CMake/Python versions and the
+   `CHANGELOG.md` section exists.
 2. `wheel-linux` and `wheel` (Windows/macOS) build and smoke-test the wheels.
 3. `package-linux`, `package-windows`, `package-macos` build the GPU packages.
-4. `release` creates or updates the GitHub Release and uploads all wheels,
-   app packages and checksum files with `--clobber`.
+4. `release` extracts the matching `CHANGELOG.md` section with
+   `tools/changelog_section.py` as the release body, creates or updates the
+   GitHub Release, and uploads all wheels, app packages and checksum files
+   with `--clobber`.
 5. `publish` runs only after `release` succeeds and pushes the wheels to PyPI
    (Trusted Publishing, `skip-existing`).
 
@@ -57,12 +60,13 @@ A packaging failure therefore blocks PyPI, so a tag cannot publish a partial
 release. To dry-run the jobs without publishing, use **Run workflow** on `main`:
 `release` and `publish` are skipped unless the ref is a `v*` tag.
 
-The release is created with `gh release create --generate-notes`; its body is
-not generated from `CHANGELOG.md`. For v0.7.0 the body was replaced with the
-0.7.0 CHANGELOG section. Re-running the workflow re-uploads assets but leaves an
-existing release body untouched. `v0.8.0` was released with 12 assets (three
-wheels, three platform archives, Windows `-setup.exe` and three checksum files)
-and three wheels published to PyPI.
+The `release` job checks out the repository and runs
+`tools/changelog_section.py "$GITHUB_REF_NAME"` to write the detailed matching
+`CHANGELOG.md` section as the GitHub Release body instead of the auto-generated
+`Full Changelog` link. Re-running the workflow re-uploads assets but leaves an
+existing release body untouched, so manual edits survive. `v0.8.0` was released
+with 12 assets (three wheels, three platform archives, Windows `-setup.exe`
+and three checksum files) and three wheels published to PyPI.
 
 ## Runtime notes
 

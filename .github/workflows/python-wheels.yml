@@ -375,21 +375,27 @@ jobs:
       contents: write
 
     steps:
+    - uses: actions/checkout@v6
+
     - uses: actions/download-artifact@v4
       with:
         pattern: "*"
         merge-multiple: true
         path: dist
 
-    # Idempotent: re-running a tag build updates the existing release. --repo is
-    # required because this job does not check the repository out, so gh has no
-    # git remote to infer the repository from.
+    - name: Generate release notes from CHANGELOG.md
+      run: python3 tools/changelog_section.py "$GITHUB_REF_NAME" > release_notes.md
+
+    # Idempotent: re-running a tag build updates the existing release. The body
+    # comes from the matching CHANGELOG.md section on creation and is left
+    # untouched on re-runs so manual edits survive.
     - name: Create the release with the wheels
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
         gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" --notes-file release_notes.md
         gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
 
   publish:

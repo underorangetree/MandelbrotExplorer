@@ -12,6 +12,7 @@ directory.
 | `package_linux_app.sh` | Make a staged Linux install tree self-contained (copies non-glibc libraries and sets `$ORIGIN` RUNPATHs) | Used by Linux release packaging; requires `ldd`, `objdump`, `patchelf` |
 | `build_windows_installer.ps1` | Build the optional Windows NSIS installer from a staged Windows package tree | Requires NSIS 3 (`makensis.exe`); used by Windows packaging; installer is per-user and unsigned |
 | `smoke_test_windows_installer.ps1` | Silently install, run `MandelbrotExplorerCLI --version` and GUI `MandelbrotExplorer --selftest`, then silently uninstall and verify cleanup | Used by Windows CI packaging; accepts an installer path |
+| `changelog_section.py` | Extract the matching version's `CHANGELOG.md` section for GitHub Release notes | Used by the tag release workflow; accepts `v0.8.0` or `0.8.0` |
 | `precision_table.py` | Generate the FP32/FP64 coordinate-resolution table | Writes `docs/precision.md`; `--check` validates float32 values against `mb_float32_min_step_ulps` |
 | `precision_compare.py` | Compare float32 and float64 CPU renders at several zooms | Manual diagnostic, not a CI gate |
 | `frame_time_chart.py` | Plot a `--frame-times` CSV as a frame-vs-render-time SVG | Python standard library only |

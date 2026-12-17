@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Checks that a release tag matches the package and project versions.
+"""Checks that a release tag matches the package, project and changelog versions.
 
     python bindings/python/check_version.py v0.6.0
 
-Fails unless the tag, ``__version__`` in mandelbrot_explorer/__init__.py and
-the CMake ``project(... VERSION ...)`` all agree. Run this before publishing;
-the wheel workflow uses it for ``v*`` tags so a release cannot ship a
-mismatched version.
+Fails unless the tag, ``__version__`` in mandelbrot_explorer/__init__.py, the
+CMake ``project(... VERSION ...)`` and the matching ``## [x.y.z]`` section in
+``CHANGELOG.md`` all agree. Run this before publishing; the wheel workflow
+uses it for ``v*`` tags so a release cannot ship a mismatched version.
 """
 
 from __future__ import annotations
@@ -35,6 +35,12 @@ def project_version() -> str:
     return match.group(1)
 
 
+def changelog_has_version(version: str) -> bool:
+    text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    pattern = re.compile(r"^## \[v?" + re.escape(version) + r"\]", re.MULTILINE)
+    return pattern.search(text) is not None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tag", help="release tag, e.g. v0.6.0")
@@ -43,12 +49,16 @@ def main() -> int:
     version = package_version()
     project = project_version()
     expected = f"v{version}"
-    if args.tag != expected or version != project:
+    changelog_ok = changelog_has_version(version)
+    if args.tag != expected or version != project or not changelog_ok:
         print(f"tag {args.tag!r}, package version {version!r}, CMake project version {project!r}",
               file=sys.stderr)
-        print(f"expected tag {expected!r} with matching CMake project version", file=sys.stderr)
+        print(f"CHANGELOG.md section for {version!r}: {'present' if changelog_ok else 'missing'}",
+              file=sys.stderr)
+        print(f"expected tag {expected!r} with matching CMake project version and CHANGELOG.md section",
+              file=sys.stderr)
         return 1
-    print(f"version check ok: {args.tag} == {version} == CMake {project}")
+    print(f"version check ok: {args.tag} == {version} == CMake {project}; CHANGELOG.md section present")
     return 0
 
 
