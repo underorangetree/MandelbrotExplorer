@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <memory>
 #include <new>
 #include <optional>
@@ -16,6 +17,7 @@
 #include <opencv2/core.hpp>
 #include "BackendSelection.h"
 #include "CommandLine.h"
+#include "ConfigFile.h"
 #include "ExitStatus.h"
 #include "GpuPolicy.h"
 #include "Mandelbrot.h"
@@ -196,6 +198,137 @@ void test_command_line_success() {
     CHECK(bad_easing_result.has_value());
     CHECK(*bad_easing_result == ExitStatus::InvalidArgument);
     CHECK(bad_easing.animation.easing == mandelbrot::ZoomEasing::Smoothstep);
+}
+
+void test_unified_config() {
+    const std::string path = "cli_config_test.ini";
+    std::remove(path.c_str());
+    RenderConfig source;
+    source.width = 320;
+    source.height = 240;
+    source.max_iterations = 77;
+    source.threads = 2;
+    source.backend = "cpu";
+    source.precision = "float32";
+    source.kernel = "scalar";
+    source.device = 1;
+    source.palette = "classic";
+    source.gpu_bla = true;
+    source.multi_reference = false;
+    source.perturbation_threshold_ulps = 12.5;
+    source.animation.center_x = -0.75;
+    source.animation.center_y = 0.1;
+    source.center_x_text = "-0.7500000000000000";
+    source.center_y_text = "0.1000000000000000";
+    source.animation.start_zoom = 2.0;
+    source.animation.end_zoom = 1024.0;
+    source.animation.easing = mandelbrot::ZoomEasing::Linear;
+    source.fps = 24.0;
+    source.duration_seconds = 3.5;
+    source.output_file = "out file.mp4";
+    source.frame_times_file = "times.csv";
+    source.codec = "h264";
+    source.quality = 81;
+    source.force_direct = true;
+
+    const mandelbrot::RenderJobConfig job = render_job_from_render_config(source);
+    std::string error;
+    CHECK(mandelbrot::save_render_job_config(path, job, error));
+    CHECK(error.empty());
+
+    RenderConfig imported;
+    imported.kernel = "neon";
+    imported.output_file = "should_be_overridden.mp4";
+    std::vector<std::string> args = {"prog", "-o", "override.mp4", "--config", path,
+                                     "--maxiter", "88"};
+    const auto result = parse(args, imported);
+    CHECK(!result.has_value());
+    CHECK(imported.width == 320 && imported.height == 240);
+    CHECK(imported.max_iterations == 88); // explicit CLI option overrides the file
+    CHECK(imported.threads == 2);
+    CHECK(imported.backend == "cpu");
+    CHECK(imported.precision == "float32");
+    CHECK(imported.kernel == "scalar");
+    CHECK(imported.device == 1);
+    CHECK(imported.palette == "classic");
+    CHECK(imported.gpu_bla);
+    CHECK(!imported.multi_reference);
+    CHECK(imported.perturbation_threshold_ulps == 12.5);
+    CHECK(imported.animation.center_x == -0.75);
+    CHECK(imported.animation.center_y == 0.1);
+    CHECK(imported.center_x_text == "-0.7500000000000000");
+    CHECK(imported.center_y_text == "0.1000000000000000");
+    CHECK(imported.animation.start_zoom == 2.0);
+    CHECK(imported.animation.end_zoom == 1024.0);
+    CHECK(imported.animation.easing == mandelbrot::ZoomEasing::Linear);
+    CHECK(imported.fps == 24.0);
+    CHECK(imported.duration_seconds == 3.5);
+    CHECK(imported.output_file == "override.mp4");
+    CHECK(imported.frame_times_file == "times.csv");
+    CHECK(imported.codec == "h264");
+    CHECK(imported.quality == 81);
+    CHECK(imported.force_direct);
+
+    // A preview config is a superset; importing it uses the export resolution
+    // and video export fields, not the preview viewport dimensions.
+    const std::string preview_style = "cli_config_preview_style.ini";
+    {
+        std::ofstream file(preview_style, std::ios::binary | std::ios::trunc);
+        file << "version=1\n"
+                "width=640\nheight=360\n"
+                "export_width=1280\nexport_height=720\n"
+                "animation_fps=30\nanimation_duration=2.5\n"
+                "export_video_output=preview_export.mp4\n"
+                "export_codec=h265\nexport_quality=73\n";
+    }
+    RenderConfig from_preview;
+    std::vector<std::string> preview_args = {"prog", "--config", preview_style};
+    CHECK(!parse(preview_args, from_preview).has_value());
+    CHECK(from_preview.width == 1280 && from_preview.height == 720);
+    CHECK(from_preview.fps == 30.0);
+    CHECK(from_preview.duration_seconds == 2.5);
+    CHECK(from_preview.output_file == "preview_export.mp4");
+    CHECK(from_preview.codec == "h265");
+    CHECK(from_preview.quality == 73);
+    std::remove(preview_style.c_str());
+
+    // Malformed, missing and invalid config files fail with InvalidArgument.
+    RenderConfig missing;
+    std::vector<std::string> missing_args = {"prog", "--config",
+                                             "no_such_config_test.ini"};
+    const auto missing_result = parse(missing_args, missing);
+    CHECK(missing_result.has_value());
+    CHECK(*missing_result == ExitStatus::InvalidArgument);
+
+    const std::string bad_path = "cli_config_bad_test.ini";
+    {
+        std::ofstream file(bad_path, std::ios::binary | std::ios::trunc);
+        file << "version=1\nanimation_easing=bounce\n";
+    }
+    RenderConfig bad_config;
+    std::vector<std::string> bad_args = {"prog", "--config", bad_path};
+    const auto bad_result = parse(bad_args, bad_config);
+    CHECK(bad_result.has_value());
+    CHECK(*bad_result == ExitStatus::InvalidArgument);
+
+    {
+        std::ofstream file(bad_path, std::ios::binary | std::ios::trunc);
+        file << "version=1\nwidth=0\n";
+    }
+    const auto bad_width_result = parse(bad_args, bad_config);
+    CHECK(bad_width_result.has_value());
+    CHECK(*bad_width_result == ExitStatus::InvalidArgument);
+    std::remove(bad_path.c_str());
+
+    // --export-config records the target path after resolving the options.
+    RenderConfig export_config;
+    std::vector<std::string> export_args = {"prog", "--export-config", "chosen.ini",
+                                            "--size", "64x32", "--easing", "linear"};
+    CHECK(!parse(export_args, export_config).has_value());
+    CHECK(export_config.export_config_file == "chosen.ini");
+    CHECK(export_config.width == 64 && export_config.height == 32);
+    CHECK(export_config.animation.easing == mandelbrot::ZoomEasing::Linear);
+    std::remove(path.c_str());
 }
 
 void test_command_line_high_precision_center_text() {
@@ -1382,6 +1515,7 @@ auto main() -> int {
     test_thread_pool();
     test_kernel_selection();
     test_command_line_success();
+    test_unified_config();
     test_command_line_high_precision_center_text();
     test_command_line_help();
     test_command_line_version();

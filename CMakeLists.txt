@@ -29,6 +29,8 @@ find_package(Threads REQUIRED)
 add_library(mandelbrot_explorer_core STATIC
     src/CommandLine.cpp
     src/CommandLine.h
+    src/ConfigFile.cpp
+    src/ConfigFile.h
     src/ExitStatus.h
     src/BlaTable.cpp
     src/BlaTable.h
@@ -559,6 +561,11 @@ if(BUILD_TESTING)
 
         add_test(NAME cli_help COMMAND MandelbrotExplorerCLI --help)
         add_test(NAME cli_version COMMAND MandelbrotExplorerCLI --version)
+        add_test(NAME cli_export_config
+                 COMMAND MandelbrotExplorerCLI -s 64x64 --maxiter 8 --fps 2 --duration 1
+                         --easing linear --export-config ctest_config.ini)
+        set_tests_properties(cli_export_config PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
         add_test(NAME cli_invalid_size COMMAND MandelbrotExplorerCLI -s 0x0)
         set_tests_properties(cli_invalid_size PROPERTIES WILL_FAIL TRUE)

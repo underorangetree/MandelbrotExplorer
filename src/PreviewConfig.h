@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 #include <vector>
+#include "ConfigFile.h"
 #include "RenderSettings.h"
 
 namespace mandelbrot_preview {
@@ -39,6 +40,19 @@ struct PreviewConfig {
     PreviewExportSettings export_settings;
     std::vector<PreviewBookmark> bookmarks;
 };
+
+// Converts the preview's current render/animation/export settings to the
+// unified config shared with the CLI. The preview viewport width/height are
+// replaced by the export resolution; preview-only fields (sidebar, language,
+// bookmarks, frame output) are not part of the unified render-job config.
+[[nodiscard]] auto preview_config_to_render_job(const PreviewConfig& config)
+    -> mandelbrot::RenderJobConfig;
+
+// Applies the unified render-job fields to a preview config while preserving
+// preview-only state (viewport size, sidebar, language, bookmarks and frame
+// output). The current view is reset to the animation's start zoom.
+void apply_render_job_to_preview_config(const mandelbrot::RenderJobConfig& job,
+                                        PreviewConfig& config);
 
 // Platform default config path, overridable with MB_PREVIEW_CONFIG. The
 // directory is created on the first save.

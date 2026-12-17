@@ -214,6 +214,44 @@ auto default_preview_config_path() -> std::string {
 #endif
 }
 
+auto preview_config_to_render_job(const PreviewConfig& config)
+    -> mandelbrot::RenderJobConfig {
+    mandelbrot::RenderJobConfig job;
+    job.settings = config.settings;
+    job.settings.width = config.export_settings.width;
+    job.settings.height = config.export_settings.height;
+    job.fps = config.animation_fps;
+    job.duration_seconds = config.animation_duration;
+    job.output_file = config.export_settings.video_output;
+    job.codec = config.export_settings.codec;
+    job.quality = config.export_settings.quality;
+    return job;
+}
+
+void apply_render_job_to_preview_config(const mandelbrot::RenderJobConfig& job,
+                                        PreviewConfig& config) {
+    const int viewport_width = config.settings.width;
+    const int viewport_height = config.settings.height;
+    config.settings = job.settings;
+    // The preview always renders at the window size; keep the current viewport
+    // dimensions and use the job resolution for image/video exports.
+    config.settings.width = viewport_width;
+    config.settings.height = viewport_height;
+    config.animation_fps = job.fps;
+    config.animation_duration = job.duration_seconds;
+    config.export_settings.width = job.settings.width;
+    config.export_settings.height = job.settings.height;
+    config.export_settings.video_output = job.output_file;
+    config.export_settings.codec = job.codec;
+    if (config.export_settings.codec == "avc1") {
+        config.export_settings.codec = "h264";
+    } else if (config.export_settings.codec == "hevc") {
+        config.export_settings.codec = "h265";
+    }
+    config.export_settings.quality = job.quality;
+    config.zoom = job.settings.animation.start_zoom;
+}
+
 auto builtin_preview_presets() -> std::vector<PreviewBookmark> {
     return {
         {"Seahorse Valley", 1.0, mandelbrot::animation_center_x,

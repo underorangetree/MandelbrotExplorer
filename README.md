@@ -222,7 +222,8 @@ MPFR 高精度中心更新，
 慢速/深缩放拖动不丢失；仅平移时复用缓存帧并只渲染新暴露条带（旧区域不重算，GPU/CPU/HP
 均支持），缩放时用显示变换复用上一帧直到新图到达（缩放差超过 4 倍时弃用旧帧改为占位）；
 动画播放只在渲染线程空闲时请求下一帧草稿，慢渲染也不会停在旧帧；深层缩放在停止交互后自动转 CPU HP
-路径或提示精度受限。预设/书签区域可应用内置著名坐标或保存当前视角；Frame export 可把
+路径或提示精度受限。预设/书签区域可应用内置著名坐标或保存当前视角；Config file 区域可导出/导入
+与 CLI 共用的渲染配置文件（`MandelbrotExplorer --config <file>` 可在启动时导入）；Frame export 可把
 当前最终帧导出为 PNG/BMP；Video export 区域可填写输出路径、编码器与质量并点击
 **Generate video**，进度条与标题栏显示进度，支持取消；导出使用当前动画参数、所选导出分辨率
 和渲染设置。界面支持中英双语（顶部的 Language / 语言可切自动/English/中文，默认跟随系统）。
@@ -279,6 +280,9 @@ powershell -ExecutionPolicy Bypass -File tools/smoke_test_windows_installer.ps1 
 -h, --help            显示帮助并退出
 -v, --version         显示版本并退出
 -o, --output <file>   输出文件名（默认 mandelbrot.mp4）
+--config <file>       先加载统一配置文件（之后的命令行选项覆盖文件内容）
+--export-config <file>
+                      将解析后的统一配置写入文件并退出（不渲染）
 --frame-times <file>  写出每帧渲染耗时 CSV（frame,zoom,render_ms）
 -s, --size <WxH>      视频尺寸 WxH（默认 1920x1080）
 --width <value>       视频宽度（默认 1920）
@@ -370,6 +374,28 @@ python tools/maxiter_summary.py \
 `--easing linear` 使用恒定逐帧倍率的线性推进（每帧缩放按等比递增/递减）。每帧倍率由帧数推算，
 因此最后一帧精确到达 `--end-zoom`；`--start-zoom` 与 `--end-zoom` 相等即静态视角，
 `--end-zoom` 小于起始值则是缩小动画。曲线与默认值定义在 `src/ViewSequence.h`。
+
+### 统一配置文件（GUI/CLI）
+
+GUI 与 CLI 共用同一套 `key=value` 配置文件（`version=1`），用于保存和复现一次渲染/视频导出：
+
+- CLI：`--config <file>` 导入配置后渲染；命令行中显式传入的其他参数会覆盖配置文件（与
+  `--config` 出现位置无关）。`--export-config <file>` 将解析后的完整配置写出并退出，便于把
+  一组命令行参数保存为可复用配置：
+  ```bash
+  MandelbrotExplorerCLI -s 1920x1080 --maxiter 3000 --fps 60 --duration 10 \
+    --start-zoom 0.8 --end-zoom 100000 --easing linear --export-config deep.ini
+  MandelbrotExplorerCLI --config deep.ini -o deep.mp4
+  ```
+- GUI：左侧 **Config file / 配置文件** 区域填写路径后点击 **Export config / 导出配置** 或
+  **Import config / 导入配置**；导入会应用渲染、动画与视频导出参数（分辨率、中心/起止缩放/
+  缓动、FPS/时长、编码器/质量/输出路径等），并保留当前侧边栏、语言、书签与单帧图片输出路径。
+  `MandelbrotExplorer --config deep.ini` 可在启动时直接导入配置。
+- 配置保存渲染参数（尺寸、迭代、线程、后端/精度/内核、设备、中心双精度值与完整十进制文本、
+  起止缩放、缓动、扰动阈值、GPU BLA、多参考、调色板）以及 FPS、时长、输出路径、编码器、
+  质量等参数；CLI 还保存 `force_direct` 与 `frame_times_file`，GUI 会忽略这两个 CLI 专用项。
+- 预览自动保存的 `preview.ini` 使用同一套键名的超集；CLI 的 `--config` 也可直接读取预览配置，
+  并优先使用其中的 `export_width`/`export_height` 作为输出分辨率。
 
 ### GPU 后端
 
@@ -566,6 +592,7 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 - `src/VulkanBackend.cpp` + `shaders/` – 可选 Vulkan 计算后端：设备/内存管理、命令缓冲、direct f32/f64/`mandelbrot_ds.comp`（double-single，Dekker two-product）与 BLA+SA 扰动管线、SPIR-V 与回读；`src/RenderBackend.h` 是 CPU/GPU 共用的一帧接口（含 `render_perturbation`）。
 - `src/CudaBackend.cpp` + `src/CudaKernel.cu` – 可选 CUDA 后端：Driver API 动态加载、PTX 内核嵌入、设备缓冲与 pinned 回读；支持 direct f32/f64/double-single（`mandelbrot_ds`）与 BLA+SA 扰动帧。
 - `src/RenderSettings.h` – CLI/预览共用的渲染配置结构（`RenderConfig` 在此基础上追加视频编码字段）。
+- `src/ConfigFile.{h,cpp}` – CLI/GUI 共用的统一配置文件（`RenderJobConfig`）解析、校验与原子写入。
 - `src/ProgressiveRenderer.{h,cpp}` + `src/PreviewController.{h,cpp}` + `src/PreviewConfig.{h,cpp}` + `src/PreviewImageExport.{h,cpp}` + `src/PreviewSelftest.{h,cpp}` – 与 UI 解耦的渐进细化渲染器、交互/动画控制器、配置持久化/预设、无 OpenCV 依赖的 PNG/BMP 帧导出和 headless selftest。
 - `src/PreviewApp.cpp` + `src/PreviewVideoExport.{h,cpp}` – 可选 GLFW + Dear ImGui/OpenGL3 预览窗口（`MandelbrotExplorer`），通过 OpenGL 纹理显示工作线程输出的 RGB 帧；视频导出在 `WITH_VIDEO=ON` 时可用（质量/进度/取消/原子替换），图片导出与预设/配置在无视频库时也可用。
 - `MandelbrotKernel.cpp` – 运行时 CPU 探测与内核选择（`__cpuid`/`_xgetbv` 或 `__builtin_cpu_supports`）。

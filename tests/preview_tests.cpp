@@ -491,6 +491,103 @@ void test_deep_pan_reuse() {
 #endif
 }
 
+void test_unified_config_roundtrip() {
+    PreviewConfig source;
+    source.settings.width = 640;
+    source.settings.height = 360;
+    source.settings.max_iterations = 4321;
+    source.settings.threads = 3;
+    source.settings.backend = "cpu";
+    source.settings.precision = "float32";
+    source.settings.palette = "classic";
+    source.settings.kernel = "avx2";
+    source.settings.device = 1;
+    source.settings.perturbation_threshold_ulps = 7.5;
+    source.settings.gpu_bla = true;
+    source.settings.multi_reference = false;
+    source.settings.animation.start_zoom = 2.5;
+    source.settings.animation.end_zoom = 1024.0;
+    source.settings.animation.easing = mandelbrot::ZoomEasing::Linear;
+    source.animation_duration = 3.25;
+    source.animation_fps = 24.0;
+    source.export_settings.video_output = "unified export.mp4";
+    source.export_settings.frame_output = "keep frame.png";
+    source.export_settings.codec = "h265";
+    source.export_settings.quality = 77;
+    source.export_settings.width = 1280;
+    source.export_settings.height = 720;
+
+    const mandelbrot::RenderJobConfig job = preview_config_to_render_job(source);
+    CHECK(job.settings.width == 1280 && job.settings.height == 720);
+    CHECK(job.fps == 24.0 && job.duration_seconds == 3.25);
+    CHECK(job.output_file == "unified export.mp4");
+    CHECK(job.codec == "h265" && job.quality == 77);
+    CHECK(job.settings.animation.easing == mandelbrot::ZoomEasing::Linear);
+
+    const std::string path = "preview_unified_config_test.ini";
+    std::remove(path.c_str());
+    std::string error;
+    CHECK(mandelbrot::save_render_job_config(path, job, error));
+    mandelbrot::RenderJobConfig loaded;
+    CHECK(mandelbrot::load_render_job_config(path, loaded, error));
+    CHECK(loaded.settings.width == 1280 && loaded.settings.height == 720);
+    CHECK(loaded.settings.max_iterations == 4321);
+    CHECK(loaded.settings.animation.start_zoom == 2.5);
+    CHECK(loaded.settings.animation.end_zoom == 1024.0);
+    CHECK(loaded.settings.animation.easing == mandelbrot::ZoomEasing::Linear);
+    CHECK(loaded.fps == 24.0 && loaded.duration_seconds == 3.25);
+    CHECK(loaded.output_file == "unified export.mp4");
+    CHECK(loaded.codec == "h265" && loaded.quality == 77);
+
+    // Applying the unified job updates render/export state but preserves the
+    // preview viewport, UI settings, bookmarks and frame output path.
+    PreviewConfig target;
+    target.settings.width = 800;
+    target.settings.height = 600;
+    target.language = "en";
+    target.show_sidebar = true;
+    target.sidebar_width = 300.0;
+    target.export_settings.frame_output = "existing frame.bmp";
+    target.bookmarks = {{"Existing", 4.0, -0.6, 0.2, "-0.6", "0.2"}};
+    target.zoom = 99.0;
+    apply_render_job_to_preview_config(loaded, target);
+    CHECK(target.settings.width == 800 && target.settings.height == 600);
+    CHECK(target.settings.max_iterations == 4321);
+    CHECK(target.animation_duration == 3.25 && target.animation_fps == 24.0);
+    CHECK(target.export_settings.width == 1280 &&
+          target.export_settings.height == 720);
+    CHECK(target.export_settings.video_output == "unified export.mp4");
+    CHECK(target.export_settings.codec == "h265");
+    CHECK(target.export_settings.quality == 77);
+    CHECK(target.zoom == 2.5);
+    CHECK(target.language == "en");
+    CHECK(target.show_sidebar);
+    CHECK(target.sidebar_width == 300.0);
+    CHECK(target.export_settings.frame_output == "existing frame.bmp");
+    CHECK(target.bookmarks.size() == 1 && target.bookmarks[0].name == "Existing");
+
+    // A preview config saved by the GUI can be imported by the CLI loader:
+    // export_width/export_height and the export_* fields win over viewport data.
+    const std::string preview_path = "preview_config_as_unified_test.ini";
+    CHECK(save_preview_config(preview_path, source, error));
+    mandelbrot::RenderJobConfig from_preview;
+    CHECK(mandelbrot::load_render_job_config(preview_path, from_preview, error));
+    CHECK(from_preview.settings.width == 1280 &&
+          from_preview.settings.height == 720);
+    CHECK(from_preview.fps == 24.0 && from_preview.duration_seconds == 3.25);
+    CHECK(from_preview.output_file == "unified export.mp4");
+    CHECK(from_preview.codec == "h265" && from_preview.quality == 77);
+    std::remove(preview_path.c_str());
+
+    // CLI codec aliases are canonicalized for preview persistence.
+    mandelbrot::RenderJobConfig alias_job = loaded;
+    alias_job.codec = "avc1";
+    PreviewConfig alias_target;
+    apply_render_job_to_preview_config(alias_job, alias_target);
+    CHECK(alias_target.export_settings.codec == "h264");
+    std::remove(path.c_str());
+}
+
 void test_preview_config_roundtrip() {
     const std::string path = "preview_config_test.ini";
     std::remove(path.c_str());
@@ -874,6 +971,7 @@ auto main() -> int {
     test_animation_end_to_current();
     test_deep_pan_reuse();
     test_preview_config_roundtrip();
+    test_unified_config_roundtrip();
     test_preview_image_export();
     test_image_exporter();
     test_preview_selftest();

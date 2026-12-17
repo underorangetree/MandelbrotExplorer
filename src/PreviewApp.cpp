@@ -27,6 +27,7 @@
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
 #include "MandelbrotLimits.h"
+#include "ConfigFile.h"
 #include "PreviewConfig.h"
 #include "PreviewController.h"
 #include "PreviewImageExport.h"
@@ -282,10 +283,14 @@ struct PreviewExportUi {
     std::string config_message;
     bool config_message_error = false;
     std::string language = "auto";
+    std::array<char, 512> config_path{};
+    std::string config_file_message;
+    bool config_file_message_error = false;
 
     PreviewExportUi() {
         copy_text(output_path, "mandelbrot_preview.mp4");
         copy_text(frame_output_path, "mandelbrot_preview.png");
+        copy_text(config_path, "mandelbrot_config.ini");
     }
 };
 
@@ -520,6 +525,72 @@ void draw_panel(PreviewController& controller, bool& show_sidebar, PreviewExport
             export_ui.language = language_values[language_index];
             export_ui.config_message.clear();
             chinese = effective_chinese(export_ui.language);
+        }
+    }
+
+    ImGui::SeparatorText(tr(chinese, "Config file", "配置文件"));
+    {
+        ImGui::InputText(tr(chinese, "Config path", "配置路径"),
+                         export_ui.config_path.data(), export_ui.config_path.size());
+        const std::string config_path = trim_copy(export_ui.config_path.data());
+        if (ImGui::Button(tr(chinese, "Export config", "导出配置"))) {
+            export_ui.config_file_message.clear();
+            if (config_path.empty()) {
+                export_ui.config_file_message =
+                    tr(chinese, "Config path must not be empty", "配置路径不能为空");
+                export_ui.config_file_message_error = true;
+            } else {
+                PreviewConfig snapshot;
+                collect_preview_config(controller, export_ui, show_sidebar, snapshot);
+                const mandelbrot::RenderJobConfig job =
+                    preview_config_to_render_job(snapshot);
+                std::string error;
+                if (!mandelbrot::save_render_job_config(config_path, job, error)) {
+                    export_ui.config_file_message =
+                        std::string(tr(chinese, "Could not export config: ", "导出配置失败：")) +
+                        error;
+                    export_ui.config_file_message_error = true;
+                } else {
+                    export_ui.config_file_message =
+                        std::string(tr(chinese, "Exported config to ", "已导出配置：")) +
+                        config_path;
+                    export_ui.config_file_message_error = false;
+                }
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(tr(chinese, "Import config", "导入配置"))) {
+            export_ui.config_file_message.clear();
+            if (config_path.empty()) {
+                export_ui.config_file_message =
+                    tr(chinese, "Config path must not be empty", "配置路径不能为空");
+                export_ui.config_file_message_error = true;
+            } else {
+                mandelbrot::RenderJobConfig job;
+                std::string error;
+                if (!mandelbrot::load_render_job_config(config_path, job, error)) {
+                    export_ui.config_file_message =
+                        std::string(tr(chinese, "Could not import config: ", "导入配置失败：")) +
+                        error;
+                    export_ui.config_file_message_error = true;
+                } else {
+                    PreviewConfig imported;
+                    collect_preview_config(controller, export_ui, show_sidebar, imported);
+                    apply_render_job_to_preview_config(job, imported);
+                    apply_preview_config(controller, imported, export_ui, show_sidebar);
+                    controller.seek(0.0);
+                    export_ui.config_file_message =
+                        std::string(tr(chinese, "Imported config from ", "已导入配置：")) +
+                        config_path;
+                    export_ui.config_file_message_error = false;
+                }
+            }
+        }
+        if (!export_ui.config_file_message.empty()) {
+            ImGui::TextColored(
+                export_ui.config_file_message_error ? ImVec4(1.0f, 0.45f, 0.45f, 1.0f)
+                                                   : ImVec4(0.7f, 0.85f, 1.0f, 1.0f),
+                "%s", export_ui.config_file_message.c_str());
         }
     }
 
@@ -1196,7 +1267,18 @@ auto run_selftest() -> int {
     return 0;
 }
 
-auto run_gui() -> int {
+auto run_gui(const std::string& startup_config_path) -> int {
+    mandelbrot::RenderJobConfig startup_job;
+    const bool has_startup_config = !startup_config_path.empty();
+    if (has_startup_config) {
+        std::string load_error;
+        if (!mandelbrot::load_render_job_config(startup_config_path, startup_job,
+                                                load_error)) {
+            std::fprintf(stderr, "Could not load config %s: %s\n",
+                         startup_config_path.c_str(), load_error.c_str());
+            return 1;
+        }
+    }
 #ifdef _WIN32
     enable_dpi_awareness();
 #endif
@@ -1300,6 +1382,13 @@ auto run_gui() -> int {
                              config_path.c_str(), config_error.c_str());
             }
         }
+    }
+    if (has_startup_config) {
+        PreviewConfig imported;
+        collect_preview_config(controller, export_ui, show_sidebar, imported);
+        apply_render_job_to_preview_config(startup_job, imported);
+        apply_preview_config(controller, imported, export_ui, show_sidebar);
+        controller.seek(0.0);
     }
     bool fullscreen = false;
     int windowed_x = 0;
@@ -1525,15 +1614,23 @@ auto run_gui() -> int {
 } // namespace
 
 auto main(int argc, char* argv[]) -> int {
+    std::string startup_config_path;
     for (int index = 1; index < argc; ++index) {
         if (std::strcmp(argv[index], "--selftest") == 0) {
             return run_selftest();
         }
         if (std::strcmp(argv[index], "--help") == 0 ||
             std::strcmp(argv[index], "-h") == 0) {
-            std::puts("MandelbrotExplorer [--selftest] [--help]");
+            std::puts("MandelbrotExplorer [--config <file>] [--selftest] [--help]");
             return 0;
         }
+        if (std::strcmp(argv[index], "--config") == 0) {
+            if (index + 1 >= argc) {
+                std::fprintf(stderr, "Missing path for --config\n");
+                return 1;
+            }
+            startup_config_path = argv[++index];
+        }
     }
-    return run_gui();
+    return run_gui(startup_config_path);
 }

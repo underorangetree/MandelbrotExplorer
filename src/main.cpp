@@ -541,6 +541,16 @@ auto main(int argc, char* argv[]) -> int {
         if (auto result = parse_command_line({argv, static_cast<size_t>(argc)}, config)) {
             return static_cast<int>(*result);
         }
+        if (!config.export_config_file.empty()) {
+            const mandelbrot::RenderJobConfig job = render_job_from_render_config(config);
+            std::string error;
+            if (!mandelbrot::save_render_job_config(config.export_config_file, job, error)) {
+                std::cerr << "Could not export config: " << error << "\n";
+                return static_cast<int>(ExitStatus::InvalidArgument);
+            }
+            std::cout << "Exported config to " << config.export_config_file << "\n";
+            return static_cast<int>(ExitStatus::Success);
+        }
         return run(config, progress_update_interval);
     } catch (const std::invalid_argument& error) {
         std::cerr << "Invalid argument: " << error.what() << "\n";

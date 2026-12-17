@@ -90,7 +90,8 @@ vcpkg 动态 `glfw3.dll` 并随应用包复制；应用包还会在临时目录�
   （Windows 微软雅黑/黑体/宋体，macOS PingFang/Heiti，Linux Noto CJK/文泉驿/DejaVu 回退），
   中文界面建议安装任一 CJK 字体，未找到时回退 ImGui 默认字体。
 - **窗口与配置**：Windows 启用 Per-Monitor V2 DPI 感知，ImGui 按内容缩放调整字体/间距，
-  窗口带程序生成的图标，`F11` 切换无边框窗口全屏。配置保存在平台默认路径（Windows `%APPDATA%\MandelbrotExplorer\preview.ini`，
+  窗口带程序生成的图标，`F11` 切换无边框窗口全屏。窗口支持 `--config <file>` 在启动时导入
+  统一配置。配置保存在平台默认路径（Windows `%APPDATA%\MandelbrotExplorer\preview.ini`，
   Linux `$XDG_CONFIG_HOME/mandelbrot-explorer/preview.ini` 或 `~/.config/...`，macOS
   `~/Library/Application Support/MandelbrotExplorer/preview.ini`）；可用环境变量
   `MB_PREVIEW_CONFIG` 指定其它路径。配置包含分辨率、侧边栏开关/宽度与语言选择以及动画
@@ -138,8 +139,14 @@ UI 线程只负责 GLFW/ImGui 输入、OpenGL 纹理上传与显示；渲染工�
 
 - `src/ProgressiveRenderer.{h,cpp}`：与 UI 无关的渐进渲染/取消/最新帧管线。
 - `src/PreviewController.{h,cpp}`：交互、动画与设置状态机，可无显示单元测试。
-- `src/PreviewConfig.{h,cpp}`：无 GUI 依赖的配置序列化/加载（校验、原子写入、平台默认路径
-  与 `MB_PREVIEW_CONFIG` 覆盖）、内置预设与书签结构。
+- `src/PreviewConfig.{h,cpp}`：无 GUI 依赖的预览配置序列化/加载（校验、原子写入、平台默认路径
+  与 `MB_PREVIEW_CONFIG` 覆盖）、内置预设与书签结构；与 CLI 共用 `src/ConfigFile.{h,cpp}` 的渲染
+  字段命名，并提供 `PreviewConfig` 与统一 `RenderJobConfig` 的相互转换。
+- **统一配置（GUI/CLI）**：左侧面板的 Config file 区域填写路径后点击 **Export config** 导出当前
+  渲染/动画/视频导出参数，或点击 **Import config** 导入 CLI 或 GUI 导出的配置文件；导入会应用
+  渲染/动画/导出参数，同时保留当前侧边栏、语言、书签与单帧输出路径。启动参数 `--config <file>`
+  可直接导入；`MandelbrotExplorerCLI --config <file>` 和 `--export-config <file>` 使用同一配置
+  格式与解析器（详见 README 的“统一配置文件（GUI/CLI）”一节）。
 - `src/PreviewImageExport.{h,cpp}`：无 OpenCV 依赖的 RGB 帧导出（PNG stored deflate / 24 位
   BMP），预览核心与 headless 构建同样可用。
 - `src/PreviewVideoExport.{h,cpp}`：OpenCV 视频导出 worker（`-DMANDELBROT_EXPLORER_WITH_VIDEO=ON`

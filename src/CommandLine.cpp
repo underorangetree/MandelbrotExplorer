@@ -57,7 +57,9 @@ const std::unordered_map<std::string, int> subcommand_index = {
     {"--perturbation-threshold", 17},
     {"--frame-times", 18},
     {"--palette", 19},
-    {"--easing", 20}
+    {"--easing", 20},
+    {"--config", 21},
+    {"--export-config", 22}
 };
 
 auto parse_int(const std::string& value, const std::string& arg, int min_value, int max_value) -> std::optional<int> {
@@ -105,6 +107,8 @@ void print_usage(const char* program) {
               << "  -h, --help             Show this help message and exit\n"
               << "  -v, --version          Show the version and exit\n"
               << "  -o, --output <file>    Set output video file name (default: " << defaults.output_file << ")\n"
+              << "  --config <file>        Load a unified config file (later options override it)\n"
+              << "  --export-config <file> Write the resolved unified config to <file> and exit\n"
               << "  --frame-times <file>  Write per-frame render times as CSV (frame,zoom,render_ms)\n"
               << "  -s, --size <WxH>       Set video size (default: " << defaults.width << 'x' << defaults.height << ")\n"
               << "  --width <value>        Set video width (default: " << defaults.width << ")\n"
@@ -137,7 +141,65 @@ void print_usage(const char* program) {
 
 } // namespace
 
+auto render_job_from_render_config(const RenderConfig& config)
+    -> mandelbrot::RenderJobConfig {
+    mandelbrot::RenderJobConfig job;
+    job.settings = static_cast<const RenderSettings&>(config);
+    job.fps = config.fps;
+    job.duration_seconds = config.duration_seconds;
+    job.output_file = config.output_file;
+    job.frame_times_file = config.frame_times_file;
+    job.codec = config.codec;
+    job.quality = config.quality;
+    job.force_direct = config.force_direct;
+    return job;
+}
+
+void apply_render_job_to_render_config(const mandelbrot::RenderJobConfig& job,
+                                       RenderConfig& config) {
+    static_cast<RenderSettings&>(config) = job.settings;
+    config.fps = job.fps;
+    config.duration_seconds = job.duration_seconds;
+    config.output_file = job.output_file;
+    config.frame_times_file = job.frame_times_file;
+    config.codec = job.codec;
+    config.quality = job.quality;
+    config.force_direct = job.force_direct;
+}
+
 auto parse_command_line(std::span<char* const> args, RenderConfig& config) -> std::optional<ExitStatus> {
+    // Load a config file before parsing explicit options so command-line flags
+    // override the file regardless of where --config appears. This first pass
+    // skips option values using the same map as the main parser below.
+    std::string config_path;
+    for (size_t i = 1; i < args.size(); ++i) {
+        const std::string arg = args[i];
+        if (subcommand_index.find(arg) == subcommand_index.end()) {
+            continue;
+        }
+        if (i + 1 >= args.size()) {
+            break; // the main loop reports the missing value
+        }
+        const std::string value = args[++i];
+        if (arg == "--config") {
+            if (value.empty()) {
+                std::cerr << "Config file name must not be empty.\n";
+                return ExitStatus::InvalidArgument;
+            }
+            config_path = value;
+        }
+    }
+    if (!config_path.empty()) {
+        mandelbrot::RenderJobConfig loaded;
+        std::string load_error;
+        if (!mandelbrot::load_render_job_config(config_path, loaded, load_error)) {
+            std::cerr << "Could not load config " << config_path << ": "
+                      << load_error << "\n";
+            return ExitStatus::InvalidArgument;
+        }
+        apply_render_job_to_render_config(loaded, config);
+    }
+
     for (size_t i = 1; i < args.size(); ++i) {
         std::string arg = args[i];
         auto argument_entry = subcommand_index.find(arg);
@@ -336,6 +398,16 @@ auto parse_command_line(std::span<char* const> args, RenderConfig& config) -> st
                                   << " (expected smoothstep or linear)\n";
                         return ExitStatus::InvalidArgument;
                     }
+                    break;
+                case 21:
+                    // Already loaded in the pre-scan above.
+                    break;
+                case 22:
+                    if (value.empty()) {
+                        std::cerr << "Config file name must not be empty.\n";
+                        return ExitStatus::InvalidArgument;
+                    }
+                    config.export_config_file = value;
                     break;
                 default:
                     std::cerr << "Unsolved argument: " << arg << "\nPlease report this bug.\n";
