@@ -26,12 +26,22 @@
             <select id="precision">
               <option value="float64">float64</option>
               <option value="float32">float32</option>
+              <option value="double-single">double-single（GPU 模拟）</option>
             </select>
           </label>
+          <label class="row"><span>渲染后端</span>
+            <select id="backend" disabled>
+              <option value="auto">自动（GPU 优先）</option>
+              <option value="webgpu">WebGPU</option>
+              <option value="webgl">WebGL2</option>
+              <option value="cpu">WASM CPU</option>
+            </select>
+          </label>
+          <div id="gpu-support" class="hint">正在检测 WebGPU / WebGL2 支持…</div>
           <label class="row"><span>最大迭代次数</span>
             <input id="maxiter" type="number" min="1" max="100000" step="1" value="2000">
           </label>
-          <div class="hint">WASM 使用 CPU 直接渲染；深层高精度（MPFR/HP）不在浏览器内提供。</div>
+          <div class="hint">float64/float32 由 WASM CPU 直接渲染；double-single 通过 WebGPU/WebGL2 模拟约 48 位坐标精度（深层 MPFR/HP 仍不在浏览器内提供）。</div>
         </section>
 
         <section>

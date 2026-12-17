@@ -1,7 +1,8 @@
 # 浏览器内 WASM 静态页面
 
 `web/` 是 MandelbrotExplorer 的纯静态 Web 页面：浏览器通过 WebAssembly 运行裁剪后的
-`mandelbrot_explorer_core`，在本地完成交互渲染、调色板/动画控制，并可将图片或视频保存到本地。
+`mandelbrot_explorer_core`，并可选使用 WebGPU/WebGL2 运行 double-single（约 48 位坐标精度）
+GPU 渲染；在本地完成交互渲染、调色板/动画控制，并可将图片或视频保存到本地。
 页面不需要后端服务、账号或数据库，可直接部署到 GitHub Pages、Cloudflare Pages 等静态托管。
 
 ![Web 静态页面](images/web-static.png)
@@ -9,11 +10,22 @@
 ## 功能
 
 - **浏览器内交互渲染**：拖动平移、滚轮以光标为中心缩放、双击/`R` 重置、预设视角；
-- **渲染设置**：float64/float32、最大迭代次数、内置/自定义调色板（2–16 个色标、位置、
-  循环周期）、平滑着色、内部色；
+- **渲染设置**：float64/float32（WASM CPU）、double-single（WebGPU/WebGL2 GPU 模拟）、
+  渲染后端选择（自动/WebGPU/WebGL2/WASM CPU）、最大迭代次数、内置/自定义调色板
+  （2–16 个色标、位置、循环周期）、平滑着色、内部色；
+- **double-single GPU 渲染**：
+  - 用两个 float32（hi/lo）模拟约 48 位坐标精度，复用与原生 Vulkan/CUDA double-single
+    路径相同的迭代算法（Dekker/Veltkamp 乘法与 TwoSum 加法）；
+  - **WebGPU** 计算着色器（WGSL）与 **WebGL2** 片元着色器（GLSL ES 3.00）双后端；
+  - 后端“自动”按 WebGPU → WebGL2 顺序尝试；GPU 初始化/渲染失败或显式选择 WASM CPU 时，
+    自动回退到 WASM CPU `float64`，状态栏/提示会显示实际使用的后端与回退原因；
+  - 坐标在 CPU 上按列/行用 double 预计算后拆成 (hi, lo) 上传；调色板/平滑表由 JS 镜像
+    `ColorPalette.cpp` 生成（Node 测试校验哈希与 C++ 逐字节一致）；
+  - WebGL2 通过 1×1 零值纹理作为不透明屏障，避免 ANGLE/D3D11 编译器把 double-single 的
+    误差项代数化简掉；
 - **动画**：`smoothstep`/`linear` 缓动、起止缩放、时长、FPS、播放/停止/时间轴；
 - **保存图片到本地**：PNG（无损）、JPEG/WebP（可调质量），导出分辨率可设置（默认
-  1920×1080，上限 4096 边长 / 16 MP）；
+  1920×1080，上限 4096 边长 / 16 MP）；GPU 导出按 1024×1024 瓦片渲染；
 - **保存视频到本地**：
   - 优先使用 WebCodecs + `webm-muxer` 逐帧编码 WebM（VP9，回退 VP8），支持进度与取消；
   - 浏览器不支持 WebCodecs 时回退 `MediaRecorder`（实时录制 WebM；渲染慢时视频时长会拉长）；
@@ -22,6 +34,20 @@
   先渲染稀疏粗瓦片再补全，交互期间旧 generation 的结果会被丢弃；
 - **纯静态部署**：不依赖 `SharedArrayBuffer`/pthreads，不需要 COOP/COEP 响应头，GitHub Pages
   可直接运行。
+
+## 精度与后端
+
+| 精度 | 后端 | 说明 |
+|---|---|---|
+| `float64` | WASM CPU | 默认；约 53 位有效精度，深层缩放仍受 double 坐标 ULP 限制 |
+| `float32` | WASM CPU | 更快，浅层缩放；坐标量化在深层会明显失真 |
+| `double-single` | WebGPU / WebGL2 | 两个 float32 模拟约 48 位精度，适合中等深度（约 `1e6`–`1e9`，更深处会显示 ULP 警告）；失败时回退 WASM CPU `float64` |
+
+- GPU 后端只实现 `double-single`；`float64`/`float32` 始终使用 WASM CPU，此时后端下拉框禁用。
+- double-single 与 CPU `float64` 在分形边界像素上可能存在少量差异（与原生 GPU double-single
+  测试的容差一致），非边界区域/配色一致。
+- 浏览器端仍**不包含 MPFR/HP 高精度参考轨道、Vulkan/CUDA 或 OpenCV 视频编码**；需要极深缩放
+  （超过约 `1e12`，或 double 坐标极限）时请使用桌面 CLI/GUI 的 HP 构建或后续离线瓦片方案。
 
 ## 本地构建
 
@@ -82,14 +108,18 @@ web/
 ├── index.html
 ├── styles.css
 ├── src/
-│   ├── main.js          # UI、Canvas、瓦片调度、图片/视频导出
+│   ├── main.js          # UI、Canvas、瓦片调度、GPU/CPU 路径选择、图片/视频导出
 │   ├── worker.js        # Web Worker 内的 WASM 上下文与区域渲染
 │   ├── pool.js          # Worker 池、任务队列、过期 generation 丢弃
+│   ├── gpu.js           # WebGPU 计算着色器 + WebGL2 片元着色器 double-single 后端
+│   ├── palette.js       # ColorPalette.cpp 的 JS 镜像（GPU 调色板/平滑表）
 │   └── video.js         # WebCodecs/MediaRecorder 视频编码
 ├── vendor/
 │   ├── webm-muxer.mjs   # vendored webm-muxer v5.1.4（MIT）
 │   └── webm-muxer.LICENSE
-└── tests/wasm_test.mjs  # Node 冒烟测试（不依赖浏览器）
+└── tests/
+    ├── wasm_test.mjs    # Node WASM 冒烟测试（不依赖浏览器）
+    └── palette_test.mjs # Node 调色板/平滑表与 C++ 哈希一致性测试
 ```
 
 WASM 核心只编译：
@@ -105,11 +135,12 @@ WASM 核心只编译：
 
 ## 浏览器支持与限制
 
-- **精度**：仅 CPU direct 的 `float64`/`float32`，不含 MPFR/HP 高精度参考轨道、double-single、
-  Vulkan/CUDA、OpenCV 视频编码。深层缩放受 double/float32 坐标 ULP 限制；页面会在坐标间距
-  低于阈值时显示精度警告。需要极深缩放时请使用桌面 CLI/HP 构建或后续离线瓦片方案。
+- **GPU 支持**：WebGPU 需要较新的浏览器（Chromium/Edge 最成熟，Firefox/Safari 逐步支持）；
+  WebGL2 兼容面更广。页面启动时检测两者支持情况，渲染失败会自动回退 WASM CPU。
+- **精度**：WASM CPU 仅 direct `float64`/`float32`；GPU double-single 约 48 位（约 `1e12` 左右
+  开始出现 ULP 警告）。不含 MPFR/HP、Vulkan/CUDA、OpenCV 视频编码。
 - **图片**：PNG/JPEG/WebP 由浏览器 Canvas 编码；导出时按瓦片重新渲染最终分辨率，不会放大
-  交互预览。
+  交互预览。GPU 导出失败时自动回退 WASM CPU 完成导出。
 - **视频**：
   - 输出格式为 WebM；WebCodecs 路径可逐帧离线渲染，MediaRecorder 路径为实时录制。
   - 不保证所有浏览器都有 MP4 编码器；纯静态页面没有服务端转码，因此默认导出 WebM。
@@ -121,22 +152,27 @@ WASM 核心只编译：
 
 ## 测试
 
-Node 环境可直接验证 WASM 模块（不启动浏览器）：
+Node 环境可直接验证 WASM 模块与 JS 调色板（不启动浏览器）：
 
 ```bash
 node web/tests/wasm_test.mjs build/wasm-emscripten-web/mandelbrot_core.js
+node web/tests/palette_test.mjs
 ```
 
-测试覆盖：上下文创建、视图设置、自定义调色板/内部色、整帧与子区域瓦片一致性、
-`ViewSequence.h` 动画缩放公式一致性。
+`wasm_test.mjs` 覆盖上下文创建、视图设置、自定义调色板/内部色、整帧与子区域瓦片一致性、
+`ViewSequence.h` 动画缩放公式一致性；`palette_test.mjs` 用 C++ 生成的 SHA-256 哈希校验
+内置/自定义调色板与平滑表。
 
 浏览器手动/自动化检查：
 
 1. 打开静态页，确认交互平移/缩放与瓦片渲染正常；
 2. 切换 `classic`/`smooth`/自定义色标与预设；
-3. 设置较小导出分辨率保存 PNG/JPEG/WebP，确认下载文件尺寸正确；
-4. 设置较短时长（如 0.5 秒、8 FPS）保存 WebM，确认可播放（可用 `ffprobe`/`ffmpeg` 验证）；
-5. 检查浏览器控制台无错误。
+3. 精度选 `double-single`，分别选择 WebGPU、WebGL2、自动与 WASM CPU，确认状态栏显示实际后端，
+   并检查深层预设（如 `1e6`、`1e9`）与精度警告；
+4. 设置较小导出分辨率保存 PNG/JPEG/WebP，确认下载文件尺寸正确且 GPU 与 CPU 结果一致/接近；
+5. 设置较短时长（如 0.5 秒、8 FPS）保存 WebM，确认可播放（可用 `ffprobe`/`ffmpeg` 验证），
+   并测试取消导出；
+6. 检查浏览器控制台无错误。
 
 ## 部署
 

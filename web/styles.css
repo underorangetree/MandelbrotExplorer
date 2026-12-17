@@ -126,6 +126,11 @@ select:focus {
   border-color: var(--accent);
 }
 
+select:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 input[type="color"] {
   width: 42px;
   height: 26px;

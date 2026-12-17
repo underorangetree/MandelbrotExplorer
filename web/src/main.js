@@ -1,5 +1,11 @@
 import { RenderPool, defaultWorkerCount } from './pool.js';
 import { createVideoWriter, describeVideoSupport } from './video.js';
+import {
+  createGpuRenderer,
+  gpuBackendLabel,
+  GPU_EXPORT_TILE_SIZE,
+  probeGpuSupport,
+} from './gpu.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -29,6 +35,7 @@ const state = {
   render: {
     maxIterations: 2000,
     precision: 'float64',
+    backend: 'auto',
     palette: 'blackbody',
     smooth: false,
     interiorColor: '#000000',
@@ -64,6 +71,9 @@ let exportAbort = null;
 let playing = false;
 let playTimer = null;
 let playbackFrame = 0;
+const gpuRenderers = new Map();
+const failedGpuBackends = new Map();
+let gpuSupport = null;
 
 function hexToRgb(hex) {
   const match = /^#?([0-9a-f]{6})$/i.exec(String(hex).trim());
@@ -139,29 +149,37 @@ function ulpAt(value, isFloat32 = false) {
   return view.getFloat64(0, false) - magnitude;
 }
 
-function estimateMinStepUlps(width, height, zoom, cx, cy, isFloat32) {
+function estimateMinStepUlps(width, height, zoom, cx, cy, precision) {
   if (!(zoom > 0) || !Number.isFinite(zoom)) return 0;
   const delta = 4 / Math.max(width, height) / zoom;
   const magnitude = Math.max(
     Math.abs(cx) + 2 / zoom,
     Math.abs(cy) + (2 * height) / (width * zoom),
   );
-  const ulp = ulpAt(magnitude, isFloat32);
+  // Double-single carries roughly 48 significant bits (24 + 24), i.e. about
+  // 32 double ULPs at the coordinate magnitude.
+  const ulp = precision === 'float32'
+    ? ulpAt(magnitude, true)
+    : precision === 'double-single'
+      ? ulpAt(magnitude, false) * 32
+      : ulpAt(magnitude, false);
   return ulp > 0 ? delta / ulp : 0;
 }
 
 function updatePrecisionWarning() {
   const warning = $('precision-warning');
-  const float32 = state.render.precision === 'float32';
+  const precision = state.render.precision;
   const ulps = estimateMinStepUlps(
-    canvas.width, canvas.height, state.view.zoom, state.view.cx, state.view.cy, float32);
-  const threshold = float32 ? 2 : 4;
+    canvas.width, canvas.height, state.view.zoom, state.view.cx, state.view.cy, precision);
+  const threshold = precision === 'float32' ? 2 : 4;
   if (ulps > 0 && ulps < threshold) {
     warning.hidden = false;
     const ulpText = ulps < 0.01 ? ulps.toExponential(1) : ulps.toFixed(2);
-    warning.textContent = float32
+    warning.textContent = precision === 'float32'
       ? `当前 float32 坐标间距仅约 ${ulpText} ULP，可能出现块状/量化；请切换到 float64。`
-      : `当前 double 坐标间距仅约 ${ulpText} ULP，深层结果可能失真；浏览器 WASM 不含 MPFR 高精度路径。`;
+      : precision === 'double-single'
+        ? `当前 double-single（约 48 位）坐标间距仅约 ${ulpText} ULP，深层结果可能失真；可切换到 float64 (WASM CPU) 或使用桌面 HP 构建。`
+        : `当前 double 坐标间距仅约 ${ulpText} ULP，深层结果可能失真；浏览器 WASM 不含 MPFR 高精度路径。`;
   } else {
     warning.hidden = true;
   }
@@ -217,19 +235,19 @@ async function getPool() {
   return pool;
 }
 
-function buildTiles(width, height) {
+function buildTiles(width, height, tileSize = TILE_SIZE) {
   const tiles = [];
-  const columns = Math.ceil(width / TILE_SIZE);
-  const rows = Math.ceil(height / TILE_SIZE);
+  const columns = Math.ceil(width / tileSize);
+  const rows = Math.ceil(height / tileSize);
   for (let ty = 0; ty < rows; ty += 1) {
     for (let tx = 0; tx < columns; tx += 1) {
-      const x = tx * TILE_SIZE;
-      const y = ty * TILE_SIZE;
+      const x = tx * tileSize;
+      const y = ty * tileSize;
       tiles.push({
         x,
         y,
-        width: Math.min(TILE_SIZE, width - x),
-        height: Math.min(TILE_SIZE, height - y),
+        width: Math.min(tileSize, width - x),
+        height: Math.min(tileSize, height - y),
         tx,
         ty,
       });
@@ -246,6 +264,154 @@ function orderedTiles(width, height, coarseOnly) {
   return [...coarse, ...rest];
 }
 
+function markGpuFailed(backend, error) {
+  const message = error && error.message ? error.message : String(error);
+  failedGpuBackends.set(backend, message);
+  const rendererPromise = gpuRenderers.get(backend);
+  gpuRenderers.delete(backend);
+  if (rendererPromise) {
+    rendererPromise.then((renderer) => {
+      try { renderer.destroy(); } catch { /* ignore */ }
+    }).catch(() => {});
+  }
+  updateGpuSupportHint();
+}
+
+async function getGpuRenderer(backend) {
+  if (failedGpuBackends.has(backend)) {
+    throw new Error(failedGpuBackends.get(backend));
+  }
+  if (!gpuRenderers.has(backend)) {
+    const promise = createGpuRenderer(backend);
+    gpuRenderers.set(backend, promise);
+    promise.catch(() => {
+      if (gpuRenderers.get(backend) === promise) gpuRenderers.delete(backend);
+    });
+  }
+  return gpuRenderers.get(backend);
+}
+
+function chooseRenderPath() {
+  const precision = state.render.precision;
+  if (precision !== 'double-single') {
+    return { kind: 'cpu', precision, label: `${precision} (WASM CPU)` };
+  }
+  const backend = state.render.backend || 'auto';
+  if (backend === 'cpu') {
+    return {
+      kind: 'cpu',
+      precision: 'float64',
+      label: 'float64 (WASM CPU 回退)',
+      fallbackReason: '已选择 WASM CPU',
+    };
+  }
+  const candidates = backend === 'auto' ? ['webgpu', 'webgl'] : [backend];
+  for (const candidate of candidates) {
+    if (failedGpuBackends.has(candidate)) continue;
+    if (gpuSupport && !gpuSupport[candidate]) continue;
+    return {
+      kind: 'gpu',
+      gpuBackend: candidate,
+      precision: 'double-single',
+      label: `double-single (${gpuBackendLabel(candidate)})`,
+    };
+  }
+  const reasons = [];
+  for (const candidate of candidates) {
+    const label = gpuBackendLabel(candidate);
+    if (failedGpuBackends.has(candidate)) {
+      reasons.push(`${label}: ${failedGpuBackends.get(candidate)}`);
+    } else if (gpuSupport && !gpuSupport[candidate]) {
+      const errorKey = candidate === 'webgpu' ? 'webgpuError' : 'webglError';
+      reasons.push(`${label}: ${gpuSupport[errorKey] || '不可用'}`);
+    }
+  }
+  return {
+    kind: 'cpu',
+    precision: 'float64',
+    label: 'float64 (WASM CPU 回退)',
+    fallbackReason: reasons.join('；') || '没有可用的 GPU 后端',
+  };
+}
+
+function updateGpuSupportHint() {
+  const element = $('gpu-support');
+  if (!element) return;
+  if (state.render.precision !== 'double-single') {
+    element.textContent = gpuSupport
+      ? `GPU double-single：WebGPU ${gpuSupport.webgpu ? '可用' : '不可用'} · WebGL2 ${gpuSupport.webgl ? '可用' : '不可用'}；当前精度使用 WASM CPU。`
+      : '正在检测 WebGPU / WebGL2 支持…';
+    return;
+  }
+  const path = chooseRenderPath();
+  if (path.kind === 'gpu') {
+    element.textContent = `double-single 将使用 ${gpuBackendLabel(path.gpuBackend)}（约 48 位坐标精度，失败时回退 WASM CPU）。`;
+  } else {
+    element.textContent = `double-single 不可用，回退 WASM CPU float64${path.fallbackReason ? `：${path.fallbackReason}` : ''}`;
+  }
+}
+
+function syncBackendControls() {
+  const select = $('backend');
+  const gpuPrecision = state.render.precision === 'double-single';
+  select.disabled = !gpuPrecision;
+  select.value = state.render.backend;
+  updateGpuSupportHint();
+}
+
+async function renderInteractiveGpu(generation, width, height, config, path) {
+  const renderer = await getGpuRenderer(path.gpuBackend);
+  if (generation !== renderGeneration || exporting) return;
+  setStatus(`正在使用 ${path.label} 渲染…`);
+  const pixels = await renderer.renderFrame({
+    width,
+    height,
+    zoom: config.zoom,
+    cx: config.cx,
+    cy: config.cy,
+    maxIterations: config.maxIterations,
+    color: config.color,
+    colorKey: config.colorKey,
+    tile: { x: 0, y: 0, width, height },
+    shouldSkip: () => generation !== renderGeneration || exporting,
+  });
+  if (!pixels || generation !== renderGeneration || exporting) return;
+  ctx2d.putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0);
+  setLoading(false);
+  setProgress(1);
+  setStatus(`渲染完成 · ${width}×${height} · ${path.label}`);
+}
+
+async function renderInteractiveCpu(generation, width, height, tiles, config, path) {
+  setStatus(`正在渲染 ${tiles.length} 个瓦片…`);
+  let completed = 0;
+  const activePool = await getPool();
+  if (generation !== renderGeneration || exporting) return;
+  await Promise.all(tiles.map(async (tile) => {
+    if (generation !== renderGeneration || exporting) return;
+    let result = null;
+    try {
+      result = await activePool.renderTile(tile, config, undefined, generation);
+    } catch (error) {
+      if (generation !== renderGeneration || exporting) return;
+      throw error;
+    }
+    if (!result || generation !== renderGeneration || exporting) return;
+    const image = new ImageData(new Uint8ClampedArray(result.pixels), result.width, result.height);
+    ctx2d.putImageData(image, tile.x, tile.y);
+    completed += 1;
+    if (generation === renderGeneration && !exporting) {
+      setProgress(completed / tiles.length);
+      setStatus(`正在渲染 ${completed}/${tiles.length} 个瓦片…`);
+    }
+  }));
+  if (generation === renderGeneration && !exporting) {
+    setLoading(false);
+    setProgress(1);
+    setStatus(`渲染完成 · ${width}×${height} · ${path.label}`);
+  }
+}
+
 async function scheduleRender({ coarseOnly = false } = {}) {
   if (exporting) return;
   const generation = ++renderGeneration;
@@ -254,35 +420,25 @@ async function scheduleRender({ coarseOnly = false } = {}) {
   const height = canvas.height;
   if (width <= 0 || height <= 0) return;
   const tiles = orderedTiles(width, height, coarseOnly);
-  const config = makeRenderConfig(width, height);
+  const baseConfig = makeRenderConfig(width, height);
   setLoading(true);
-  setStatus(`正在渲染 ${tiles.length} 个瓦片…`);
-  let completed = 0;
   try {
-    const activePool = await getPool();
-    if (generation !== renderGeneration) return;
-    await Promise.all(tiles.map(async (tile) => {
+    for (;;) {
       if (generation !== renderGeneration || exporting) return;
-      let result = null;
-      try {
-        result = await activePool.renderTile(tile, config, undefined, generation);
-      } catch (error) {
-        if (generation !== renderGeneration || exporting) return;
-        throw error;
+      const path = chooseRenderPath();
+      if (path.kind === 'gpu') {
+        try {
+          await renderInteractiveGpu(generation, width, height, baseConfig, path);
+          return;
+        } catch (error) {
+          if (generation !== renderGeneration || exporting) return;
+          markGpuFailed(path.gpuBackend, error);
+          continue;
+        }
       }
-      if (!result || generation !== renderGeneration || exporting) return;
-      const image = new ImageData(new Uint8ClampedArray(result.pixels), result.width, result.height);
-      ctx2d.putImageData(image, tile.x, tile.y);
-      completed += 1;
-      if (generation === renderGeneration && !exporting) {
-        setProgress(completed / tiles.length);
-        setStatus(`正在渲染 ${completed}/${tiles.length} 个瓦片…`);
-      }
-    }));
-    if (generation === renderGeneration && !exporting) {
-      setLoading(false);
-      setProgress(1);
-      setStatus(`渲染完成 · ${width}×${height} · ${state.render.precision}`);
+      const config = { ...baseConfig, precision: path.precision };
+      await renderInteractiveCpu(generation, width, height, tiles, config, path);
+      return;
     }
   } catch (error) {
     if (generation === renderGeneration && !exporting) {
@@ -464,7 +620,15 @@ function downloadBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
-async function renderFullFrame(activePool, width, height, view, config, onProgress, abort) {
+function copyTileRgba(pixels, frameWidth, tile, source, sourceWidth, sourceHeight) {
+  const rowBytes = sourceWidth * 4;
+  for (let row = 0; row < sourceHeight; row += 1) {
+    const destination = ((tile.y + row) * frameWidth + tile.x) * 4;
+    pixels.set(source.subarray(row * rowBytes, (row + 1) * rowBytes), destination);
+  }
+}
+
+async function renderCpuFullFrame(activePool, width, height, view, config, onProgress, abort) {
   const tiles = buildTiles(width, height);
   const pixels = new Uint8ClampedArray(width * height * 4);
   let completed = 0;
@@ -483,11 +647,7 @@ async function renderFullFrame(activePool, width, height, view, config, onProgre
       if (abort.cancelled) return;
       if (!result) throw new Error('cancelled');
       const source = new Uint8ClampedArray(result.pixels);
-      const rowBytes = tile.width * 4;
-      for (let row = 0; row < tile.height; row += 1) {
-        const destination = ((tile.y + row) * width + tile.x) * 4;
-        pixels.set(source.subarray(row * rowBytes, (row + 1) * rowBytes), destination);
-      }
+      copyTileRgba(pixels, width, tile, source, tile.width, tile.height);
       completed += 1;
       if (onProgress) onProgress(completed / tiles.length);
     }));
@@ -497,6 +657,93 @@ async function renderFullFrame(activePool, width, height, view, config, onProgre
     if (abort.cancelled) throw new Error('cancelled');
     throw error;
   }
+}
+
+async function renderGpuFullFrame(renderer, width, height, view, config, onProgress, abort) {
+  const tiles = buildTiles(width, height, GPU_EXPORT_TILE_SIZE);
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  let completed = 0;
+  for (const tile of tiles) {
+    if (abort.cancelled) throw new Error('cancelled');
+    const result = await renderer.renderFrame({
+      width,
+      height,
+      zoom: view.zoom,
+      cx: view.cx,
+      cy: view.cy,
+      maxIterations: config.maxIterations,
+      color: config.color,
+      colorKey: config.colorKey,
+      tile: { x: tile.x, y: tile.y, width: tile.width, height: tile.height },
+      shouldSkip: () => abort.cancelled,
+    });
+    if (abort.cancelled) throw new Error('cancelled');
+    if (!result) throw new Error('cancelled');
+    copyTileRgba(pixels, width, tile, result, tile.width, tile.height);
+    completed += 1;
+    if (onProgress) onProgress(completed / tiles.length);
+  }
+  return pixels;
+}
+
+function createExportSession(width, height, renderConfig, abort) {
+  let path = chooseRenderPath();
+  let gpuRenderer = null;
+  let cpuPool = null;
+
+  const ensureCpuPool = async () => {
+    if (!cpuPool) {
+      const instance = new RenderPool(defaultWorkerCount());
+      abort.pool = instance;
+      try {
+        await instance.init();
+      } catch (error) {
+        try { instance.terminate(); } catch { /* ignore */ }
+        abort.pool = null;
+        throw error;
+      }
+      cpuPool = instance;
+    }
+    return cpuPool;
+  };
+
+  const renderFrame = async (view, onProgress) => {
+    for (;;) {
+      if (abort.cancelled) throw new Error('cancelled');
+      if (path.kind === 'gpu') {
+        try {
+          if (!gpuRenderer) {
+            gpuRenderer = await getGpuRenderer(path.gpuBackend);
+            if (abort.cancelled) throw new Error('cancelled');
+          }
+          return await renderGpuFullFrame(
+            gpuRenderer, width, height, view, renderConfig, onProgress, abort);
+        } catch (error) {
+          if (abort.cancelled) throw new Error('cancelled');
+          markGpuFailed(path.gpuBackend, error);
+          path = chooseRenderPath();
+          gpuRenderer = null;
+          continue;
+        }
+      }
+      const activePool = await ensureCpuPool();
+      if (abort.cancelled) throw new Error('cancelled');
+      const config = { ...renderConfig, precision: path.precision };
+      return await renderCpuFullFrame(
+        activePool, width, height, view, config, onProgress, abort);
+    }
+  };
+
+  return {
+    activePath: () => path,
+    renderFrame,
+    terminate() {
+      if (cpuPool) {
+        try { cpuPool.terminate(); } catch { /* ignore */ }
+        cpuPool = null;
+      }
+    },
+  };
 }
 
 function readExportDimensions() {
@@ -531,15 +778,10 @@ async function exportImage() {
   setExporting(true);
   setProgress(0);
   setStatus('正在渲染图片…');
-  // Export uses its own worker pool so interactive rendering cannot steal CPU.
-  const poolInstance = new RenderPool(defaultWorkerCount());
-  abort.pool = poolInstance;
+  const session = createExportSession(width, height, renderConfig, abort);
   try {
-    await poolInstance.init();
-    if (poolInstance.lastInitError) throw new Error(poolInstance.lastInitError);
-    const pixels = await renderFullFrame(
-      poolInstance, width, height, viewSnapshot, renderConfig,
-      (fraction) => setProgress(fraction), abort);
+    const pixels = await session.renderFrame(
+      viewSnapshot, (fraction) => setProgress(fraction));
     if (abort.cancelled) throw new Error('cancelled');
     const outputCanvas = document.createElement('canvas');
     outputCanvas.width = width;
@@ -559,7 +801,7 @@ async function exportImage() {
     const filename = `mandelbrot-${width}x${height}.${extension}`;
     downloadBlob(blob, filename);
     setProgress(1);
-    setStatus(`已保存 ${filename}（${formatBytes(blob.size)}）`, 'success');
+    setStatus(`已保存 ${filename}（${formatBytes(blob.size)}，${session.activePath().label}）`, 'success');
   } catch (error) {
     if (abort.cancelled) {
       setStatus('图片导出已取消');
@@ -567,7 +809,7 @@ async function exportImage() {
       setStatus(`图片导出失败：${error.message || error}`, 'error');
     }
   } finally {
-    try { poolInstance.terminate(); } catch { /* ignore */ }
+    session.terminate();
     exportAbort = null;
     setExporting(false);
   }
@@ -601,15 +843,12 @@ async function exportVideo() {
   setExporting(true);
   setProgress(0);
   setStatus('正在准备视频编码器…');
-  const poolInstance = new RenderPool(defaultWorkerCount());
-  abort.pool = poolInstance;
+  const session = createExportSession(width, height, renderConfig, abort);
   const outputCanvas = document.createElement('canvas');
   outputCanvas.width = width;
   outputCanvas.height = height;
   const outputCtx = outputCanvas.getContext('2d', { alpha: false });
   try {
-    await poolInstance.init();
-    if (poolInstance.lastInitError) throw new Error(poolInstance.lastInitError);
     let modeText = '';
     const writer = await createVideoWriter({
       canvas: outputCanvas,
@@ -628,10 +867,9 @@ async function exportVideo() {
       const zoom = animationZoom(frame, frameCount, animationSnapshot);
       const view = { zoom, cx: viewSnapshot.cx, cy: viewSnapshot.cy };
       setStatus(`正在渲染视频 ${frame + 1}/${totalFrames} 帧…`);
-      const pixels = await renderFullFrame(
-        poolInstance, width, height, view, renderConfig,
+      const pixels = await session.renderFrame(
+        view,
         (tileFraction) => setProgress((frame + tileFraction) / totalFrames),
-        abort,
       );
       if (abort.cancelled) throw new Error('cancelled');
       outputCtx.putImageData(new ImageData(pixels, width, height), 0, 0);
@@ -645,7 +883,10 @@ async function exportVideo() {
     const filename = `mandelbrot-${width}x${height}-${totalFrames}f.webm`;
     downloadBlob(blob, filename);
     setProgress(1);
-    setStatus(`已保存 ${filename}（${formatBytes(blob.size)}，${modeText}）`, 'success');
+    setStatus(
+      `已保存 ${filename}（${formatBytes(blob.size)}，${session.activePath().label}，${modeText}）`,
+      'success',
+    );
   } catch (error) {
     if (abort.cancelled) {
       setStatus('视频导出已取消');
@@ -656,7 +897,7 @@ async function exportVideo() {
     if (abort.writer) {
       try { abort.writer.abort(); } catch { /* ignore */ }
     }
-    try { poolInstance.terminate(); } catch { /* ignore */ }
+    session.terminate();
     exportAbort = null;
     setExporting(false);
   }
@@ -665,7 +906,13 @@ async function exportVideo() {
 function bindEvents() {
   $('precision').addEventListener('change', (event) => {
     state.render.precision = event.target.value;
+    syncBackendControls();
     updatePrecisionWarning();
+    requestFullRender(0);
+  });
+  $('backend').addEventListener('change', (event) => {
+    state.render.backend = event.target.value;
+    updateGpuSupportHint();
     requestFullRender(0);
   });
   $('maxiter').addEventListener('change', (event) => {
@@ -917,10 +1164,12 @@ function init() {
   $('interior-color').value = state.render.interiorColor;
   $('palette').value = state.render.palette;
   $('precision').value = state.render.precision;
+  $('backend').value = state.render.backend;
   $('easing').value = state.animation.easing;
   $('video-support').textContent = describeVideoSupport();
   renderStops();
   syncPaletteVisibility();
+  syncBackendControls();
   syncViewInputs();
   updateTimeline();
   bindEvents();
@@ -930,6 +1179,22 @@ function init() {
   } else {
     window.addEventListener('resize', resizeCanvas);
   }
+  probeGpuSupport()
+    .then((support) => {
+      gpuSupport = support;
+      updateGpuSupportHint();
+      return support;
+    })
+    .catch((error) => {
+      gpuSupport = {
+        webgpu: false,
+        webgl: false,
+        webgpuError: error && error.message ? error.message : String(error),
+        webglError: error && error.message ? error.message : String(error),
+      };
+      updateGpuSupportHint();
+      return gpuSupport;
+    });
   requestFullRender(0);
 }
 

@@ -19,7 +19,7 @@
 - 🧵 多线程渲染 – 线程池配合按行的原子任务窃取，动态均衡各行的负载。
 - 🎨 彩色可视化 – 内置 `blackbody|grayscale|classic` 调色板与自定义渐变调色板（`#RRGGBB` 均匀色标或 `#RRGGBB@position` 显式位置），支持默认关闭的平滑迭代着色（分段线性查表近似，无逐像素 log 套 log）与独立内部色；CLI、预览、统一配置与 C ABI/Python 同步。
 - 🖥️ 可选实时预览窗口 – `-DMANDELBROT_EXPLORER_WITH_GUI=ON` 构建 `MandelbrotExplorer`（GLFW + Dear ImGui/OpenGL3）：CPU 渐进细化、动画播放/暂停/跳转、GPU 实时平移/缩放、侧边栏配色/参数即时调整与单帧/视频导出；默认关闭，不影响核心/C ABI/wheel（使用见 [docs/gui.md](docs/gui.md)，架构见 [docs/preview.md](docs/preview.md)）。
-- 🌐 浏览器内 WASM 静态页面 – `web/` 纯静态站点用 Emscripten 运行裁剪后的核心，支持交互平移/缩放、配色/自定义色标/平滑着色、预设、动画播放，并可把 PNG/JPEG/WebP 图片或 WebM 视频保存到本地；无需后端，支持 GitHub Pages（见 [docs/web.md](docs/web.md)）。
+- 🌐 浏览器内 WASM 静态页面 – `web/` 纯静态站点用 Emscripten 运行裁剪后的核心，支持交互平移/缩放、配色/自定义色标/平滑着色、预设、动画播放，并可把 PNG/JPEG/WebP 图片或 WebM 视频保存到本地；可选 WebGPU/WebGL2 double-single（约 48 位坐标精度）GPU 渲染，失败自动回退 WASM CPU；无需后端，支持 GitHub Pages（见 [docs/web.md](docs/web.md)）。
 - 🎥 视频导出 – 生成 MP4 视频，支持平滑缩放动画。
 
 ## 下载与安装
@@ -243,6 +243,8 @@ cmake --build --preset linux-gcc-gui-release --target MandelbrotExplorer
 Web Worker 持有单线程实例并按瓦片渲染；支持拖动平移、滚轮缩放、调色板/自定义色标/平滑着色/
 内部色、预设、动画播放，以及**把图片（PNG/JPEG/WebP）和视频（WebM）保存到本地**。视频优先
 用 WebCodecs + vendored `webm-muxer` 逐帧编码 VP9/VP8，不支持时回退 `MediaRecorder`。
+精度可选 `float64`/`float32`（WASM CPU）或 `double-single`（WebGPU 计算着色器 / WebGL2
+片元着色器模拟约 48 位坐标精度），可显式选择后端；GPU 不可用或失败时自动回退 WASM CPU。
 
 ![Web 静态页面](docs/images/web-static.png)
 
@@ -250,12 +252,14 @@ Web Worker 持有单线程实例并按瓦片渲染；支持拖动平移、滚轮
 # 需要已激活的 Emscripten SDK
 bash tools/build_web.sh              # Windows: .\tools\build_web.ps1
 node web/tests/wasm_test.mjs build/wasm-emscripten-web/mandelbrot_core.js
+node web/tests/palette_test.mjs
 python3 -m http.server 8000 --directory web/dist
 ```
 
 输出在 `web/dist/`，可直接部署到 GitHub Pages/Cloudflare Pages；`.github/workflows/web.yml`
-会在 `main` 分支构建、测试并发布 Pages。WASM 版不含 MPFR/HP、GPU 或 OpenCV 视频编码，
-深层缩放受 double/float32 精度限制；完整构建、浏览器支持与限制见 [docs/web.md](docs/web.md)。
+会在 `main` 分支构建、测试并发布 Pages。WASM 版不含 MPFR/HP 或 OpenCV 视频编码，也没有原生
+CUDA/Vulkan 后端；GPU 仅提供 WebGPU/WebGL2 double-single（约 48 位），更深缩放仍受精度限制，
+完整构建、浏览器支持与限制见 [docs/web.md](docs/web.md)。
 
 ## 从源码安装
 
@@ -690,7 +694,7 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 - `src/ConfigFile.{h,cpp}` + `src/PreviewConfig.{h,cpp}` + `src/TomlConfigHelpers.h`（`mandelbrot_explorer_config` 静态库，私有链接 vendored `third_party/tomlplusplus/toml++/toml.hpp`）– CLI/GUI 共用 TOML 配置、校验、原子写入与 `RenderJobConfig` 转换。
 - `src/ProgressiveRenderer.{h,cpp}` + `src/PreviewController.{h,cpp}` + `src/PreviewImageExport.{h,cpp}` + `src/PreviewSelftest.{h,cpp}` – 与 UI 解耦的渐进细化渲染器、交互/动画控制器、配置预设、无 OpenCV 依赖的 PNG/BMP 帧导出和 headless selftest。
 - `src/PreviewApp.cpp` + `src/PreviewVideoExport.{h,cpp}` – 可选 GLFW + Dear ImGui/OpenGL3 预览窗口（`MandelbrotExplorer`），通过 OpenGL 纹理显示工作线程输出的 RGB 帧；视频导出在 `WITH_VIDEO=ON` 时可用（质量/进度/取消/原子替换），图片导出与预设/配置在无视频库时也可用。
-- `wasm/` + `web/` – 可选浏览器内 WASM 静态页面：`wasm/CMakeLists.txt` + `wasm/wasm_api.cpp` 用 Emscripten 编译核心子集，`web/src/` 提供 Worker 池、Canvas 交互、配色/动画控制与图片/WebM 本地导出（`tools/build_web.*` 输出到忽略的 `web/dist/`；见 [docs/web.md](docs/web.md)）。
+- `wasm/` + `web/` – 可选浏览器内 WASM 静态页面：`wasm/CMakeLists.txt` + `wasm/wasm_api.cpp` 用 Emscripten 编译核心子集，`web/src/` 提供 Worker 池、Canvas 交互、配色/动画控制、WebGPU/WebGL2 double-single GPU 后端（`gpu.js` + `palette.js`，失败回退 WASM CPU）与图片/WebM 本地导出（`tools/build_web.*` 输出到忽略的 `web/dist/`；见 [docs/web.md](docs/web.md)）。
 - `MandelbrotKernel.cpp` – 运行时 CPU 探测与内核选择（`__cpuid`/`_xgetbv` 或 `__builtin_cpu_supports`）。
 - `ThreadPool.cpp` / `CommandLine.cpp` – 线程池与命令行解析。
 
