@@ -1,0 +1,20 @@
+mandelbrot-explorer provides CMake targets:
+
+    find_package(MandelbrotExplorer CONFIG REQUIRED)
+    target_link_libraries(main PRIVATE MandelbrotExplorer::mandelbrot_explorer)
+
+With the video feature:
+
+    find_package(MandelbrotExplorer CONFIG REQUIRED)
+    target_link_libraries(main PRIVATE MandelbrotExplorer::mandelbrot_explorer_video)
+
+The default features build only the dependency-free core C ABI library.
+Optional features:
+
+    mandelbrot-explorer[video]  OpenCV video export library and MandelbrotExplorerCLI
+    mandelbrot-explorer[gpu]    Vulkan compute backend
+    mandelbrot-explorer[hp]     MPFR/GMP high-precision deep-zoom support
+    mandelbrot-explorer[gui]    GLFW + Dear ImGui preview window
+
+The port currently targets dynamic-linkage desktop triplets; CUDA is not a
+vcpkg feature and requires a source build with the CUDA Toolkit.

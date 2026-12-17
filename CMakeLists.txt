@@ -9,6 +9,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+include(GNUInstallDirs)
+
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
@@ -328,7 +330,6 @@ set_target_properties(mandelbrot_explorer PROPERTIES
     VERSION ${PROJECT_VERSION}
     SOVERSION ${PROJECT_VERSION_MAJOR})
 
-include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 install(TARGETS mandelbrot_explorer
     EXPORT MandelbrotExplorerTargets

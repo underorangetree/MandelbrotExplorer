@@ -1,0 +1,55 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "mandelbrot-explorer",
+  "version": "0.8.0",
+  "description": "Mandelbrot set explorer with a C ABI and optional OpenCV video export",
+  "homepage": "https://github.com/underorangetree/MandelbrotExplorer",
+  "license": "MIT",
+  "supports": "!uwp & !static & (windows | linux | osx)",
+  "dependencies": [
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    },
+    {
+      "name": "vcpkg-cmake-config",
+      "host": true
+    }
+  ],
+  "features": {
+    "gpu": {
+      "description": "Build the optional Vulkan compute backend",
+      "dependencies": [
+        "vulkan-headers",
+        "vulkan-loader"
+      ]
+    },
+    "gui": {
+      "description": "Build the optional GLFW + Dear ImGui preview window",
+      "dependencies": [
+        "glad",
+        "glfw3",
+        {
+          "name": "imgui",
+          "features": [
+            "glfw-binding",
+            "opengl3-binding"
+          ]
+        }
+      ]
+    },
+    "hp": {
+      "description": "Build optional MPFR/GMP high-precision deep-zoom support",
+      "dependencies": [
+        "boost-multiprecision",
+        "mpfr"
+      ]
+    },
+    "video": {
+      "description": "Build the OpenCV-based video export library and MandelbrotExplorerCLI",
+      "dependencies": [
+        "opencv"
+      ]
+    }
+  }
+}
