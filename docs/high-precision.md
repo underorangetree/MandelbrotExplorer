@@ -1,8 +1,8 @@
 # 高精度中心与参考轨道
 
-本文说明深缩放路径的精度设计、依赖和当前实现。它补充
-[FP32/FP64 精度与深度对照表](precision.md)：对照表回答“double 能到多深”，本文回答
-“超过 double 之后怎么办”。
+本文说明深缩放路径的精度设计、依赖和当前实现；精度/深度快速选择见
+[precision.md](precision.md)，GPU 后端总览见 [gpu.md](gpu.md)，GUI 操作见
+[gui.md](gui.md)。本文回答“超过 `double` 之后怎么办”，precision 文档回答“double 能到多深”。
 
 ## 结论
 

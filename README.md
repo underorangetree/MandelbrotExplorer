@@ -18,7 +18,7 @@
 - 🔬 可选高精度深缩放 – 超过 `double` 坐标分辨率时，用 Boost.Multiprecision `mpfr_float` 计算参考轨道，再以 `double` 偏移量做扰动迭代；长迭代视角自动使用 BLA 跳块和多项式级数近似（SA），x86 用 AVX2、ARM 用 NEON、AVX-512 可显式启用，SA 自动选择 4–8 项系数与最大有效 skip（`-DMANDELBROT_EXPLORER_WITH_HP=ON`；见 [docs/high-precision.md](docs/high-precision.md)）。
 - 🧵 多线程渲染 – 线程池配合按行的原子任务窃取，动态均衡各行的负载。
 - 🎨 彩色可视化 – 内置 `blackbody|grayscale|classic` 调色板与自定义渐变调色板（`#RRGGBB` 均匀色标或 `#RRGGBB@position` 显式位置），支持默认关闭的平滑迭代着色（分段线性查表近似，无逐像素 log 套 log）与独立内部色；CLI、预览、统一配置与 C ABI/Python 同步。
-- 🖥️ 可选实时预览窗口 – `-DMANDELBROT_EXPLORER_WITH_GUI=ON` 构建 `MandelbrotExplorer`（GLFW + Dear ImGui/OpenGL3）：CPU 渐进细化、动画播放/暂停/跳转、GPU 实时平移/缩放、HUD 与即时参数调整；默认关闭，不影响核心/C ABI/wheel（见 [docs/preview.md](docs/preview.md)）。
+- 🖥️ 可选实时预览窗口 – `-DMANDELBROT_EXPLORER_WITH_GUI=ON` 构建 `MandelbrotExplorer`（GLFW + Dear ImGui/OpenGL3）：CPU 渐进细化、动画播放/暂停/跳转、GPU 实时平移/缩放、侧边栏配色/参数即时调整与单帧/视频导出；默认关闭，不影响核心/C ABI/wheel（使用见 [docs/gui.md](docs/gui.md)，架构见 [docs/preview.md](docs/preview.md)）。
 - 🎥 视频导出 – 生成 MP4 视频，支持平滑缩放动画。
 
 ## 下载与安装
@@ -212,23 +212,29 @@ cmake --build --preset linux-gcc-gui-release --target MandelbrotExplorer
 ```
 
 运行 `MandelbrotExplorer`；无窗口冒烟测试：`MandelbrotExplorer --selftest`
-（ctest 名 `preview` / `preview_selftest`）。操作：拖动平移、滚轮以光标为中心缩放、双击/R
-重置、Space 播放/暂停、左右方向键逐帧（长按连续逐帧播放）、H 显示/隐藏侧边栏、F11 切换全屏；左侧面板可即时调整
-后端/精度/调色板/内核/导出分辨率（默认 1920×1080，用于图片和视频）/maxiter/线程/多参考/
-GPU BLA 与动画参数，预览画面贴合完整窗口（侧边栏叠加在左侧，可拖动其右边缘调整宽度，仅支持
-拖动修改；显示/隐藏或调整宽度不改变画面大小），不再在画布左上角叠加 HUD 小字；F11 为无边框
-窗口式全屏（不改变显示模式）。平移使用子像素累积与
-MPFR 高精度中心更新，
-慢速/深缩放拖动不丢失；仅平移时复用缓存帧并只渲染新暴露条带（旧区域不重算，GPU/CPU/HP
-均支持），缩放时用显示变换复用上一帧直到新图到达（缩放差超过 4 倍时弃用旧帧改为占位）；
-动画播放只在渲染线程空闲时请求下一帧草稿，慢渲染也不会停在旧帧；深层缩放在停止交互后自动转 CPU HP
-路径或提示精度受限。预设/书签区域可应用内置著名坐标或保存当前视角；Config file 区域可导出/导入
-与 CLI 共用的渲染配置文件（`MandelbrotExplorer --config <file>` 可在启动时导入）；Frame export 可把
-当前最终帧导出为 PNG/BMP；Video export 区域可填写输出路径、编码器与质量并点击
-**Generate video**，进度条与标题栏显示进度，支持取消；导出使用当前动画参数、所选导出分辨率
-和渲染设置。界面支持中英双语（顶部的 Language / 语言可切自动/English/中文，默认跟随系统）。
-退出时自动保存设置、视图、导出分辨率、侧边栏开关/宽度/语言选择与书签，下次启动恢复。预览默认使用
-`double-single` 与渐进细化；架构、精度策略和 RTX 5060 验收记录见 [docs/preview.md](docs/preview.md)。
+（ctest 名 `preview` / `preview_selftest`）。
+
+![MandelbrotExplorer 预览窗口](docs/images/preview-window.png)
+
+![缩放动画示例](docs/images/preview-zoom.gif)
+
+常用操作：
+
+- 鼠标左键拖动平移；滚轮以光标为中心缩放；双击或 `R` 重置视角。
+- `Space` 播放/暂停动画；左右方向键轻按逐帧、长按按动画 FPS 连续播放，松开后细化。
+- 侧边栏即时调整后端、精度、调色板/自定义色标、平滑着色、内部色、内核、最大迭代次数、线程、
+  多参考 rebasing、强制 GPU BLA、动画参数与导出分辨率；`H` 显示/隐藏侧边栏，拖动侧边栏右边缘
+  调整宽度（仅拖动，不改变画面渲染分辨率）。
+- `F11` 切换无边框窗口式全屏；界面支持自动/English/中文切换与 CJK 字体回退。
+- 平移/拖拽按子像素累积并可复用旧帧条带（`pan reuse` / `cached frame`），缩放期间用显示变换
+  复用旧帧直到新帧到达；播放/拖动慢渲染也不会冻结在旧帧。
+- 支持内置预设/书签、统一 TOML 配置导出/导入、PNG/BMP 单帧导出与带进度/取消的 MP4 等视频导出。
+- 退出时自动保存视图、渲染/动画/导出设置、侧边栏宽度/开关/语言与书签；预览默认
+  `double-single` 与渐进细化。
+
+完整界面区域说明、快捷键、配色/配置/导出流程、状态字符串与常见问题见
+[docs/gui.md](docs/gui.md)；渐进渲染状态机、增量平移/缩放、精度回退策略与手动验收记录见
+[docs/preview.md](docs/preview.md)；精度/深度限制见 [docs/precision.md](docs/precision.md)。
 
 ## 从源码安装
 
@@ -450,6 +456,10 @@ GUI 与 CLI 共用同一套 **TOML** 配置文件（`version = 1`；通过 vendo
 
 ### GPU 后端
 
+> 完整架构、Vulkan/CUDA 精度路径、显存分块、诊断和限制见 [docs/gpu.md](docs/gpu.md)；
+> 精度/深度速查见 [docs/precision.md](docs/precision.md)，深层 HP 扰动/BLA/SA 见
+> [docs/high-precision.md](docs/high-precision.md)。
+
 ```bash
 MandelbrotExplorerCLI --backend gpu --precision float32 -s 1920x1080 --fps 30 --duration 5 -o gpu.mp4
 MandelbrotExplorerCLI --backend cuda --precision float32 -o cuda.mp4
@@ -626,7 +636,8 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
   double；`MB_MULTI_REFERENCE=0` 可关闭辅参考。主参考提前逃逸时标量扰动会先遍历辅参考
   从 `iter=0` 重算，全部失败才回退直接 double。中等深度可使用 GPU double-single 直接路径
   （`--precision double-single`，约 48 位）；深于其精度阈值时预览会转 CPU HP 或提示精度
-  受限。C ABI/Python 仍没有高精度字符串中心 API。细节见
+  受限。C ABI/Python 仍没有高精度字符串中心 API。细节与限制总览见
+  [docs/precision.md](docs/precision.md)、[docs/gpu.md](docs/gpu.md)、
   [docs/high-precision.md](docs/high-precision.md) 与 [docs/preview.md](docs/preview.md)。
 - Vulkan/CUDA 后端当前是 GPU-only + CPU 回退，没有 CPU+GPU 混合调度；对低迭代/浅缩放场景，
   GPU 传输与回读开销可能使其不如 CPU。

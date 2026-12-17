@@ -169,8 +169,10 @@ Before handing off, make sure the build succeeds and `ctest` passes. `cli_small_
 ## Docs
 - `README.md` is user-facing; keep it in sync when CLI behavior changes.
 - `docs/c-api.md` - C ABI tutorial (Chinese, user-facing); keep it in sync with the headers.
-- `docs/precision.md` - FP32/FP64 precision/depth table; regenerate it with `tools/precision_table.py` when the coordinate formula changes.
+- `docs/precision.md` - FP32/FP64 precision/depth table plus the user-facing precision/backend selection guide and overall limitations summary; regenerate the numeric tables with `tools/precision_table.py` when the coordinate formula changes.
+- `docs/gpu.md` - user/developer guide for the optional Vulkan/CUDA backends: build options, auto/FP64 policies, direct/double-single/BLA+SA paths, tiling, fallback/diagnostics, benchmarks and known limitations.
 - `docs/high-precision.md` - high-precision center/reference-orbit/perturbation design, dependencies, limitations, double-single GPU path and 0.8 benchmarks.
+- `docs/gui.md` - user-facing preview window guide (screenshots/GIF in `docs/images/`, controls, interface sections, color/config/export workflows, status strings, troubleshooting); `docs/preview.md` remains the architecture/manual-acceptance reference.
 - `docs/preview.md` - optional preview window build/controls/architecture, progressive rendering and precision fallback policy, manual acceptance notes.
 - `CHANGELOG.md` - user-facing release notes (Keep a Changelog); add entries when releasing.
 - `ROADMAP.md` - the plan to 1.0; update the current-status section and release checklists when a version ships.

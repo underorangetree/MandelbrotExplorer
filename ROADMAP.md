@@ -179,7 +179,7 @@ wheel 与现有 CI 不受影响。
 - [x] 配色系统：调色板选择/自定义（2–16 色标，均匀或 `#RRGGBB@position` 显式位置）、分段线性查表的平滑迭代着色（默认关闭）、内部色；CLI/C ABI/Python/GUI 与 TOML 配置同步
 - [x] 帧间复用：小有理缩放比 `p/q` 且逐位坐标吻合的可复用像素占比达到阈值（默认 3%，按实际验证比例；`MB_FRAME_REUSE_THRESHOLD` 可调）时，CPU direct 路径只渲染非复用像素并复用上一帧，输出逐位一致；CLI/预览视频/C ABI 视频自动接入；GPU/BLA 扰动路径暂不启用
 - [x] 仓库内 vcpkg overlay port（`ports/mandelbrot-explorer/`；默认构建 C ABI 核心库，feature：`video`/`gpu`/`hp`/`gui`，支持 `--overlay-ports` 与官方 registry 提交流程；官方 `microsoft/vcpkg` 提交仍待发布新 tag 后进行）
-- [ ] 文档：GUI 使用说明（含截图/GIF 供 README 使用）、GPU 后端与精度/深度限制说明
+- [x] 文档：GUI 使用说明（`docs/gui.md`，含预览窗口截图与缩放动画 GIF，README 已引用）、GPU 后端与精度/深度限制说明（`docs/gpu.md`、`docs/precision.md` 快速选择/限制总览、`docs/high-precision.md` 交叉链接）
 
 ## 1.0 判定
 

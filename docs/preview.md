@@ -1,5 +1,10 @@
 # 预览窗口（可选 GUI）
 
+> 面向使用者的操作说明、界面区域、导出流程和常见问题见 [预览窗口使用指南](gui.md)；
+> 精度/深度选择见 [precision.md](precision.md)，GPU 后端见 [gpu.md](gpu.md)。
+
+![MandelbrotExplorer 预览窗口](images/preview-window.png)
+
 `MandelbrotExplorer` 是 v0.8 的可选实时预览窗口（命令行程序为
 `MandelbrotExplorerCLI`）：在 GLFW + Dear ImGui（OpenGL3 后端）
 窗口中复用核心渲染框架、SIMD 内核与可选 GPU 后端，提供渐进细化、CPU 动画预览与 GPU 实时
