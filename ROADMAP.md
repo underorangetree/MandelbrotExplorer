@@ -4,15 +4,16 @@
 GPU 加速（CPU 预览、GPU 实时渲染）**。GUI 与 GPU 都是可选组件：核心库保持零依赖，headless、Python
 wheel 与现有 CI 不受影响。
 
-## 当前状态（2026-12-16，0.8.0 准备中）
+## 当前状态（2026-12-17，0.8.0 已发布）
 
+- `v0.8.0` 已发布：GitHub Release + PyPI（`mandelbrot-explorer` 0.8.0，Trusted Publishing）；
+  包含 Linux/Windows/macOS wheel、三平台 GPU 应用包、Windows NSIS 安装器与 `SHA256SUMS-*.txt`。
 - `v0.7.0` 已发布：GitHub Release + PyPI（`mandelbrot-explorer` 0.7.0，Trusted Publishing）。
   Release 附带三平台 GPU 应用包（Windows/Linux 带 Vulkan，macOS 经 MoltenVK）与三平台 wheel；
   CLI、C ABI 共享库、视频 API、Python 绑定、CMake 包与 CPack 均已就绪。
 - 里程碑 A（GPU 后端）已完成，细节见下节；0.7 的 wheel 带 Vulkan（Linux/Windows，macOS wheel
   仍为 CPU-only），release 应用包带 Vulkan（macOS 经 MoltenVK）。
-- 里程碑 B（0.8）与里程碑 C（GUI，已并入 0.8，不再单独发 0.9）功能已在 main 落地，
-  源码版本已升到 `0.8.0`（待推送后远程验证 GitHub CI，尚未打 v0.8.0 tag/发布）：高精度中心、
+- 里程碑 B（0.8）与里程碑 C（GUI，已并入 0.8，不再单独发 0.9）功能已随 `v0.8.0` 发布：高精度中心、
   `mpfr_float` 完整中心参考轨道（高精度偏移突破 1e30）、AVX2/标量扰动、BLA 跳块、glitch
   检测、CPU+GPU 多参考 rebasing、独立多项式 SA（AVX2/AVX-512/NEON 与 Vulkan/CUDA GPU）、
   GPU BLA/SA 自动策略、提前逃逸辅参考回退、Vulkan/CUDA double-single GPU 直接路径、共享
@@ -135,8 +136,8 @@ wheel 与现有 CI 不受影响。
       桌面快捷方式、可选 C ABI 开发文件、HKCU 卸载项、`/S` 静默安装/卸载；Windows workflow 打包
       并上传 `-setup.exe`（与 zip/tar.gz 同一 SHA256SUMS），`tools/smoke_test_windows_installer.ps1`
       静默安装/冒烟/卸载验证。当前未签名，下载后仍可能触发 SmartScreen
-- [ ] 测试：CI 编译 GUI + headless 冒烟（三平台 workflow 已补齐，待推送后在 GitHub 验证；
-      本地 `preview_selftest`/`preview_tests` 已覆盖），人工验收清单
+- [x] 测试：CI 编译 GUI + headless 冒烟（三平台 workflow 已在 GitHub 验证，`v0.8.0` 全绿；
+      本地 `preview_selftest`/`preview_tests` 亦覆盖），人工验收清单
 - [x] 中英双语界面：界面/渲染/预设书签/动画/图片与视频导出/叠加显示、侧边栏状态与常见状态/错误提示
       均可切换英文/中文；默认自动跟随系统语言，选择随配置持久化；自动加载系统 CJK 字体
 
@@ -166,10 +167,10 @@ wheel 与现有 CI 不受影响。
 - [x] 渐进细化、CPU 预览与 GPU 实时渲染可取消/切换视角，并在真实 GPU 上完成人工验收
       （RTX 5060 Laptop CUDA：1280×800 窗口 double-single GPU realtime ~120 FPS，
       动画、暂停、拖动平移、滚轮缩放验证；验证记录见 `docs/preview.md`）
-- [ ] GUI 发布工程：CI 编译 GUI + `preview_selftest`，CPack/应用包启用 `WITH_GUI`（Windows 随包
-      `glfw3.dll` 与可选 NSIS `-setup.exe` 安装器并做静默安装/卸载 smoke test），确认 Linux/macOS
-      GUI 依赖可用（workflow 已补齐，待推送后在 GitHub 验证）
-- [ ] 全平台 CI 绿灯后打 `v0.8.0` tag，复用现有 wheel + GPU 应用包 + Release/PyPI 流程
+- [x] GUI 发布工程：CI 编译 GUI + `preview_selftest`，CPack/应用包启用 `WITH_GUI`（Windows 随包
+      `glfw3.dll` 与可选 NSIS `-setup.exe` 安装器并做静默安装/卸载 smoke test），Linux/macOS
+      GUI 依赖与打包/发布 workflow 已在 `v0.8.0` 全绿验证
+- [x] 全平台 CI 绿灯后打 `v0.8.0` tag，wheel + GPU 应用包 + Windows 安装器 + Release/PyPI 已发布
 
 ## 其他 1.0 前可做（加性）
 

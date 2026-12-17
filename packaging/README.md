@@ -60,7 +60,9 @@ release. To dry-run the jobs without publishing, use **Run workflow** on `main`:
 The release is created with `gh release create --generate-notes`; its body is
 not generated from `CHANGELOG.md`. For v0.7.0 the body was replaced with the
 0.7.0 CHANGELOG section. Re-running the workflow re-uploads assets but leaves an
-existing release body untouched.
+existing release body untouched. `v0.8.0` was released with 12 assets (three
+wheels, three platform archives, Windows `-setup.exe` and three checksum files)
+and three wheels published to PyPI.
 
 ## Runtime notes
 
