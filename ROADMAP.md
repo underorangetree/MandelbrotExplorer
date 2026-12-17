@@ -18,7 +18,8 @@
   - 自定义调色板、512 段查表平滑着色与内部色；
   - CPU direct 有理缩放比帧复用（默认 3% 阈值，输出逐位一致）；
   - 仓库内 vcpkg overlay port（`ports/mandelbrot-explorer/`）；
-  - GUI/GPU/精度/深度文档与截图/GIF（`docs/gui.md`、`docs/gpu.md`）。
+  - 浏览器内 WASM 静态页面（`web/` + `wasm/`：交互渲染、配色/动画、保存 PNG/JPEG/WebP 图片与 WebM 视频到本地，纯静态部署）；
+  - GUI/GPU/精度/深度/Web 文档与截图/GIF（`docs/gui.md`、`docs/gpu.md`、`docs/web.md`）。
 - 公开 API 的加性演进机制已具备：`struct_size`、`SOVERSION` 与语义化版本策略。
 
 ## 1.0 前必须完成
@@ -36,7 +37,7 @@
       （本机无该硬件，需额外设备；发布说明中注明验证范围）。
 - 仅维护仓库内 `ports/mandelbrot-explorer/` overlay port，不提交官方 `microsoft/vcpkg` registry。
 - 后续可选优化（1.0 后）：GPU direct / BLA 扰动帧复用、预览实时 CPU 动画帧复用、
-  CPU+GPU 混合调度，以及更多多项式 SA 扩展项。
+  CPU+GPU 混合调度、浏览器端 WebGL/WebGPU 渲染或深层预生成瓦片，以及更多多项式 SA 扩展项。
 
 ## 1.0 判定
 
@@ -47,5 +48,5 @@
 ## 非目标（1.0 前不考虑）
 
 - 自定义分形公式（Mandelbrot 之外）
-- 移动端 / Web 端
+- 移动端 App / 服务端 Web 服务（纯静态 WASM 页面已提供）
 - 代码签名

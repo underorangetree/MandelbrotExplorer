@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="data:,">
+  <title>Mandelbrot Explorer · Web</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <header class="brand">
+        <div>
+          <h1>Mandelbrot Explorer</h1>
+          <p class="subtitle">浏览器内 WASM 交互渲染 · 纯静态页面</p>
+        </div>
+        <button id="toggle-sidebar" class="icon-button" title="隐藏/显示侧边栏">☰</button>
+      </header>
+
+      <div id="sidebar-content">
+        <section>
+          <h2>渲染</h2>
+          <label class="row"><span>精度</span>
+            <select id="precision">
+              <option value="float64">float64</option>
+              <option value="float32">float32</option>
+            </select>
+          </label>
+          <label class="row"><span>最大迭代次数</span>
+            <input id="maxiter" type="number" min="1" max="100000" step="1" value="2000">
+          </label>
+          <div class="hint">WASM 使用 CPU 直接渲染；深层高精度（MPFR/HP）不在浏览器内提供。</div>
+        </section>
+
+        <section>
+          <h2>配色</h2>
+          <label class="row"><span>调色板</span>
+            <select id="palette">
+              <option value="blackbody">blackbody</option>
+              <option value="grayscale">grayscale</option>
+              <option value="classic">classic</option>
+              <option value="custom">custom</option>
+            </select>
+          </label>
+          <label class="checkbox-row">
+            <input id="smooth" type="checkbox">
+            <span>平滑着色（分段线性查表）</span>
+          </label>
+          <label class="row"><span>内部色</span>
+            <input id="interior-color" type="color" value="#000000">
+          </label>
+          <div id="custom-stops" class="custom-stops" hidden>
+            <div class="stops-header">
+              <span>自定义色标</span>
+              <button id="add-stop" type="button" class="small-button">+ 添加</button>
+            </div>
+            <div id="stops-list"></div>
+            <div class="hint">2–16 个色标，位置 0–1 严格递增；可在每一行选择颜色和位置。</div>
+          </div>
+          <label class="row"><span>循环周期</span>
+            <input id="cycle" type="number" min="0" max="1000000" step="1" value="0">
+          </label>
+        </section>
+
+        <section>
+          <h2>视图</h2>
+          <div class="row"><span>缩放</span>
+            <input id="zoom" type="text" value="0.8" spellcheck="false">
+          </div>
+          <div class="row"><span>中心 X</span>
+            <input id="center-x" type="text" value="-0.7436438870371587" spellcheck="false">
+          </div>
+          <div class="row"><span>中心 Y</span>
+            <input id="center-y" type="text" value="0.13182590420531197" spellcheck="false">
+          </div>
+          <div class="button-row">
+            <button id="reset-view" type="button">重置视图 (R)</button>
+            <button id="fit-view" type="button">居中</button>
+          </div>
+          <label class="row"><span>预设</span>
+            <select id="preset">
+              <option value="default">Seahorse Valley</option>
+              <option value="deep">默认中心 1e6</option>
+              <option value="misiurewicz">Misiurewicz 1e9</option>
+              <option value="elephant">Elephant Valley</option>
+            </select>
+          </label>
+          <button id="apply-preset" type="button">应用预设</button>
+          <div id="precision-warning" class="warning" hidden></div>
+        </section>
+
+        <section>
+          <h2>动画</h2>
+          <label class="row"><span>缓动</span>
+            <select id="easing">
+              <option value="smoothstep">smoothstep</option>
+              <option value="linear">linear</option>
+            </select>
+          </label>
+          <label class="row"><span>起始缩放</span>
+            <input id="start-zoom" type="text" value="0.8" spellcheck="false">
+          </label>
+          <label class="row"><span>结束缩放</span>
+            <input id="end-zoom" type="text" value="100000" spellcheck="false">
+          </label>
+          <label class="row"><span>时长（秒）</span>
+            <input id="duration" type="number" min="0.1" max="120" step="0.1" value="4">
+          </label>
+          <label class="row"><span>帧率 FPS</span>
+            <input id="fps" type="number" min="1" max="60" step="1" value="24">
+          </label>
+          <div class="button-row">
+            <button id="play-button" type="button">▶ 播放</button>
+            <button id="stop-button" type="button">■ 停止</button>
+          </div>
+          <input id="timeline" type="range" min="0" max="100" step="1" value="0" aria-label="动画时间轴">
+        </section>
+
+        <section>
+          <h2>导出图片</h2>
+          <div class="row"><span>宽度</span><input id="export-width" type="number" min="16" max="4096" step="1" value="1920"></div>
+          <div class="row"><span>高度</span><input id="export-height" type="number" min="16" max="4096" step="1" value="1080"></div>
+          <label class="row"><span>格式</span>
+            <select id="image-format">
+              <option value="png">PNG</option>
+              <option value="jpeg">JPEG</option>
+              <option value="webp">WebP</option>
+            </select>
+          </label>
+          <label class="row"><span>质量</span>
+            <input id="image-quality" type="range" min="0.5" max="1" step="0.01" value="0.92">
+          </label>
+          <button id="export-image" type="button" class="primary">保存图片到本地</button>
+        </section>
+
+        <section>
+          <h2>导出视频</h2>
+          <div class="hint">使用当前中心、动画区域的缓动/起止缩放/时长/FPS 和导出分辨率。优先 WebCodecs（WebM/VP9），不支持时回退浏览器 MediaRecorder。</div>
+          <label class="row"><span>视频比特率</span>
+            <input id="video-bitrate" type="number" min="500000" max="50000000" step="500000" value="8000000">
+          </label>
+          <button id="export-video" type="button" class="primary">保存视频到本地</button>
+          <div id="video-support" class="hint"></div>
+        </section>
+
+        <section>
+          <h2>导出状态</h2>
+          <div id="status" class="status">正在初始化 WASM 渲染器…</div>
+          <div class="progress-wrap">
+            <div id="progress-bar" class="progress-bar" style="width:0%"></div>
+          </div>
+          <button id="cancel-export" type="button" hidden>取消导出</button>
+        </section>
+
+        <footer class="footer">
+          <a href="https://github.com/underorangetree/MandelbrotExplorer" target="_blank" rel="noreferrer">GitHub 仓库</a>
+          <span> · MIT License</span>
+        </footer>
+      </div>
+    </aside>
+
+    <main id="viewport">
+      <canvas id="canvas" width="800" height="600"></canvas>
+      <div id="viewport-help" class="viewport-help">拖动平移 · 滚轮以光标为中心缩放 · 双击 / R 重置</div>
+      <div id="loading" class="loading" hidden>渲染中…</div>
+    </main>
+  </div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

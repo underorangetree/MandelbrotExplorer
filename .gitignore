@@ -70,6 +70,9 @@ Testing/
 # Generated media and test artifacts
 artifacts/
 
+# Web/WASM build output (built by tools/build_web.*)
+web/dist/
+
 # Python
 __pycache__/
 *.py[cod]
