@@ -34,8 +34,7 @@
 
 - [ ] 在 FP64 较快的 GPU 上补充更多视角/8K 基准，验证 `auto` 与 GPU BLA/SA 自动策略
       （本机无该硬件，需额外设备；发布说明中注明验证范围）。
-- [ ] 将已完成的 `ports/mandelbrot-explorer/` overlay port 提交到官方 `microsoft/vcpkg`
-      registry（需先发布新的版本 tag）。
+- 仅维护仓库内 `ports/mandelbrot-explorer/` overlay port，不提交官方 `microsoft/vcpkg` registry。
 - 后续可选优化（1.0 后）：GPU direct / BLA 扰动帧复用、预览实时 CPU 动画帧复用、
   CPU+GPU 混合调度，以及更多多项式 SA 扩展项。
 
