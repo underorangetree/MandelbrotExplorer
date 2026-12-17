@@ -1521,24 +1521,114 @@ function bindEvents() {
   $('export-video').addEventListener('click', exportVideo);
   $('cancel-export').addEventListener('click', cancelExport);
   $('toggle-sidebar').addEventListener('click', () => {
-    $('sidebar').classList.toggle('collapsed');
+    $('sidebar').classList.add('collapsed');
+  });
+  $('show-sidebar').addEventListener('click', () => {
+    $('sidebar').classList.remove('collapsed');
   });
 
+  const activePointers = new Map();
   let drag = null;
+  let pinch = null;
+  let gestureMoved = false;
+
+  const beginDrag = (pointer) => {
+    pinch = null;
+    drag = {
+      pointerId: pointer.id,
+      lastX: pointer.clientX,
+      lastY: pointer.clientY,
+    };
+    viewport.classList.add('dragging');
+  };
+
+  const beginPinch = () => {
+    const pointers = [...activePointers.values()].slice(0, 2);
+    if (pointers.length < 2) {
+      pinch = null;
+      return;
+    }
+    const [a, b] = pointers;
+    pinch = {
+      distance: Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY),
+      midX: (a.clientX + b.clientX) / 2,
+      midY: (a.clientY + b.clientY) / 2,
+    };
+    drag = null;
+    viewport.classList.remove('dragging');
+  };
+
+  const applyPinchStep = (event) => {
+    if (!pinch) return;
+    const [a, b] = [...activePointers.values()].slice(0, 2);
+    if (!a || !b) return;
+    const distance = Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
+    const midX = (a.clientX + b.clientX) / 2;
+    const midY = (a.clientY + b.clientY) / 2;
+    const previousDistance = pinch.distance;
+    const previousMidX = pinch.midX;
+    const previousMidY = pinch.midY;
+    pinch.distance = distance;
+    pinch.midX = midX;
+    pinch.midY = midY;
+    if (!(distance > 0) || !(previousDistance > 0)) return;
+    const rect = viewport.getBoundingClientRect();
+    const scaleX = canvas.width / Math.max(1, rect.width);
+    const scaleY = canvas.height / Math.max(1, rect.height);
+    const prevPx = (previousMidX - rect.left) * scaleX;
+    const prevPy = (previousMidY - rect.top) * scaleY;
+    const curPx = (midX - rect.left) * scaleX;
+    const curPy = (midY - rect.top) * scaleY;
+    const factor = distance / previousDistance;
+    const currentZoom = state.view.zoom;
+    const nextZoom = Math.max(1e-12, Math.min(1e300, currentZoom * factor));
+    if (nextZoom === currentZoom && curPx === prevPx && curPy === prevPy) return;
+    const size = Math.max(canvas.width, canvas.height);
+    const delta0 = 4 / size / currentZoom;
+    const delta1 = 4 / size / nextZoom;
+    const offsetX =
+      ((prevPx - canvas.width / 2) * delta0) - ((curPx - canvas.width / 2) * delta1);
+    const offsetY =
+      ((prevPy - canvas.height / 2) * delta0) - ((curPy - canvas.height / 2) * delta1);
+    state.view.zoom = nextZoom;
+    shiftViewCenter(offsetX, offsetY);
+    gestureMoved = true;
+    syncViewInputs();
+    scheduleCoarseRender();
+  };
+
   viewport.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
     if ($('sidebar').contains(event.target)) return;
     stopPlayback();
-    viewport.setPointerCapture(event.pointerId);
-    viewport.classList.add('dragging');
-    drag = {
-      pointerId: event.pointerId,
-      lastX: event.clientX,
-      lastY: event.clientY,
-      moved: false,
-    };
+    try {
+      viewport.setPointerCapture(event.pointerId);
+    } catch { /* ignore */ }
+    if (activePointers.size === 0) {
+      gestureMoved = false;
+    }
+    activePointers.set(event.pointerId, {
+      id: event.pointerId,
+      clientX: event.clientX,
+      clientY: event.clientY,
+    });
+    if (activePointers.size === 1) {
+      beginDrag(activePointers.values().next().value);
+    } else if (activePointers.size === 2) {
+      beginPinch();
+    }
   });
+
   viewport.addEventListener('pointermove', (event) => {
+    const pointer = activePointers.get(event.pointerId);
+    if (!pointer) return;
+    pointer.clientX = event.clientX;
+    pointer.clientY = event.clientY;
+    if (activePointers.size >= 2) {
+      if (!pinch) beginPinch();
+      applyPinchStep(event);
+      return;
+    }
     if (!drag || event.pointerId !== drag.pointerId) return;
     const rect = viewport.getBoundingClientRect();
     const scaleX = canvas.width / Math.max(1, rect.width);
@@ -1550,20 +1640,34 @@ function bindEvents() {
       shiftViewCenter(-dx * delta, -dy * delta);
       drag.lastX = event.clientX;
       drag.lastY = event.clientY;
-      drag.moved = true;
+      gestureMoved = true;
       syncViewInputs();
       scheduleCoarseRender();
     }
   });
-  const finishDrag = (event) => {
-    if (!drag || event.pointerId !== drag.pointerId) return;
-    const moved = drag.moved;
-    drag = null;
-    viewport.classList.remove('dragging');
-    if (moved) requestFullRender(80);
+
+  const finishPointer = (event) => {
+    if (!activePointers.has(event.pointerId)) return;
+    activePointers.delete(event.pointerId);
+    try {
+      viewport.releasePointerCapture(event.pointerId);
+    } catch { /* ignore */ }
+    if (activePointers.size === 1) {
+      beginDrag(activePointers.values().next().value);
+    } else if (activePointers.size === 0) {
+      drag = null;
+      pinch = null;
+      viewport.classList.remove('dragging');
+      if (gestureMoved) {
+        gestureMoved = false;
+        requestFullRender(80);
+      }
+    } else {
+      beginPinch();
+    }
   };
-  viewport.addEventListener('pointerup', finishDrag);
-  viewport.addEventListener('pointercancel', finishDrag);
+  viewport.addEventListener('pointerup', finishPointer);
+  viewport.addEventListener('pointercancel', finishPointer);
   viewport.addEventListener('wheel', (event) => {
     event.preventDefault();
     stopPlayback();

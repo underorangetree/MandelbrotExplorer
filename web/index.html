@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <meta name="color-scheme" content="dark">
   <link rel="icon" href="data:,">
   <title>Mandelbrot Explorer · Web</title>
@@ -171,9 +171,11 @@
       </div>
     </aside>
 
+    <button id="show-sidebar" class="sidebar-reopen" type="button" title="显示侧边栏" aria-label="显示侧边栏">☰</button>
+
     <main id="viewport">
       <canvas id="canvas" width="800" height="600"></canvas>
-      <div id="viewport-help" class="viewport-help">拖动平移 · 滚轮以光标为中心缩放 · 双击 / R 重置</div>
+      <div id="viewport-help" class="viewport-help">拖动/双指平移 · 滚轮/双指缩放 · 双击 / R 重置</div>
       <div id="loading" class="loading" hidden>渲染中…</div>
     </main>
   </div>
