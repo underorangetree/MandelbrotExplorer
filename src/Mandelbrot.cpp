@@ -44,6 +44,42 @@ auto padded_width(int value) -> int {
     return (value + 31) & ~31; // pad to a multiple of 32 so the widest (AVX-512) kernel fits
 }
 
+auto same_double_bits(double a, double b) -> bool {
+    return std::memcmp(&a, &b, sizeof(double)) == 0;
+}
+
+auto same_float_bits(float a, float b) -> bool {
+    return std::memcmp(&a, &b, sizeof(float)) == 0;
+}
+
+struct FrameReusePlan {
+    bool attempted = false;
+    bool rational = false;
+    bool threshold_met = false;
+    bool active = false;
+    int numerator = 0;
+    int denominator = 0;
+    std::vector<int> col_source;   // -1 = render; otherwise source column
+    std::vector<int> row_source;   // -1 = render; otherwise source row
+    std::vector<int> render_columns; // columns whose pixels must be rendered
+    std::int64_t total_pixels = 0;
+    std::int64_t reused_pixels = 0;
+    double reuse_fraction = 0.0;
+};
+
+auto row_buffers_overlap(const void* a, std::size_t a_stride,
+                         const void* b, std::size_t b_stride,
+                         int rows, std::size_t row_bytes) -> bool {
+    if (a == nullptr || b == nullptr || rows <= 0) {
+        return false;
+    }
+    const auto a_begin = reinterpret_cast<std::uintptr_t>(a);
+    const auto b_begin = reinterpret_cast<std::uintptr_t>(b);
+    const auto a_end = a_begin + static_cast<std::uintptr_t>(rows - 1) * a_stride + row_bytes;
+    const auto b_end = b_begin + static_cast<std::uintptr_t>(rows - 1) * b_stride + row_bytes;
+    return a_begin < b_end && b_begin < a_end;
+}
+
 } // namespace
 
 Mandelbrot::Mandelbrot(int _width, int _height, int _maxIterations, int _threads):
@@ -81,6 +117,7 @@ void Mandelbrot::set_pixel_order(PixelOrder order) {
     }
     pixel_order_ = order;
     rebuild_color_map();
+    ++render_generation_;
 }
 
 void Mandelbrot::setView(double new_zoom, double new_offset_x, double new_offset_y) {
@@ -494,6 +531,64 @@ auto Mandelbrot::generate_into(uint8_t* buffer, std::size_t stride) -> void {
 }
 
 auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
+    const FrameReuseOptions default_options;
+    generate_frame_impl(targets, nullptr, nullptr, default_options);
+}
+
+auto Mandelbrot::generate_frame_reusing(const FrameTargets& targets,
+                                        const FrameReuseSource& previous,
+                                        FrameReuseStats* stats) -> void {
+    const FrameReuseOptions default_options;
+    generate_frame_impl(targets, &previous, stats, default_options);
+}
+
+auto Mandelbrot::generate_frame_reusing(const FrameTargets& targets,
+                                        const FrameReuseSource& previous,
+                                        FrameReuseStats* stats,
+                                        const FrameReuseOptions& options) -> void {
+    generate_frame_impl(targets, &previous, stats, options);
+}
+
+auto Mandelbrot::generate_into_reusing(uint8_t* buffer, std::size_t stride,
+                                       const uint8_t* previous, std::size_t previous_stride,
+                                       FrameReuseStats* stats) -> void {
+    const FrameReuseOptions default_options;
+    generate_into_reusing(buffer, stride, previous, previous_stride,
+                          stats, default_options);
+}
+
+auto Mandelbrot::generate_into_reusing(uint8_t* buffer, std::size_t stride,
+                                       const uint8_t* previous, std::size_t previous_stride,
+                                       FrameReuseStats* stats,
+                                       const FrameReuseOptions& options) -> void {
+    const FrameReuseSource source{
+        .bgr = previous,
+        .bgr_stride = previous_stride,
+    };
+    generate_frame_impl({.bgr = buffer, .bgr_stride = stride}, &source, stats, options);
+}
+
+auto Mandelbrot::record_last_render(RenderPath path, const FrameTargets& targets) -> void {
+    last_render_.valid = !is_cancelled();
+    last_render_.path = path;
+    last_render_.generation = render_generation_;
+    last_render_.zoom = zoom;
+    last_render_.delta = delta;
+    last_render_.offset_x = offset_x;
+    last_render_.offset_y = offset_y;
+    last_render_.bgr = targets.bgr;
+    last_render_.bgr_stride = targets.bgr_stride;
+    last_render_.iterations = targets.iterations;
+    last_render_.iterations_stride = targets.iterations_stride;
+}
+
+auto Mandelbrot::generate_frame_impl(const FrameTargets& targets,
+                                     const FrameReuseSource* previous,
+                                     FrameReuseStats* stats,
+                                     const FrameReuseOptions& options) -> void {
+    if (stats != nullptr) {
+        *stats = {};
+    }
     if (targets.bgr == nullptr && targets.iterations == nullptr) {
         throw std::invalid_argument("at least one output buffer is required");
     }
@@ -521,12 +616,358 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
             series_approximation_ == nullptr || series_approximation_->radius < c_max;
         if (needs_build &&
             (!auto_series_attempted_ || auto_series_c_max_ != c_max)) {
-            series_approximation_ = mandelbrot::build_auto_series_approximation(
+            auto built = mandelbrot::build_auto_series_approximation(
                 *reference_orbit_, c_max, series_min_terms_, series_max_terms_,
                 series_epsilon_);
+            if (built != series_approximation_) {
+                series_approximation_ = std::move(built);
+                ++render_generation_;
+            }
             auto_series_attempted_ = true;
             auto_series_c_max_ = c_max;
         }
+    }
+
+    FrameReusePlan reuse_plan;
+    const auto publish_reuse_stats = [&]() {
+        if (stats == nullptr) {
+            return;
+        }
+        stats->attempted = reuse_plan.attempted;
+        stats->rational = reuse_plan.rational;
+        stats->threshold_met = reuse_plan.threshold_met;
+        stats->active = reuse_plan.active;
+        stats->ratio_numerator = reuse_plan.numerator;
+        stats->ratio_denominator = reuse_plan.denominator;
+        stats->reused_pixels = reuse_plan.reused_pixels;
+        stats->total_pixels = reuse_plan.total_pixels;
+        stats->reuse_fraction = reuse_plan.reuse_fraction;
+    };
+    const auto build_reuse_plan = [&]() {
+        if (options.enabled == false || previous == nullptr ||
+            last_render_.valid == false ||
+            last_render_.generation != render_generation_ ||
+            last_render_.path != RenderPath::DirectCpu ||
+            use_perturbation ||
+            (backend_ != nullptr && backend_failed_ == false) ||
+            same_double_bits(offset_x, last_render_.offset_x) == false ||
+            same_double_bits(offset_y, last_render_.offset_y) == false) {
+            return;
+        }
+        if (targets.bgr != nullptr) {
+            if (previous->bgr == nullptr || last_render_.bgr != previous->bgr ||
+                last_render_.bgr_stride != previous->bgr_stride ||
+                row_buffers_overlap(targets.bgr, targets.bgr_stride,
+                                    previous->bgr, previous->bgr_stride,
+                                    height, static_cast<std::size_t>(width) * 3)) {
+                return;
+            }
+        }
+        if (targets.iterations != nullptr) {
+            if (previous->iterations == nullptr ||
+                last_render_.iterations != previous->iterations ||
+                last_render_.iterations_stride != previous->iterations_stride ||
+                row_buffers_overlap(targets.iterations, targets.iterations_stride,
+                                    previous->iterations, previous->iterations_stride,
+                                    height, static_cast<std::size_t>(width) * sizeof(std::int32_t))) {
+                return;
+            }
+        }
+        if (last_render_.zoom <= 0.0 || zoom <= 0.0 ||
+            std::isfinite(last_render_.zoom) == false || std::isfinite(zoom) == false) {
+            return;
+        }
+        reuse_plan.attempted = true;
+        const double ratio = zoom / last_render_.zoom;
+        mandelbrot::FrameReuseRatio rational;
+        if (!mandelbrot::find_frame_reuse_ratio(ratio, rational)) {
+            publish_reuse_stats();
+            return;
+        }
+        reuse_plan.rational = true;
+        reuse_plan.numerator = rational.numerator;
+        reuse_plan.denominator = rational.denominator;
+        const int p = rational.numerator;
+        const int q = rational.denominator;
+        const int center_col = requested_width / 2;
+        const int center_row = height / 2;
+        const bool float32 = precision_ == Precision::Float32;
+        reuse_plan.col_source.assign(static_cast<std::size_t>(width), -1);
+        for (int col = 0; col < width; ++col) {
+            bool matched = false;
+            const int offset = col - center_col;
+            if (offset % p == 0) {
+                const long long old_offset =
+                    static_cast<long long>(offset / p) * static_cast<long long>(q);
+                const long long old_col =
+                    static_cast<long long>(center_col) + old_offset;
+                if (old_col >= 0 && old_col < width) {
+                    const double old_coordinate = std::fma(
+                        static_cast<double>(old_col - center_col),
+                        last_render_.delta, last_render_.offset_x);
+                    const bool equal = float32
+                        ? same_float_bits(r_data_f.get()[col],
+                                          static_cast<float>(old_coordinate))
+                        : same_double_bits(r_data.get()[col], old_coordinate);
+                    if (equal) {
+                        reuse_plan.col_source[static_cast<std::size_t>(col)] =
+                            static_cast<int>(old_col);
+                        matched = true;
+                    }
+                }
+            }
+            if (!matched) {
+                reuse_plan.render_columns.push_back(col);
+            }
+        }
+        reuse_plan.row_source.assign(static_cast<std::size_t>(height), -1);
+        for (int row = 0; row < height; ++row) {
+            const int offset = row - center_row;
+            if (offset % p != 0) {
+                continue;
+            }
+            const long long old_offset =
+                static_cast<long long>(offset / p) * static_cast<long long>(q);
+            const long long old_row = static_cast<long long>(center_row) + old_offset;
+            if (old_row < 0 || old_row >= height) {
+                continue;
+            }
+            const double old_coordinate = std::fma(
+                static_cast<double>(old_row - center_row),
+                last_render_.delta, last_render_.offset_y);
+            const bool equal = float32
+                ? same_float_bits(i_data_f.get()[row], static_cast<float>(old_coordinate))
+                : same_double_bits(i_data.get()[row], old_coordinate);
+            if (equal) {
+                reuse_plan.row_source[static_cast<std::size_t>(row)] =
+                    static_cast<int>(old_row);
+            }
+        }
+        std::int64_t matched_rows = 0;
+        for (const int source : reuse_plan.row_source) {
+            if (source >= 0) {
+                ++matched_rows;
+            }
+        }
+        const std::int64_t matched_columns =
+            static_cast<std::int64_t>(width) -
+            static_cast<std::int64_t>(reuse_plan.render_columns.size());
+        reuse_plan.total_pixels =
+            static_cast<std::int64_t>(width) * static_cast<std::int64_t>(height);
+        reuse_plan.reused_pixels = matched_rows * matched_columns;
+        if (reuse_plan.total_pixels > 0) {
+            reuse_plan.reuse_fraction =
+                static_cast<double>(reuse_plan.reused_pixels) /
+                static_cast<double>(reuse_plan.total_pixels);
+        }
+        reuse_plan.threshold_met =
+            reuse_plan.reused_pixels > 0 &&
+            reuse_plan.reuse_fraction >= options.min_fraction;
+        reuse_plan.active = reuse_plan.threshold_met;
+        publish_reuse_stats();
+    };
+    build_reuse_plan();
+    if (reuse_plan.active) {
+        const std::size_t compact_width = reuse_plan.render_columns.size();
+        const int compact_padded = static_cast<int>((compact_width + 31) & ~std::size_t(31));
+        std::unique_ptr<double, AlignedDelete<double>> compact_r;
+        std::unique_ptr<float, AlignedDelete<float>> compact_r_f;
+        std::vector<int> output_columns;
+        if (compact_width > 0) {
+            output_columns.assign(static_cast<std::size_t>(compact_padded), -1);
+            for (std::size_t index = 0; index < compact_width; ++index) {
+                output_columns[index] =
+                    reuse_plan.render_columns[index];
+            }
+            if (precision_ == Precision::Float32) {
+                compact_r_f.reset(static_cast<float*>(operator new(
+                    static_cast<std::size_t>(compact_padded) * sizeof(float),
+                    std::align_val_t(32))));
+                for (std::size_t index = 0; index < compact_width; ++index) {
+                    compact_r_f.get()[index] =
+                        r_data_f.get()[reuse_plan.render_columns[index]];
+                }
+                for (int index = static_cast<int>(compact_width);
+                     index < compact_padded; ++index) {
+                    compact_r_f.get()[index] = r_data_f.get()[0];
+                }
+            } else {
+                compact_r.reset(static_cast<double*>(operator new(
+                    static_cast<std::size_t>(compact_padded) * sizeof(double),
+                    std::align_val_t(32))));
+                for (std::size_t index = 0; index < compact_width; ++index) {
+                    compact_r.get()[index] =
+                        r_data.get()[reuse_plan.render_columns[index]];
+                }
+                for (int index = static_cast<int>(compact_width);
+                     index < compact_padded; ++index) {
+                    compact_r.get()[index] = r_data.get()[0];
+                }
+            }
+        }
+        bool identity_columns = true;
+        for (int col = 0; col < width; ++col) {
+            if (reuse_plan.col_source[static_cast<std::size_t>(col)] != col) {
+                identity_columns = false;
+                break;
+            }
+        }
+        const auto render_reuse_row = [&](int row_index) {
+            if (is_cancelled()) {
+                return;
+            }
+            const int old_row =
+                reuse_plan.row_source[static_cast<std::size_t>(row_index)];
+            if (old_row < 0) {
+                render_tile(row_index, 0, width);
+                return;
+            }
+            uint8_t* const target_color_row = targets.bgr != nullptr
+                ? targets.bgr + static_cast<std::size_t>(row_index) * targets.bgr_stride
+                : nullptr;
+            uint8_t* const target_iter_row = targets.iterations != nullptr
+                ? reinterpret_cast<uint8_t*>(targets.iterations) +
+                      static_cast<std::size_t>(row_index) * targets.iterations_stride
+                : nullptr;
+            const uint8_t* const old_color_row =
+                target_color_row != nullptr
+                    ? previous->bgr +
+                          static_cast<std::size_t>(old_row) * previous->bgr_stride
+                    : nullptr;
+            const uint8_t* const old_iter_row =
+                target_iter_row != nullptr
+                    ? reinterpret_cast<const uint8_t*>(previous->iterations) +
+                          static_cast<std::size_t>(old_row) *
+                              previous->iterations_stride
+                    : nullptr;
+            if (compact_width == 0) {
+                if (identity_columns) {
+                    if (target_color_row != nullptr) {
+                        std::memcpy(target_color_row, old_color_row,
+                                    static_cast<std::size_t>(width) * 3);
+                    }
+                    if (target_iter_row != nullptr) {
+                        std::memcpy(target_iter_row, old_iter_row,
+                                    static_cast<std::size_t>(width) * sizeof(std::int32_t));
+                    }
+                } else {
+                    for (int col = 0; col < width; ++col) {
+                        const int source_col =
+                            reuse_plan.col_source[static_cast<std::size_t>(col)];
+                        if (source_col < 0) {
+                            continue;
+                        }
+                        if (target_color_row != nullptr) {
+                            const uint8_t* const src =
+                                old_color_row + static_cast<std::size_t>(source_col) * 3;
+                            uint8_t* const dst =
+                                target_color_row + static_cast<std::size_t>(col) * 3;
+                            dst[0] = src[0];
+                            dst[1] = src[1];
+                            dst[2] = src[2];
+                        }
+                        if (target_iter_row != nullptr) {
+                            reinterpret_cast<std::int32_t*>(target_iter_row)[col] =
+                                reinterpret_cast<const std::int32_t*>(old_iter_row)[source_col];
+                        }
+                    }
+                }
+                return;
+            }
+            // Copy the reused pixels from the previous frame first. The kernel
+            // then writes only the non-reused compact columns through
+            // output_columns directly into this same target row.
+            for (int col = 0; col < width; ++col) {
+                const int source_col =
+                    reuse_plan.col_source[static_cast<std::size_t>(col)];
+                if (source_col < 0) {
+                    continue;
+                }
+                if (target_color_row != nullptr) {
+                    const uint8_t* const src =
+                        old_color_row + static_cast<std::size_t>(source_col) * 3;
+                    uint8_t* const dst =
+                        target_color_row + static_cast<std::size_t>(col) * 3;
+                    dst[0] = src[0];
+                    dst[1] = src[1];
+                    dst[2] = src[2];
+                }
+                if (target_iter_row != nullptr) {
+                    reinterpret_cast<std::int32_t*>(target_iter_row)[col] =
+                        reinterpret_cast<const std::int32_t*>(old_iter_row)[source_col];
+                }
+            }
+            std::int32_t* const target_iterations =
+                target_iter_row != nullptr
+                    ? reinterpret_cast<std::int32_t*>(target_iter_row)
+                    : nullptr;
+            if (precision_ == Precision::Float32) {
+                const RowContextF context{
+                    compact_r_f.get(),
+                    i_data_f.get()[row_index],
+                    target_color_row,
+                    0,
+                    compact_padded,
+                    max_iterations,
+                    color_map.data(),
+                    target_iterations,
+                    0,
+                    color_settings_.smooth,
+                    output_columns.data(),
+                };
+                kernel_f32_(context);
+            } else {
+                const RowContext context{
+                    compact_r.get(),
+                    i_data.get()[row_index],
+                    target_color_row,
+                    0,
+                    compact_padded,
+                    max_iterations,
+                    color_map.data(),
+                    target_iterations,
+                    0,
+                    color_settings_.smooth,
+                    output_columns.data(),
+                };
+                kernel_(context);
+            }
+        };
+        if (schedule_ == Schedule::PerRow) {
+            for (int row_index = 0; row_index < height && !is_cancelled(); ++row_index) {
+                thread_pool.enqueue([this, &render_reuse_row, row_index]() {
+                    if (!is_cancelled()) {
+                        render_reuse_row(row_index);
+                    }
+                });
+            }
+            thread_pool.wait_all_idle();
+        } else {
+            std::atomic<int> next_row{0};
+            const int workers = thread_pool.thread_count();
+            for (int worker = 0; worker < workers; ++worker) {
+                thread_pool.enqueue([&]() {
+                    for (;;) {
+                        if (is_cancelled()) {
+                            return;
+                        }
+                        const int row_index =
+                            next_row.fetch_add(1, std::memory_order_relaxed);
+                        if (row_index >= height) {
+                            return;
+                        }
+                        render_reuse_row(row_index);
+                    }
+                });
+            }
+            thread_pool.wait_all_idle();
+        }
+        color_output_ = image.data();
+        color_step_ = static_cast<std::size_t>(width) * 3;
+        iteration_output_ = nullptr;
+        iteration_step_ = 0;
+        record_last_render(RenderPath::DirectCpu, targets);
+        return;
     }
     if (!use_perturbation && backend_ != nullptr && !backend_failed_) {
         const bool single = precision_ == Precision::Float32;
@@ -572,6 +1013,7 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
             color_step_ = static_cast<size_t>(width) * 3;
             iteration_output_ = nullptr;
             iteration_step_ = 0;
+            record_last_render(RenderPath::DirectGpu, targets);
             return;
         }
         backend_failed_ = true;
@@ -641,6 +1083,7 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
             color_step_ = static_cast<size_t>(width) * 3;
             iteration_output_ = nullptr;
             iteration_step_ = 0;
+            record_last_render(RenderPath::PerturbationGpu, targets);
             return;
         }
         perturbation_backend_failed_ = true;
@@ -688,6 +1131,9 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
     color_step_ = static_cast<size_t>(width) * 3;
     iteration_output_ = nullptr;
     iteration_step_ = 0;
+    record_last_render(use_perturbation ? RenderPath::PerturbationCpu
+                                        : RenderPath::DirectCpu,
+                       targets);
 }
 
 auto Mandelbrot::kernel_name() const -> const char* {
@@ -706,6 +1152,7 @@ auto Mandelbrot::set_kernel(const char* name) -> bool {
     kernel_ = selection.function;
     kernel_f32_ = selection.function_f32;
     kernel_name_ = selection.name;
+    ++render_generation_;
     return true;
 }
 
@@ -716,5 +1163,6 @@ auto Mandelbrot::set_perturbation_kernel(const char* name) -> bool {
     }
     perturbation_kernel_ = selection.function;
     perturbation_kernel_name_ = selection.name;
+    ++render_generation_;
     return true;
 }

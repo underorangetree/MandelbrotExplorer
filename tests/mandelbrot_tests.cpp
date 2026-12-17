@@ -1604,6 +1604,245 @@ void test_kernel_rounding_ties() {
     }
 }
 
+// Frame-to-frame reuse: every reused pixel must match a normal fresh render
+// byte for byte (colors and iteration counts) for rational zoom ratios,
+// padding, float32, smooth coloring, both schedules, and fallback cases.
+void test_frame_reuse() {
+    const double cx = mandelbrot::animation_center_x;
+    const double cy = mandelbrot::animation_center_y;
+
+    const auto configure = [](Mandelbrot& mandelbrot, bool float32, bool smooth) {
+        if (float32) {
+            mandelbrot.set_precision(Mandelbrot::Precision::Float32);
+        }
+        if (smooth) {
+            mandelbrot::ColorSettings color = mandelbrot.color_settings();
+            color.palette = "classic";
+            color.smooth = true;
+            mandelbrot.set_color_settings(color);
+        }
+    };
+
+    const auto run_case = [&](int width, int height, int maxit, double z0, double z1,
+                              double center_x, double center_y, bool float32,
+                              bool smooth, bool with_iterations,
+                              Mandelbrot::Schedule schedule,
+                              const Mandelbrot::FrameReuseOptions& options,
+                              bool expect_rational, int expected_p, int expected_q,
+                              bool expect_active) -> Mandelbrot::FrameReuseStats {
+        Mandelbrot subject(width, height, maxit, 2);
+        configure(subject, float32, smooth);
+        subject.set_schedule(schedule);
+        const std::size_t stride = static_cast<std::size_t>(subject.storage_width()) * 3;
+        const std::size_t iter_stride =
+            static_cast<std::size_t>(subject.storage_width()) * sizeof(std::int32_t);
+        const std::size_t color_bytes = static_cast<std::size_t>(height) * stride;
+        const std::size_t iter_count =
+            static_cast<std::size_t>(height) * subject.storage_width();
+        std::vector<uint8_t> first(color_bytes, 0xA5);
+        std::vector<uint8_t> second(color_bytes, 0x5A);
+        std::vector<std::uint8_t> reference_colors(color_bytes, 0xCC);
+        std::vector<std::int32_t> first_iterations;
+        std::vector<std::int32_t> second_iterations;
+        std::vector<std::int32_t> reference_iterations;
+        if (with_iterations) {
+            first_iterations.assign(iter_count, 7);
+            second_iterations.assign(iter_count, 9);
+            reference_iterations.assign(iter_count, 11);
+        }
+
+        subject.setView(z0, center_x, center_y);
+        subject.generate_frame({
+            .bgr = first.data(),
+            .bgr_stride = stride,
+            .iterations = with_iterations ? first_iterations.data() : nullptr,
+            .iterations_stride = with_iterations ? iter_stride : 0,
+        });
+        subject.setView(z1, center_x, center_y);
+        Mandelbrot::FrameReuseStats stats;
+        subject.generate_frame_reusing({
+            .bgr = second.data(),
+            .bgr_stride = stride,
+            .iterations = with_iterations ? second_iterations.data() : nullptr,
+            .iterations_stride = with_iterations ? iter_stride : 0,
+        }, {
+            .bgr = first.data(),
+            .bgr_stride = stride,
+            .iterations = with_iterations ? first_iterations.data() : nullptr,
+            .iterations_stride = with_iterations ? iter_stride : 0,
+        }, &stats, options);
+
+        Mandelbrot reference(width, height, maxit, 2);
+        configure(reference, float32, smooth);
+        reference.setView(z1, center_x, center_y);
+        reference.generate_frame({
+            .bgr = reference_colors.data(),
+            .bgr_stride = stride,
+            .iterations = with_iterations ? reference_iterations.data() : nullptr,
+            .iterations_stride = with_iterations ? iter_stride : 0,
+        });
+
+        CHECK(second == reference_colors);
+        if (with_iterations) {
+            CHECK(second_iterations == reference_iterations);
+        }
+        CHECK(stats.attempted);
+        CHECK(stats.rational == expect_rational);
+        CHECK(stats.active == expect_active);
+        if (expect_rational) {
+            CHECK(stats.ratio_numerator == expected_p);
+            CHECK(stats.ratio_denominator == expected_q);
+            CHECK(stats.total_pixels ==
+                  static_cast<std::int64_t>(subject.storage_width()) * height);
+            CHECK(stats.reused_pixels > 0);
+        } else {
+            CHECK(stats.reused_pixels == 0);
+            CHECK(!stats.threshold_met);
+        }
+        return stats;
+    };
+
+    Mandelbrot::FrameReuseOptions defaults;
+
+    // 2x zoom-in: 25% of pixels are reusable and pass the default threshold.
+    const auto stats2 = run_case(128, 96, 96, 1.0, 2.0, cx, cy, false, false, true,
+                                 Mandelbrot::Schedule::Tiled, defaults, true, 2, 1, true);
+    CHECK(stats2.threshold_met);
+    CHECK(stats2.reuse_fraction > 0.24 && stats2.reuse_fraction < 0.26);
+    CHECK(stats2.reused_pixels > 0);
+
+    // Same pair with PerRow scheduling and without iterations output.
+    run_case(128, 96, 96, 1.0, 2.0, cx, cy, false, false, false,
+             Mandelbrot::Schedule::PerRow, defaults, true, 2, 1, true);
+
+    // Non-power-of-two rational ratios (1.5x and 3x) and zoom-out (1/2, 2/3).
+    run_case(128, 96, 64, 1000.0, 1500.0, cx, cy, false, false, true,
+             Mandelbrot::Schedule::Tiled, defaults, true, 3, 2, true);
+    run_case(128, 96, 64, 1000.0, 3000.0, cx, cy, false, false, true,
+             Mandelbrot::Schedule::Tiled, defaults, true, 3, 1, true);
+    run_case(128, 96, 64, 2.0, 1.0, cx, cy, false, false, true,
+             Mandelbrot::Schedule::Tiled, defaults, true, 1, 2, true);
+    run_case(128, 96, 64, 3.0, 2.0, cx, cy, false, false, true,
+             Mandelbrot::Schedule::Tiled, defaults, true, 2, 3, true);
+
+    // 4x zoom-in is 6.25% reusable and passes the 3% default threshold.
+    run_case(128, 96, 64, 1.0, 4.0, cx, cy, false, false, true,
+             Mandelbrot::Schedule::Tiled, defaults, true, 4, 1, true);
+
+    // 8x zoom-in is only 1.5625% reusable: a rational plan is found but the
+    // default threshold rejects it (normal full render); forcing a zero
+    // threshold enables it and still matches the reference.
+    const auto stats8 = run_case(128, 96, 64, 1.0, 8.0, cx, cy, false, false, true,
+                                  Mandelbrot::Schedule::Tiled, defaults, true, 8, 1,
+                                  false);
+    CHECK(!stats8.threshold_met);
+    CHECK(stats8.reuse_fraction > 0.014 && stats8.reuse_fraction < 0.017);
+    Mandelbrot::FrameReuseOptions forced;
+    forced.min_fraction = 0.0;
+    run_case(128, 96, 64, 1.0, 8.0, cx, cy, false, false, true,
+             Mandelbrot::Schedule::Tiled, forced, true, 8, 1, true);
+
+    // Static view (1x ratio) reuses the complete frame.
+    const auto stats_static = run_case(128, 96, 48, 1.0, 1.0, cx, cy, false, false, true,
+                                       Mandelbrot::Schedule::Tiled, defaults, true, 1, 1,
+                                       true);
+    CHECK(stats_static.reuse_fraction == 1.0);
+    CHECK(stats_static.reused_pixels == stats_static.total_pixels);
+
+    // Irrational ratio: no rational plan, normal render.
+    const auto stats_free = run_case(128, 96, 48, 1.0, 1.4142135623730951, cx, cy,
+                                     false, false, false, Mandelbrot::Schedule::Tiled,
+                                     defaults, false, 0, 0, false);
+    CHECK(stats_free.attempted);
+
+    // Odd requested dimensions with storage padding still match the fresh
+    // render across the padded storage rows.
+    run_case(131, 97, 64, 1.0, 2.0, cx, cy, false, false, true,
+             Mandelbrot::Schedule::Tiled, defaults, true, 2, 1, true);
+
+    // Float32 coordinates and smooth coloring use the same verified mapping.
+    run_case(128, 96, 64, 1.0, 2.0, cx, cy, true, false, true,
+             Mandelbrot::Schedule::Tiled, defaults, true, 2, 1, true);
+    run_case(128, 96, 64, 1.0, 2.0, cx, cy, false, true, true,
+             Mandelbrot::Schedule::Tiled, defaults, true, 2, 1, true);
+
+    // A setting change invalidates reuse even for the same rational ratio.
+    {
+        Mandelbrot mandelbrot(96, 64, 48, 2);
+        const std::size_t stride = static_cast<std::size_t>(mandelbrot.storage_width()) * 3;
+        std::vector<uint8_t> first(static_cast<std::size_t>(64) * stride);
+        std::vector<uint8_t> second(static_cast<std::size_t>(64) * stride);
+        std::vector<uint8_t> reference(static_cast<std::size_t>(64) * stride);
+        mandelbrot.setView(1.0, cx, cy);
+        mandelbrot.generate_into(first.data(), stride);
+        mandelbrot::ColorSettings changed = mandelbrot.color_settings();
+        changed.palette = "grayscale";
+        mandelbrot.set_color_settings(changed);
+        mandelbrot.setView(2.0, cx, cy);
+        Mandelbrot::FrameReuseStats stats;
+        mandelbrot.generate_frame_reusing(
+            {.bgr = second.data(), .bgr_stride = stride},
+            {.bgr = first.data(), .bgr_stride = stride}, &stats);
+        CHECK(!stats.attempted);
+        CHECK(!stats.active);
+        Mandelbrot fresh(96, 64, 48, 2);
+        fresh.set_color_settings(changed);
+        fresh.setView(2.0, cx, cy);
+        fresh.generate_into(reference.data(), stride);
+        CHECK(second == reference);
+    }
+
+    // Center changes and in-place target/source buffers also fall back cleanly.
+    {
+        Mandelbrot mandelbrot(96, 64, 48, 2);
+        const std::size_t stride = static_cast<std::size_t>(mandelbrot.storage_width()) * 3;
+        std::vector<uint8_t> first(static_cast<std::size_t>(64) * stride);
+        std::vector<uint8_t> second(static_cast<std::size_t>(64) * stride);
+        std::vector<uint8_t> reference(static_cast<std::size_t>(64) * stride);
+        mandelbrot.setView(1.0, cx, cy);
+        mandelbrot.generate_into(first.data(), stride);
+        mandelbrot.setView(2.0, cx + 0.2, cy);
+        Mandelbrot::FrameReuseStats stats;
+        mandelbrot.generate_frame_reusing(
+            {.bgr = second.data(), .bgr_stride = stride},
+            {.bgr = first.data(), .bgr_stride = stride}, &stats);
+        CHECK(!stats.attempted);
+        CHECK(!stats.active);
+        Mandelbrot fresh(96, 64, 48, 2);
+        fresh.setView(2.0, cx + 0.2, cy);
+        fresh.generate_into(reference.data(), stride);
+        CHECK(second == reference);
+
+        // Same buffer as both source and destination: reuse must be skipped
+        // and the full render must overwrite it correctly.
+        mandelbrot.setView(1.0, cx, cy);
+        mandelbrot.generate_into(second.data(), stride);
+        mandelbrot.setView(2.0, cx, cy);
+        mandelbrot.generate_frame_reusing(
+            {.bgr = second.data(), .bgr_stride = stride},
+            {.bgr = second.data(), .bgr_stride = stride}, &stats);
+        CHECK(!stats.attempted);
+        CHECK(!stats.active);
+        Mandelbrot fresh2(96, 64, 48, 2);
+        fresh2.setView(2.0, cx, cy);
+        fresh2.generate_into(reference.data(), stride);
+        CHECK(second == reference);
+
+        // generate_into_reusing() convenience wrapper works for 2x.
+        std::vector<uint8_t> before(static_cast<std::size_t>(64) * stride);
+        std::vector<uint8_t> after(static_cast<std::size_t>(64) * stride);
+        mandelbrot.setView(1.0, cx, cy);
+        mandelbrot.generate_into(before.data(), stride);
+        mandelbrot.setView(2.0, cx, cy);
+        Mandelbrot::FrameReuseStats wrapper_stats;
+        mandelbrot.generate_into_reusing(after.data(), stride, before.data(), stride,
+                                         &wrapper_stats);
+        CHECK(wrapper_stats.active);
+        CHECK(wrapper_stats.ratio_numerator == 2 && wrapper_stats.ratio_denominator == 1);
+        CHECK(after == reference);
+    }
+}
+
 void test_mandelbrot_constructor_validation() {
     bool threw = false;
     try {
@@ -1704,6 +1943,7 @@ auto main() -> int {
     test_palettes_and_cpu_double_single();
     test_video_codec_mapping();
     test_generate_frame_validation();
+    test_frame_reuse();
     test_cancellation();
     test_kernel_rounding_ties();
     test_mandelbrot_constructor_validation();

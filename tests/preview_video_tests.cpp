@@ -38,7 +38,8 @@ auto main() -> int {
     settings.precision = "float64";
     settings.color.palette = "classic";
     settings.animation.start_zoom = 1.0;
-    settings.animation.end_zoom = 2.0;
+    settings.animation.end_zoom = 8.0;
+    settings.animation.easing = mandelbrot::ZoomEasing::Linear;
 
     const std::string path = "preview_video_export_test.mp4";
     std::remove(path.c_str());

@@ -382,6 +382,29 @@ python tools/maxiter_summary.py \
 因此最后一帧精确到达 `--end-zoom`；`--start-zoom` 与 `--end-zoom` 相等即静态视角，
 `--end-zoom` 小于起始值则是缩小动画。曲线与默认值定义在 `src/ViewSequence.h`。
 
+### 帧间复用（CPU direct）
+
+相邻帧中心、分辨率、配色和精度一致时，若缩放比 `zoom_new / zoom_old = p/q`（约分后的正整数），
+新帧中相对中心的像素偏移是 `p` 的整数倍时，会对应上一帧的整数像素偏移
+`old_offset = new_offset × q / p`。实现会先把这些候选坐标与上一帧坐标逐位比较，只复用完全相同
+的像素；其余像素仍按原内核计算，因此输出与完整渲染逐位一致。
+
+- 理论可复用比例约为 `1 / max(p, q)²`：`2x` / `1/2` 约 25%，`1.5x` / `2/3` / `3x` 约 11.1%，
+  `4x` / `1/4` 约 6.25%，`5x` 约 4%，`8x` 约 1.56%。浮点坐标舍入可能让部分候选坐标不相等，
+  实际比例以逐位验证结果为准（较低时自动跳过）。
+- 默认最低可复用像素占比为 **3%**（按实际逐位验证后的像素数计算）：CPU direct 基准的盈亏平衡约
+  在 2–4%（有实际迭代工作量时）：`4x`（6.25%）、`5x`（4%）以及浅层 `1.5x`/`3x` 的部分匹配
+  （约 4–5%）通常有收益，`6x`（2.78%）接近持平，`8x`（1.56%）在轻量帧上略慢，因此默认关闭
+  更低比例；可用 `MB_FRAME_REUSE_THRESHOLD=<0..1>` 调整，`MB_FRAME_REUSE=off` 关闭整个特性。
+- CLI、预览视频导出与 C ABI `mb_write_video` 会在相邻帧间使用双缓冲/环形缓冲并自动调用
+  `Mandelbrot::generate_frame_reusing()`；CLI 首次命中时会输出
+  `Frame reuse: <ratio>x zoom ratio (...)`。静态视角（`1x`）直接复制整帧。
+- 典型有理倍率动画可配合 `--easing linear` 设置起止缩放和帧数，例如 5 帧 `--start-zoom 1
+  --end-zoom 16` 为每帧 2x，`--end-zoom 81` 为 3x，`--end-zoom 5.0625` 为 1.5x。
+- 当前复用只覆盖 **CPU direct** 路径：`--backend cpu`、C ABI/Python 默认的 CPU 后端，以及 GPU
+  不可用/失败后的 CPU 回退；GPU 后端激活时、高精度扰动/BLA 路径和 `double-single` 的 GPU 路径
+  仍按原方式完整渲染。
+
 ### 配色系统
 
 - 内置调色板 `blackbody`（默认）、`grayscale`、`classic` 保持原有整数查表颜色不变。
@@ -614,15 +637,17 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
   Vulkan 后端（Linux 由 auditwheel 打包 loader，Windows 随包 `vulkan-1.dll`），但仍然需要可用的
   GPU 驱动/ICD；wheel 不含 CUDA（需源码构建 + nvcc）；macOS wheel 为 macOS 15+ arm64、CPU-only，
   GPU 需源码构建 + MoltenVK；其余平台从源码构建。
-- 尚未实现 2x 帧复用等进一步优化（见 ROADMAP）。
+- 帧复用当前仅覆盖 CPU direct 路径（详见“帧间复用”一节）；GPU 后端或高精度扰动/BLA 路径不启用。
+  其余进一步优化见 `ROADMAP.md`。
 
 ## 架构简介
 - `Mandelbrot.cpp` – 共享框架（不依赖 OpenCV）：生命周期、坐标预计算、颜色表、调度、取消，
-  以及渲染到调用者缓冲/迭代数组（`generate_frame`）。
+  以及渲染到调用者缓冲/迭代数组（`generate_frame`、`generate_frame_reusing`）；`FrameReuse.h`
+  负责小有理倍率搜索与按实际坐标逐位验证的像素复用规划。
 - `include/mandelbrot_explorer/mandelbrot_explorer.h` + `MandelbrotC.cpp` – C ABI 共享库：context 与一次性参数
   API、颜色（BGR/RGB）与 int32 迭代数组输出、BMP/PNM 写图、取消。
 - `MandelbrotOpenCV.h` – 可选的 OpenCV 适配（`generate_mat`/`generate_into_mat`）。
-- `MandelbrotKernel_{scalar,avx2,avx512,neon}.cpp` – 每架构的内层迭代内核（每份都提供 float64 与 float32 两个入口）。
+- `MandelbrotKernel_{scalar,avx2,avx512,neon}.cpp` – 每架构的内层迭代内核（每份都提供 float64 与 float32 两个入口）；`RowContext::output_columns` 支持帧复用把稀疏非复用列直接写回目标行。
 - `MandelbrotPerturbation.cpp` + `MandelbrotPerturbation_{avx2,avx512,neon}.cpp` – 扰动行内核：标量参考实现/回退、标量 BLA 行内核，以及 AVX2 四路、AVX-512 八路、NEON 两路 double 内核（普通扰动与 BLA）。
 - `BlaTable.{h,cpp}` – BLA 表构建（bivariate linear approximation），按参考轨道合并线性块，并生成供 GPU 使用的扁平 entries/offsets。
 - `SeriesApproximation.{h,cpp}` + `SeriesApproximationGpu.h` – 多项式级数近似（SA）的固定/自动项数与 skip 选择、Horner 求值，以及 GPU 共享的 8 项系数布局。

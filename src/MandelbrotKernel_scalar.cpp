@@ -41,11 +41,12 @@ void render_row_scalar_impl(const RowContextT<Real>& context) {
             }
             escape_r2 = r2 + i2;
         }
-        if (iterations != nullptr) {
-            iterations[col] = iter;
+        const int output_col = frame_output_index(context, col);
+        if (iterations != nullptr && output_col >= 0) {
+            iterations[output_col] = iter;
         }
-        if (context.row_ptr != nullptr) {
-            uint8_t* const pixel_ptr = context.row_ptr + (col * 3);
+        if (context.row_ptr != nullptr && output_col >= 0) {
+            uint8_t* const pixel_ptr = context.row_ptr + (output_col * 3);
             mandelbrot::write_pixel_color(pixel_ptr, context.color_map,
                                           context.max_iterations, iter,
                                           static_cast<double>(escape_r2), smooth);

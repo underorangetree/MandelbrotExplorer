@@ -601,6 +601,17 @@ if(BUILD_TESTING)
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
             SKIP_RETURN_CODE 3)
 
+        # 5 linear frames with a 4x per-frame ratio: frame reuse activates for
+        # the 6.25% bit-identical grid points and reports its ratio.
+        add_test(NAME cli_frame_reuse
+                 COMMAND MandelbrotExplorerCLI -s 64x64 --maxiter 16 --fps 5 --duration 1
+                         --start-zoom 1 --end-zoom 256 --easing linear
+                         --backend cpu --force-direct -o ctest_frame_reuse.mp4)
+        set_tests_properties(cli_frame_reuse PROPERTIES
+            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+            SKIP_RETURN_CODE 3
+            PASS_REGULAR_EXPRESSION "Frame reuse: 4x zoom ratio")
+
         add_test(NAME cli_float32 COMMAND MandelbrotExplorerCLI -s 64x64 --maxiter 8 --fps 2 --duration 1 --precision float32 -o ctest_float32.mp4)
         set_tests_properties(cli_float32 PROPERTIES
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}

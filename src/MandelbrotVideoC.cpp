@@ -255,11 +255,39 @@ mb_status mb_write_video(const mb_video_params* params, const char* path) {
             // Backend dependent; a codec that ignores the property is not an error.
             static_cast<void>(writer.set(cv::VIDEOWRITER_PROP_QUALITY, static_cast<double>(params->quality)));
         }
+        mandelbrot::FrameReusePolicy reuse_policy =
+            mandelbrot::frame_reuse_policy_from_environment();
+        const Mandelbrot::FrameReuseOptions reuse_options{
+            .enabled = reuse_policy.enabled,
+            .min_fraction = reuse_policy.min_fraction,
+        };
+        cv::Mat storages[2] = {
+            cv::Mat(params->height, impl.storage_width(), CV_8UC3),
+            cv::Mat(params->height, impl.storage_width(), CV_8UC3),
+        };
+        cv::Mat views[2] = {
+            storages[0](cv::Rect(0, 0, params->width, params->height)),
+            storages[1](cv::Rect(0, 0, params->width, params->height)),
+        };
+        int previous_slot = -1;
         for (int frame = 0; frame < total_frames; ++frame) {
             impl.setView(mandelbrot::animation_zoom(frame, total_frames, animation),
                          animation.center_x,
                          animation.center_y);
-            writer.write(generate_mat(impl));
+            const int slot = frame & 1;
+            Mandelbrot::FrameReuseStats reuse_stats;
+            if (previous_slot >= 0 && reuse_options.enabled) {
+                impl.generate_frame_reusing(
+                    {.bgr = storages[slot].data, .bgr_stride = storages[slot].step},
+                    {.bgr = storages[previous_slot].data,
+                     .bgr_stride = storages[previous_slot].step},
+                    &reuse_stats, reuse_options);
+            } else {
+                impl.generate_frame(
+                    {.bgr = storages[slot].data, .bgr_stride = storages[slot].step});
+            }
+            previous_slot = slot;
+            writer.write(views[slot]);
         }
         writer.release();
     });

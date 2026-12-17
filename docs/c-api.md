@@ -304,7 +304,8 @@ int main(void) {
 - 动画曲线与 CLI 完全一致（共用 `src/ViewSequence.h`）：每帧倍率由帧数推算，最后一帧精确到达
   `end_zoom`；`easing` 默认为 `MB_EASING_SMOOTHSTEP`（三次贝塞尔缓动），设为
   `MB_EASING_LINEAR` 时使用恒定逐帧倍率的线性推进。编码器名称集合也一致
-  （`mp4v|h264|avc1|h265|hevc|vp9|av1|mjpg`，见 `src/VideoCodec.h`）；
+  （`mp4v|h264|avc1|h265|hevc|vp9|av1|mjpg`，见 `src/VideoCodec.h`）；视频帧间还会在 CPU direct
+  路径自动启用有理缩放比帧复用（输出逐位一致，GPU/BLA 扰动帧不启用）；
 - `center_x/center_y/start_zoom/end_zoom` 是 0.7.0 追加的**可选**字段：只有 `struct_size` 覆盖
   这些字段时才会被读取，旧调用者传 0.6.0 大小的结构体会自动使用默认动画；`start_zoom <= 0`
   用默认 0.8，`end_zoom <= 0` 用默认推进倍率（`start_zoom × 1.05^280`）；

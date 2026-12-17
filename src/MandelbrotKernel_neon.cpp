@@ -112,39 +112,92 @@ void render_row_neon_impl(const RowContext& context) {
             vst1q_f64(escape_b, escape_mag_b);
         }
         if (iteration_out != nullptr) {
-            for (int dx = 0; dx < simd_size; ++dx) {
-                iteration_out[x + dx] = static_cast<std::int32_t>(iterations_a[dx]);
-                iteration_out[x + simd_size + dx] = static_cast<std::int32_t>(iterations_b[dx]);
+            if (context.output_columns == nullptr) {
+                for (int dx = 0; dx < simd_size; ++dx) {
+                    iteration_out[x + dx] = static_cast<std::int32_t>(iterations_a[dx]);
+                    iteration_out[x + simd_size + dx] = static_cast<std::int32_t>(iterations_b[dx]);
+                }
+            } else {
+                for (int dx = 0; dx < simd_size; ++dx) {
+                    const int output_a = context.output_columns[x + dx];
+                    if (output_a >= 0) {
+                        iteration_out[output_a] = static_cast<std::int32_t>(iterations_a[dx]);
+                    }
+                    const int output_b = context.output_columns[x + simd_size + dx];
+                    if (output_b >= 0) {
+                        iteration_out[output_b] = static_cast<std::int32_t>(iterations_b[dx]);
+                    }
+                }
             }
         }
         if (row_ptr != nullptr) {
             if constexpr (Smooth) {
-                for (int dx = 0; dx < simd_size; ++dx) {
-                    uint8_t* const pixel_ptr = row_ptr + (x + dx) * 3;
-                    mandelbrot::write_pixel_color(
-                        pixel_ptr, color_map, max_iterations,
-                        static_cast<int>(iterations_a[dx]), escape_a[dx], true);
-                }
-                for (int dx = 0; dx < simd_size; ++dx) {
-                    uint8_t* const pixel_ptr = row_ptr + (x + simd_size + dx) * 3;
-                    mandelbrot::write_pixel_color(
-                        pixel_ptr, color_map, max_iterations,
-                        static_cast<int>(iterations_b[dx]), escape_b[dx], true);
+                if (context.output_columns == nullptr) {
+                    for (int dx = 0; dx < simd_size; ++dx) {
+                        uint8_t* const pixel_ptr = row_ptr + (x + dx) * 3;
+                        mandelbrot::write_pixel_color(
+                            pixel_ptr, color_map, max_iterations,
+                            static_cast<int>(iterations_a[dx]), escape_a[dx], true);
+                    }
+                    for (int dx = 0; dx < simd_size; ++dx) {
+                        uint8_t* const pixel_ptr = row_ptr + (x + simd_size + dx) * 3;
+                        mandelbrot::write_pixel_color(
+                            pixel_ptr, color_map, max_iterations,
+                            static_cast<int>(iterations_b[dx]), escape_b[dx], true);
+                    }
+                } else {
+                    for (int dx = 0; dx < simd_size; ++dx) {
+                        const int output_a = context.output_columns[x + dx];
+                        if (output_a >= 0) {
+                            uint8_t* const pixel_ptr = row_ptr + output_a * 3;
+                            mandelbrot::write_pixel_color(
+                                pixel_ptr, color_map, max_iterations,
+                                static_cast<int>(iterations_a[dx]), escape_a[dx], true);
+                        }
+                        const int output_b = context.output_columns[x + simd_size + dx];
+                        if (output_b >= 0) {
+                            uint8_t* const pixel_ptr = row_ptr + output_b * 3;
+                            mandelbrot::write_pixel_color(
+                                pixel_ptr, color_map, max_iterations,
+                                static_cast<int>(iterations_b[dx]), escape_b[dx], true);
+                        }
+                    }
                 }
             } else {
-                for (int dx = 0; dx < simd_size; ++dx) {
-                    uint8_t* const pixel_ptr = row_ptr + (x + dx) * 3;
-                    int64_t iter = iterations_a[dx];
-                    pixel_ptr[0] = color_map[iter][0];
-                    pixel_ptr[1] = color_map[iter][1];
-                    pixel_ptr[2] = color_map[iter][2];
-                }
-                for (int dx = 0; dx < simd_size; ++dx) {
-                    uint8_t* const pixel_ptr = row_ptr + (x + simd_size + dx) * 3;
-                    int64_t iter = iterations_b[dx];
-                    pixel_ptr[0] = color_map[iter][0];
-                    pixel_ptr[1] = color_map[iter][1];
-                    pixel_ptr[2] = color_map[iter][2];
+                if (context.output_columns == nullptr) {
+                    for (int dx = 0; dx < simd_size; ++dx) {
+                        uint8_t* const pixel_ptr = row_ptr + (x + dx) * 3;
+                        int64_t iter = iterations_a[dx];
+                        pixel_ptr[0] = color_map[iter][0];
+                        pixel_ptr[1] = color_map[iter][1];
+                        pixel_ptr[2] = color_map[iter][2];
+                    }
+                    for (int dx = 0; dx < simd_size; ++dx) {
+                        uint8_t* const pixel_ptr = row_ptr + (x + simd_size + dx) * 3;
+                        int64_t iter = iterations_b[dx];
+                        pixel_ptr[0] = color_map[iter][0];
+                        pixel_ptr[1] = color_map[iter][1];
+                        pixel_ptr[2] = color_map[iter][2];
+                    }
+                } else {
+                    for (int dx = 0; dx < simd_size; ++dx) {
+                        const int output_a = context.output_columns[x + dx];
+                        if (output_a >= 0) {
+                            uint8_t* const pixel_ptr = row_ptr + output_a * 3;
+                            int64_t iter = iterations_a[dx];
+                            pixel_ptr[0] = color_map[iter][0];
+                            pixel_ptr[1] = color_map[iter][1];
+                            pixel_ptr[2] = color_map[iter][2];
+                        }
+                        const int output_b = context.output_columns[x + simd_size + dx];
+                        if (output_b >= 0) {
+                            uint8_t* const pixel_ptr = row_ptr + output_b * 3;
+                            int64_t iter = iterations_b[dx];
+                            pixel_ptr[0] = color_map[iter][0];
+                            pixel_ptr[1] = color_map[iter][1];
+                            pixel_ptr[2] = color_map[iter][2];
+                        }
+                    }
                 }
             }
         }
@@ -259,41 +312,98 @@ void render_row_neon_f32_impl(const RowContextF& context) {
             vst1q_f32(escape_b, escape_mag_b);
         }
         if (iteration_out != nullptr) {
-            for (int dx = 0; dx < simd_size_f32; ++dx) {
-                iteration_out[x + dx] = static_cast<std::int32_t>(iterations_a[dx]);
-                iteration_out[x + simd_size_f32 + dx] = static_cast<std::int32_t>(iterations_b[dx]);
+            if (context.output_columns == nullptr) {
+                for (int dx = 0; dx < simd_size_f32; ++dx) {
+                    iteration_out[x + dx] = static_cast<std::int32_t>(iterations_a[dx]);
+                    iteration_out[x + simd_size_f32 + dx] = static_cast<std::int32_t>(iterations_b[dx]);
+                }
+            } else {
+                for (int dx = 0; dx < simd_size_f32; ++dx) {
+                    const int output_a = context.output_columns[x + dx];
+                    if (output_a >= 0) {
+                        iteration_out[output_a] = static_cast<std::int32_t>(iterations_a[dx]);
+                    }
+                    const int output_b = context.output_columns[x + simd_size_f32 + dx];
+                    if (output_b >= 0) {
+                        iteration_out[output_b] = static_cast<std::int32_t>(iterations_b[dx]);
+                    }
+                }
             }
         }
         if (row_ptr != nullptr) {
             if constexpr (Smooth) {
-                for (int dx = 0; dx < simd_size_f32; ++dx) {
-                    uint8_t* const pixel_ptr = row_ptr + (x + dx) * 3;
-                    mandelbrot::write_pixel_color(
-                        pixel_ptr, color_map, max_iterations,
-                        static_cast<int>(iterations_a[dx]),
-                        static_cast<double>(escape_a[dx]), true);
-                }
-                for (int dx = 0; dx < simd_size_f32; ++dx) {
-                    uint8_t* const pixel_ptr = row_ptr + (x + simd_size_f32 + dx) * 3;
-                    mandelbrot::write_pixel_color(
-                        pixel_ptr, color_map, max_iterations,
-                        static_cast<int>(iterations_b[dx]),
-                        static_cast<double>(escape_b[dx]), true);
+                if (context.output_columns == nullptr) {
+                    for (int dx = 0; dx < simd_size_f32; ++dx) {
+                        uint8_t* const pixel_ptr = row_ptr + (x + dx) * 3;
+                        mandelbrot::write_pixel_color(
+                            pixel_ptr, color_map, max_iterations,
+                            static_cast<int>(iterations_a[dx]),
+                            static_cast<double>(escape_a[dx]), true);
+                    }
+                    for (int dx = 0; dx < simd_size_f32; ++dx) {
+                        uint8_t* const pixel_ptr = row_ptr + (x + simd_size_f32 + dx) * 3;
+                        mandelbrot::write_pixel_color(
+                            pixel_ptr, color_map, max_iterations,
+                            static_cast<int>(iterations_b[dx]),
+                            static_cast<double>(escape_b[dx]), true);
+                    }
+                } else {
+                    for (int dx = 0; dx < simd_size_f32; ++dx) {
+                        const int output_a = context.output_columns[x + dx];
+                        if (output_a >= 0) {
+                            uint8_t* const pixel_ptr = row_ptr + output_a * 3;
+                            mandelbrot::write_pixel_color(
+                                pixel_ptr, color_map, max_iterations,
+                                static_cast<int>(iterations_a[dx]),
+                                static_cast<double>(escape_a[dx]), true);
+                        }
+                        const int output_b =
+                            context.output_columns[x + simd_size_f32 + dx];
+                        if (output_b >= 0) {
+                            uint8_t* const pixel_ptr = row_ptr + output_b * 3;
+                            mandelbrot::write_pixel_color(
+                                pixel_ptr, color_map, max_iterations,
+                                static_cast<int>(iterations_b[dx]),
+                                static_cast<double>(escape_b[dx]), true);
+                        }
+                    }
                 }
             } else {
-                for (int dx = 0; dx < simd_size_f32; ++dx) {
-                    uint8_t* const pixel_ptr = row_ptr + (x + dx) * 3;
-                    const uint32_t iter = iterations_a[dx];
-                    pixel_ptr[0] = color_map[iter][0];
-                    pixel_ptr[1] = color_map[iter][1];
-                    pixel_ptr[2] = color_map[iter][2];
-                }
-                for (int dx = 0; dx < simd_size_f32; ++dx) {
-                    uint8_t* const pixel_ptr = row_ptr + (x + simd_size_f32 + dx) * 3;
-                    const uint32_t iter = iterations_b[dx];
-                    pixel_ptr[0] = color_map[iter][0];
-                    pixel_ptr[1] = color_map[iter][1];
-                    pixel_ptr[2] = color_map[iter][2];
+                if (context.output_columns == nullptr) {
+                    for (int dx = 0; dx < simd_size_f32; ++dx) {
+                        uint8_t* const pixel_ptr = row_ptr + (x + dx) * 3;
+                        const uint32_t iter = iterations_a[dx];
+                        pixel_ptr[0] = color_map[iter][0];
+                        pixel_ptr[1] = color_map[iter][1];
+                        pixel_ptr[2] = color_map[iter][2];
+                    }
+                    for (int dx = 0; dx < simd_size_f32; ++dx) {
+                        uint8_t* const pixel_ptr = row_ptr + (x + simd_size_f32 + dx) * 3;
+                        const uint32_t iter = iterations_b[dx];
+                        pixel_ptr[0] = color_map[iter][0];
+                        pixel_ptr[1] = color_map[iter][1];
+                        pixel_ptr[2] = color_map[iter][2];
+                    }
+                } else {
+                    for (int dx = 0; dx < simd_size_f32; ++dx) {
+                        const int output_a = context.output_columns[x + dx];
+                        if (output_a >= 0) {
+                            uint8_t* const pixel_ptr = row_ptr + output_a * 3;
+                            const uint32_t iter = iterations_a[dx];
+                            pixel_ptr[0] = color_map[iter][0];
+                            pixel_ptr[1] = color_map[iter][1];
+                            pixel_ptr[2] = color_map[iter][2];
+                        }
+                        const int output_b =
+                            context.output_columns[x + simd_size_f32 + dx];
+                        if (output_b >= 0) {
+                            uint8_t* const pixel_ptr = row_ptr + output_b * 3;
+                            const uint32_t iter = iterations_b[dx];
+                            pixel_ptr[0] = color_map[iter][0];
+                            pixel_ptr[1] = color_map[iter][1];
+                            pixel_ptr[2] = color_map[iter][2];
+                        }
+                    }
                 }
             }
         }

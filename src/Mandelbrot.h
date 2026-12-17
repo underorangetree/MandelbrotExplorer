@@ -14,6 +14,7 @@
 #include "MandelbrotKernel.h"
 #include "BlaTable.h"
 #include "ColorPalette.h"
+#include "FrameReuse.h"
 #include "SeriesApproximation.h"
 #include "ReferenceOrbit.h"
 #include "RenderBackend.h"
@@ -39,6 +40,34 @@ public:
         std::int32_t* iterations = nullptr;
         std::size_t iterations_stride = 0;
     };
+    // Statistics for one generate_frame_reusing() call. `attempted` means the
+    // previous frame was compatible enough to inspect; `rational` means the
+    // zoom ratio matched a small p/q; `active` means the threshold and output
+    // buffers allowed reuse for this render.
+    struct FrameReuseStats {
+        bool attempted = false;
+        bool rational = false;
+        bool threshold_met = false;
+        bool active = false;
+        int ratio_numerator = 0;
+        int ratio_denominator = 0;
+        std::int64_t reused_pixels = 0;
+        std::int64_t total_pixels = 0;
+        double reuse_fraction = 0.0;
+    };
+    // Source buffer rendered by the immediately preceding generate_frame()
+    // call on this Mandelbrot object. The view/settings metadata is tracked
+    // internally; only the caller-owned pixel buffers are passed here.
+    struct FrameReuseSource {
+        const uint8_t* bgr = nullptr;
+        std::size_t bgr_stride = 0;
+        const std::int32_t* iterations = nullptr;
+        std::size_t iterations_stride = 0;
+    };
+    struct FrameReuseOptions {
+        bool enabled = true;
+        double min_fraction = mandelbrot::default_frame_reuse_min_fraction;
+    };
     // A rectangular sub-region of the current view, in pixels relative to the
     // view center (may extend outside [0, width) for pan-strip rendering).
     // Colors only; used by the preview's incremental panning. The region is
@@ -58,6 +87,26 @@ private:
         void operator()(T* ptr) const noexcept {
             operator delete(ptr, std::align_val_t(32));
         }
+    };
+    enum class RenderPath : std::uint8_t {
+        None,
+        DirectCpu,
+        DirectGpu,
+        PerturbationCpu,
+        PerturbationGpu,
+    };
+    struct LastRender {
+        bool valid = false;
+        RenderPath path = RenderPath::None;
+        std::uint64_t generation = 0;
+        double zoom = 0.0;
+        double delta = 0.0;
+        double offset_x = 0.0;
+        double offset_y = 0.0;
+        const uint8_t* bgr = nullptr;
+        std::size_t bgr_stride = 0;
+        const std::int32_t* iterations = nullptr;
+        std::size_t iterations_stride = 0;
     };
     const int width;
     const int requested_width;
@@ -106,6 +155,8 @@ private:
     double auto_series_c_max_ = 0.0;
     bool auto_series_attempted_ = false;
     bool perturbation_enabled_ = false;
+    LastRender last_render_;
+    std::uint64_t render_generation_ = 0;
 public:
     // _threads = 0 selects std::thread::hardware_concurrency() render threads.
     Mandelbrot(int _width = 1920, int _height = 1080, int _maxIterations = 2000, int _threads = 0);
@@ -130,10 +181,15 @@ public:
         backend_failed_ = false;
         perturbation_backend_failed_ = false;
         backend_error_.clear();
+        ++render_generation_;
     }
     [[nodiscard]] auto backend_failed() const -> bool { return backend_failed_; }
     [[nodiscard]] auto perturbation_backend_failed() const -> bool { return perturbation_backend_failed_; }
     void set_gpu_perturbation_enabled(bool enabled) {
+        const bool next_auto = enabled ? false : gpu_perturbation_auto_;
+        if (gpu_perturbation_enabled_ != enabled || gpu_perturbation_auto_ != next_auto) {
+            ++render_generation_;
+        }
         gpu_perturbation_enabled_ = enabled;
         if (enabled) {
             gpu_perturbation_auto_ = false;
@@ -145,6 +201,10 @@ public:
     // stay on the CPU BLA kernels. Explicit set_gpu_perturbation_enabled(true)
     // always forces the backend.
     void set_gpu_perturbation_auto(bool enabled) {
+        const bool next_enabled = enabled ? false : gpu_perturbation_enabled_;
+        if (gpu_perturbation_auto_ != enabled || gpu_perturbation_enabled_ != next_enabled) {
+            ++render_generation_;
+        }
         gpu_perturbation_auto_ = enabled;
         if (enabled) {
             gpu_perturbation_enabled_ = false;
@@ -154,7 +214,12 @@ public:
     [[nodiscard]] auto backend_error() const -> const char* { return backend_error_.c_str(); }
     // Selects the inner-loop arithmetic for subsequent renders. The default is
     // Float64; Float32 is faster but is not suitable for deep zooms.
-    void set_precision(Precision precision) { precision_ = precision; }
+    void set_precision(Precision precision) {
+        if (precision_ != precision) {
+            precision_ = precision;
+            ++render_generation_;
+        }
+    }
     [[nodiscard]] auto precision() const -> Precision { return precision_; }
     // Rebuilds the color map with a complete color configuration (palette,
     // custom stops, smoothing and interior color). Throws invalid_argument on
@@ -169,6 +234,7 @@ public:
         }
         color_settings_ = color;
         rebuild_color_map();
+        ++render_generation_;
     }
     [[nodiscard]] auto color_settings() const -> const mandelbrot::ColorSettings& { return color_settings_; }
     // Rebuilds the color map with a built-in palette; affects subsequent renders.
@@ -189,6 +255,7 @@ public:
         }
         color_settings_ = std::move(updated);
         rebuild_color_map();
+        ++render_generation_;
     }
     [[nodiscard]] auto palette() const -> Palette {
         if (color_settings_.palette == "grayscale") {
@@ -215,6 +282,7 @@ public:
             series_approximation_.reset();
             auto_series_attempted_ = false;
         }
+        ++render_generation_;
     }
     // Installs a primary orbit plus secondary orbits used to rebase glitched
     // pixels in the CPU and GPU BLA kernels. The primary remains available
@@ -232,6 +300,7 @@ public:
             series_approximation_.reset();
             auto_series_attempted_ = false;
         }
+        ++render_generation_;
     }
     [[nodiscard]] auto has_reference_orbit() const -> bool {
         return reference_orbit_ != nullptr && !reference_orbit_->empty();
@@ -250,12 +319,14 @@ public:
             series_approximation_.reset();
             auto_series_attempted_ = false;
         }
+        ++render_generation_;
     }
     [[nodiscard]] auto bla_table() const -> const mandelbrot::BlaTable* { return bla_table_.get(); }
     // Optional polynomial series approximation used by the CPU BLA kernels.
     void set_series_approximation(
         std::shared_ptr<const mandelbrot::SeriesApproximation> approximation) {
         series_approximation_ = std::move(approximation);
+        ++render_generation_;
     }
     [[nodiscard]] auto series_approximation() const -> const mandelbrot::SeriesApproximation* {
         return series_approximation_.get();
@@ -272,6 +343,7 @@ public:
         series_max_terms_ = std::clamp(max_terms, series_min_terms_,
                                        mandelbrot::max_series_terms);
         auto_series_attempted_ = false;
+        ++render_generation_;
     }
     [[nodiscard]] auto auto_series_approximation() const -> bool {
         return auto_series_approximation_;
@@ -280,7 +352,11 @@ public:
     // used when a non-empty reference orbit is installed; the GPU backend is
     // bypassed for perturbed frames (deep frames fall back to the CPU).
     void set_perturbation_enabled(bool enabled) {
-        perturbation_enabled_ = enabled && has_reference_orbit();
+        const bool effective = enabled && has_reference_orbit();
+        if (perturbation_enabled_ != effective) {
+            perturbation_enabled_ = effective;
+            ++render_generation_;
+        }
     }
     [[nodiscard]] auto perturbation_enabled() const -> bool { return perturbation_enabled_; }
     // Minimum spacing between adjacent float64 coordinates of the current view,
@@ -313,6 +389,11 @@ private:
     void render_tile(int row_index, int x_begin, int x_end);
     void render_perturbation_tile(int row_index, int x_begin, int x_end);
     void rebuild_color_map();
+    auto generate_frame_impl(const FrameTargets& targets,
+                             const FrameReuseSource* previous,
+                             FrameReuseStats* stats,
+                             const FrameReuseOptions& options) -> void;
+    auto record_last_render(RenderPath path, const FrameTargets& targets) -> void;
 public:
     // Rebuilds the color map in the requested channel order; affects subsequent
     // renders only.
@@ -336,4 +417,23 @@ public:
     // can be captured. The caller must keep the buffers untouched until the
     // call returns.
     auto generate_frame(const FrameTargets& targets) -> void;
+    // Like generate_frame(), but can reuse bit-identical pixels from the frame
+    // rendered by the immediately preceding generate_frame() call when the zoom
+    // ratio is a small rational p/q and enough pixels pass the threshold.
+    // `previous` must point at the buffers of that preceding render. Without a
+    // usable previous frame this falls back to a normal full render.
+    auto generate_frame_reusing(const FrameTargets& targets,
+                                const FrameReuseSource& previous,
+                                FrameReuseStats* stats = nullptr) -> void;
+    auto generate_frame_reusing(const FrameTargets& targets,
+                                const FrameReuseSource& previous,
+                                FrameReuseStats* stats,
+                                const FrameReuseOptions& options) -> void;
+    auto generate_into_reusing(uint8_t* buffer, std::size_t stride,
+                               const uint8_t* previous, std::size_t previous_stride,
+                               FrameReuseStats* stats = nullptr) -> void;
+    auto generate_into_reusing(uint8_t* buffer, std::size_t stride,
+                               const uint8_t* previous, std::size_t previous_stride,
+                               FrameReuseStats* stats,
+                               const FrameReuseOptions& options) -> void;
 };

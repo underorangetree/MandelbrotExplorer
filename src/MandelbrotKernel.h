@@ -35,7 +35,18 @@ struct RowContextT {
     std::int32_t* iterations = nullptr;
     std::size_t iterations_step = 0;          // row stride in bytes, unused inside a row
     bool smooth_color = false;                // use the continuous smooth lookup
+    // Optional frame-reuse scatter map: when non-null, logical compact index
+    // `x` writes to output index output_columns[x] (negative entries skip the
+    // write entirely). r_data and the iteration/color buffers are indexed by
+    // the logical compact x, which lets reused rows render only the non-reused
+    // columns while keeping the original kernel math.
+    const int* output_columns = nullptr;
 };
+
+template <typename Real>
+inline auto frame_output_index(const RowContextT<Real>& context, int logical) -> int {
+    return context.output_columns == nullptr ? logical : context.output_columns[logical];
+}
 
 using RowContext = RowContextT<double>;
 using RowContextF = RowContextT<float>;

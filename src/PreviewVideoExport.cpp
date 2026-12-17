@@ -350,8 +350,21 @@ void VideoExporter::run(RenderSettings settings, double fps, double frame_count,
             !writer.set(cv::VIDEOWRITER_PROP_QUALITY, static_cast<double>(quality))) {
             status += " (encoder ignored quality)";
         }
-        cv::Mat storage(settings.height, mandelbrot->storage_width(), CV_8UC3);
-        cv::Mat view = storage(cv::Rect(0, 0, settings.width, settings.height));
+        const mandelbrot::FrameReusePolicy reuse_policy =
+            mandelbrot::frame_reuse_policy_from_environment();
+        const Mandelbrot::FrameReuseOptions reuse_options{
+            .enabled = reuse_policy.enabled,
+            .min_fraction = reuse_policy.min_fraction,
+        };
+        cv::Mat storage[2] = {
+            cv::Mat(settings.height, mandelbrot->storage_width(), CV_8UC3),
+            cv::Mat(settings.height, mandelbrot->storage_width(), CV_8UC3),
+        };
+        cv::Mat views[2] = {
+            storage[0](cv::Rect(0, 0, settings.width, settings.height)),
+            storage[1](cv::Rect(0, 0, settings.width, settings.height)),
+        };
+        int previous_slot = -1;
         bool backend_warning = false;
         int rendered = 0;
         report(VideoExportState::Running, 0, status);
@@ -369,10 +382,19 @@ void VideoExporter::run(RenderSettings settings, double fps, double frame_count,
                     settings.animation.center_y);
                 mandelbrot->set_perturbation_enabled(frame_precision.needs_perturbation);
             }
-            mandelbrot->generate_frame({
-                .bgr = storage.data,
-                .bgr_stride = storage.step,
-            });
+            const int slot = rendered & 1;
+            Mandelbrot::FrameReuseStats reuse_stats;
+            if (previous_slot >= 0 && reuse_options.enabled) {
+                mandelbrot->generate_frame_reusing(
+                    {.bgr = storage[slot].data, .bgr_stride = storage[slot].step},
+                    {.bgr = storage[previous_slot].data,
+                     .bgr_stride = storage[previous_slot].step},
+                    &reuse_stats, reuse_options);
+            } else {
+                mandelbrot->generate_frame(
+                    {.bgr = storage[slot].data, .bgr_stride = storage[slot].step});
+            }
+            previous_slot = slot;
             if (cancel_requested_.load(std::memory_order_relaxed)) {
                 break;
             }
@@ -385,7 +407,7 @@ void VideoExporter::run(RenderSettings settings, double fps, double frame_count,
                               : std::string("GPU backend failed")) +
                          ")";
             }
-            writer.write(view);
+            writer.write(views[slot]);
             report(VideoExportState::Running, rendered + 1, status);
         }
         writer.release();

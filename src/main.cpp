@@ -432,10 +432,19 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
                 min_step);
         }
     }
+    const mandelbrot::FrameReusePolicy reuse_policy =
+        mandelbrot::frame_reuse_policy_from_environment();
+    const Mandelbrot::FrameReuseOptions reuse_options{
+        .enabled = reuse_policy.enabled,
+        .min_fraction = reuse_policy.min_fraction,
+    };
     double zoom = NAN;
     double render_speed = 0.0;
     double progress_update_elapsed = 0;
     int frame = 0;
+    int previous_frame_index = -1;
+    int reported_reuse_numerator = 0;
+    int reported_reuse_denominator = 0;
     bool backend_failure_reported = false;
     bool perturbation_backend_failure_reported = false;
     auto render_start_time = std::chrono::steady_clock::now();
@@ -463,8 +472,32 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
                 mandelbrot.set_perturbation_enabled(frame_min_step < config.perturbation_threshold_ulps);
             }
             TimePoint start = std::chrono::steady_clock::now();
-            mandelbrot.generate_into(frame_buffers[static_cast<std::size_t>(index)].storage.data,
-                                     frame_buffers[static_cast<std::size_t>(index)].storage.step);
+            Mandelbrot::FrameReuseStats reuse_stats;
+            if (previous_frame_index >= 0 && reuse_options.enabled) {
+                mandelbrot.generate_into_reusing(
+                    frame_buffers[static_cast<std::size_t>(index)].storage.data,
+                    frame_buffers[static_cast<std::size_t>(index)].storage.step,
+                    frame_buffers[static_cast<std::size_t>(previous_frame_index)].storage.data,
+                    frame_buffers[static_cast<std::size_t>(previous_frame_index)].storage.step,
+                    &reuse_stats, reuse_options);
+            } else {
+                mandelbrot.generate_into(
+                    frame_buffers[static_cast<std::size_t>(index)].storage.data,
+                    frame_buffers[static_cast<std::size_t>(index)].storage.step);
+            }
+            if (reuse_stats.active &&
+                (reuse_stats.ratio_numerator != reported_reuse_numerator ||
+                 reuse_stats.ratio_denominator != reported_reuse_denominator)) {
+                reported_reuse_numerator = reuse_stats.ratio_numerator;
+                reported_reuse_denominator = reuse_stats.ratio_denominator;
+                std::cout << std::format(
+                    "Frame reuse: {}x zoom ratio ({}%), {} of {} pixels reused.\n",
+                    static_cast<double>(reuse_stats.ratio_numerator) /
+                        static_cast<double>(reuse_stats.ratio_denominator),
+                    reuse_stats.reuse_fraction * 100.0, reuse_stats.reused_pixels,
+                    reuse_stats.total_pixels);
+            }
+            previous_frame_index = index;
             if (!backend_failure_reported && mandelbrot.backend_failed()) {
                 std::cerr << "Warning: " << mandelbrot.backend_error()
                           << "; continuing on the CPU.\n";
