@@ -254,6 +254,7 @@ int main(void) {
     vp.precision = MB_FLOAT64;   /* 可选：MB_FLOAT32 更快，仅浅层缩放适用 */
     vp.backend = MB_BACKEND_AUTO;/* 可选：cpu|gpu|vulkan|cuda|auto */
     vp.device = -1;              /* 可选：GPU 设备索引，-1 = 默认 */
+    vp.easing = MB_EASING_SMOOTHSTEP; /* 可选：MB_EASING_SMOOTHSTEP 或 MB_EASING_LINEAR */
     /* 可选的自定义视角（0.7.0 追加；全 0 即默认动画） */
     vp.center_x = -0.743643887037158704752191506114774;
     vp.center_y = 0.131825904205311970493132056385139;
@@ -276,7 +277,9 @@ int main(void) {
 要点：
 
 - 动画曲线与 CLI 完全一致（共用 `src/ViewSequence.h`）：每帧倍率由帧数推算，最后一帧精确到达
-  `end_zoom`；编码器名称集合也一致（`mp4v|h264|avc1|h265|hevc|vp9|av1|mjpg`，见 `src/VideoCodec.h`）；
+  `end_zoom`；`easing` 默认为 `MB_EASING_SMOOTHSTEP`（三次贝塞尔缓动），设为
+  `MB_EASING_LINEAR` 时使用恒定逐帧倍率的线性推进。编码器名称集合也一致
+  （`mp4v|h264|avc1|h265|hevc|vp9|av1|mjpg`，见 `src/VideoCodec.h`）；
 - `center_x/center_y/start_zoom/end_zoom` 是 0.7.0 追加的**可选**字段：只有 `struct_size` 覆盖
   这些字段时才会被读取，旧调用者传 0.6.0 大小的结构体会自动使用默认动画；`start_zoom <= 0`
   用默认 0.8，`end_zoom <= 0` 用默认推进倍率（`start_zoom × 1.05^280`）；
@@ -284,6 +287,9 @@ int main(void) {
   保持 `MB_FLOAT64`；
 - `backend` 也是后加的可选字段（`MB_BACKEND_AUTO` 在 GPU 不可用或 FP64 过慢时回退 CPU）；
 - `device` 是后加的可选字段（GPU 设备索引，`-1` = 默认；见 `mb_set_device`）；
+- `easing` 是最新追加的可选字段（位于 `device` 之后的 `reserved3` 对齐字段之后）：只有
+  `struct_size` 覆盖 `easing` 时才会被读取，旧调用者保持 `MB_EASING_SMOOTHSTEP`；非法枚举值
+  返回 `MB_INVALID_ARGUMENT`；
 - `fps` 与 `duration_seconds` 必须有限且为正，且 `fps * duration >= 1` 帧；
 - `MB_VIDEO_ERROR` 只表示"没有可用编码器"，与参数错误（`MB_INVALID_ARGUMENT`）区分开。
 

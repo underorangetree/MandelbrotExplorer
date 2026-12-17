@@ -100,12 +100,14 @@ me.write_video("zoom.mp4", 1920, 1080, max_iterations=2000, threads=0,
                         fps=60, duration=10, codec="h264", quality=-1,
                         backend="auto")
 # 自定义视角：center 为中心点，start_zoom/end_zoom 为两端缩放（相等即静态视角）
+# easing 可为 smoothstep（默认，三次贝塞尔缓动）或 linear（恒定逐帧倍率的线性推进）
 me.write_video("custom.mp4", 1280, 720, fps=30, duration=5,
-                        center=(-0.7436, 0.1318), start_zoom=1.0, end_zoom=1000.0)
+                        center=(-0.7436, 0.1318), start_zoom=1.0, end_zoom=1000.0,
+                        easing="linear")
 ```
 
-不传 `center`/`start_zoom`/`end_zoom` 时使用与 CLI 相同的默认动画；每帧倍率由帧数推算，
-最后一帧精确到达 `end_zoom`。
+不传 `center`/`start_zoom`/`end_zoom`/`easing` 时使用与 CLI 相同的默认动画（默认缓动
+`smoothstep`）；每帧倍率由帧数推算，最后一帧精确到达 `end_zoom`。
 
 超过 `double` 的深缩放（高精度中心 + `mpfr_float` 参考轨道 + 扰动）目前只在 CLI 中提供
 （`-DMANDELBROT_EXPLORER_WITH_HP=ON`）；Python/C ABI 的 `center` 仍是 `double`，尚未暴露

@@ -83,6 +83,11 @@ int main(void) {
             return 1;
         }
         bad = params;
+        bad.easing = (mb_easing)9;
+        if (mb_write_video(&bad, "video_api_smoke.mp4") != MB_INVALID_ARGUMENT) {
+            return 1;
+        }
+        bad = params;
         bad.center_x = NAN;
         if (mb_write_video(&bad, "video_api_smoke.mp4") != MB_INVALID_ARGUMENT) {
             return 1;
@@ -196,6 +201,15 @@ int main(void) {
             return 1;
         }
         remove("video_api_smoke_static.mp4");
+
+        /* Linear easing is accepted through the appended easing field. */
+        custom.start_zoom = 1.0;
+        custom.end_zoom = 2.0;
+        custom.easing = MB_EASING_LINEAR;
+        if (mb_write_video(&custom, "video_api_smoke_linear.mp4") != MB_OK) {
+            return 1;
+        }
+        remove("video_api_smoke_linear.mp4");
     }
 
     /* A struct sized like the original 0.6.0 layout keeps every default. */
@@ -270,6 +284,22 @@ int main(void) {
             return 1;
         }
         remove("video_api_smoke_before_device.mp4");
+    }
+
+    /* A 0.8.0-sized struct (through device, before the reserved padding and
+     * easing field) must keep smoothstep and not read tail bytes as easing. */
+    {
+        mb_video_params before_easing = params;
+        before_easing.struct_size = offsetof(mb_video_params, easing);
+        before_easing.easing = (mb_easing)99;
+        before_easing.reserved3 = 0xFFFFFFFFu;
+        before_easing.width = 160;
+        before_easing.height = 120;
+        before_easing.max_iterations = 8;
+        if (mb_write_video(&before_easing, "video_api_smoke_before_easing.mp4") != MB_OK) {
+            return 1;
+        }
+        remove("video_api_smoke_before_easing.mp4");
     }
 
     /* Float32 arithmetic renders the animation too. */

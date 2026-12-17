@@ -164,6 +164,12 @@ def main() -> int:
         check(ctx.precision == "float64", "precision can be switched back")
 
     # Video export uses the optional mandelbrot_explorer_video library.
+    try:
+        me.write_video("unused.mp4", 64, 64, easing="bounce")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("an unknown easing must raise ValueError")
     with tempfile.TemporaryDirectory() as directory:
         clip = Path(directory) / "clip.mp4"
         still = Path(directory) / "still.mp4"
@@ -171,7 +177,7 @@ def main() -> int:
             me.write_video(clip, 160, 120, max_iterations=32, threads=2,
                                    fps=5.0, duration=1.0, kernel="scalar",
                                    center=(-0.5, 0.0), start_zoom=1.0, end_zoom=2.0,
-                                   device=0)
+                                   easing="linear", device=0)
             me.write_video(still, 64, 64, max_iterations=16, threads=1,
                                    fps=1.0, duration=1.0, start_zoom=1.5, end_zoom=1.5,
                                    precision="float32")

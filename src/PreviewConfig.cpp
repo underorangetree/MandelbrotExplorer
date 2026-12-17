@@ -367,6 +367,13 @@ auto load_preview_config(const std::string& path, PreviewConfig& config,
         !read_bool("show_hud", loaded.show_sidebar)) {
         return false;
     }
+    std::string animation_easing =
+        mandelbrot::zoom_easing_name(settings.animation.easing);
+    read_string("animation_easing", animation_easing);
+    if (!mandelbrot::zoom_easing_from_name(animation_easing, settings.animation.easing)) {
+        error = "invalid animation easing in preview config: " + animation_easing;
+        return false;
+    }
     read_string("language", loaded.language);
     if (!read_double("sidebar_width", loaded.sidebar_width)) {
         return false;
@@ -487,6 +494,7 @@ auto save_preview_config(const std::string& path, const PreviewConfig& config,
     write_string("center_y_text", settings.center_y_text);
     write_double("animation_start_zoom", settings.animation.start_zoom);
     write_double("animation_end_zoom", settings.animation.end_zoom);
+    write_string("animation_easing", mandelbrot::zoom_easing_name(settings.animation.easing));
     write_double("current_zoom", config.zoom);
     write_double("animation_duration", config.animation_duration);
     write_double("animation_fps", config.animation_fps);

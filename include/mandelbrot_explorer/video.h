@@ -25,6 +25,13 @@
 extern "C" {
 #endif
 
+/* Animation easing curve for the exponential zoom between start_zoom and
+ * end_zoom. */
+typedef enum mb_easing {
+    MB_EASING_SMOOTHSTEP = 0, /* cubic-Bezier smoothstep (default) */
+    MB_EASING_LINEAR = 1,     /* constant per-frame zoom ratio */
+} mb_easing;
+
 /* One-shot video export parameters. Set struct_size to sizeof(mb_video_params)
  * so future fields can be added safely: callers compiled against an older
  * header may pass a smaller struct_size, and the fields their struct does not
@@ -67,6 +74,13 @@ typedef struct mb_video_params {
     /* GPU device index (appended in 0.7.0; -1 = default). Read only when
      * struct_size covers it. */
     int device;
+    /* Reserved (set to 0): keeps the appended easing field outside the
+     * previous struct's tail padding. */
+    uint32_t reserved3;
+    /* Animation easing (appended after the device field): smoothstep or
+     * linear. Read only when struct_size covers it; older callers keep
+     * MB_EASING_SMOOTHSTEP. */
+    mb_easing easing;
 } mb_video_params;
 
 /* Renders the animation and writes it to `path`. Returns MB_VIDEO_ERROR when

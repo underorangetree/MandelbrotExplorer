@@ -338,6 +338,13 @@ void test_preview_controller() {
     CHECK(controller.wait_for_final(frame, 10s));
     CHECK(frame.final);
 
+    // Linear easing uses a constant per-frame zoom ratio in the controller.
+    mandelbrot::ZoomAnimation linear_animation = controller.animation();
+    linear_animation.easing = mandelbrot::ZoomEasing::Linear;
+    controller.set_animation(linear_animation, 1.0, 10.0);
+    controller.seek(0.25);
+    CHECK(std::fabs(controller.zoom() - std::pow(8.0, 0.25)) < 1e-9);
+
     controller.set_palette("grayscale");
     CHECK(controller.wait_for_final(frame, 10s));
     bool gray = true;
@@ -508,6 +515,7 @@ void test_preview_config_roundtrip() {
     expected.settings.animation.center_y = mandelbrot::animation_center_y;
     expected.settings.animation.start_zoom = 2.5;
     expected.settings.animation.end_zoom = 1024.0;
+    expected.settings.animation.easing = mandelbrot::ZoomEasing::Linear;
     expected.settings.center_x_text = mandelbrot::animation_center_x_text;
     expected.settings.center_y_text = mandelbrot::animation_center_y_text;
     expected.zoom = 42.0;
@@ -551,6 +559,7 @@ void test_preview_config_roundtrip() {
     CHECK(loaded.settings.animation.center_y == expected.settings.animation.center_y);
     CHECK(loaded.settings.animation.start_zoom == expected.settings.animation.start_zoom);
     CHECK(loaded.settings.animation.end_zoom == expected.settings.animation.end_zoom);
+    CHECK(loaded.settings.animation.easing == expected.settings.animation.easing);
     CHECK(loaded.settings.center_x_text == expected.settings.center_x_text);
     CHECK(loaded.settings.center_y_text == expected.settings.center_y_text);
     CHECK(loaded.zoom == expected.zoom);
@@ -622,7 +631,16 @@ void test_preview_config_roundtrip() {
     CHECK(load_preview_config(legacy_path, legacy, error));
     CHECK(!legacy.show_sidebar);
     CHECK(legacy.sidebar_width == 360.0);
+    CHECK(legacy.settings.animation.easing == mandelbrot::ZoomEasing::Smoothstep);
     std::remove(legacy_path.c_str());
+
+    {
+        std::ofstream bad_easing(bad_path, std::ios::binary | std::ios::trunc);
+        bad_easing << "version=1\nanimation_easing=bounce\n";
+    }
+    CHECK(!load_preview_config(bad_path, bad, error));
+    CHECK(error.find("animation easing") != std::string::npos);
+    std::remove(bad_path.c_str());
 
     const auto presets = builtin_preview_presets();
     CHECK(presets.size() >= 5);

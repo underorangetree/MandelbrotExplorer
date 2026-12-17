@@ -140,9 +140,10 @@ void test_command_line_success() {
     CHECK(config.codec == "mp4v");
     CHECK(config.quality == -1);
     CHECK(config.perturbation_threshold_ulps == 4.0); // default
+    CHECK(config.animation.easing == mandelbrot::ZoomEasing::Smoothstep); // default
     CHECK(!config.force_direct);
     CHECK(!config.gpu_bla);
-    std::vector<std::string> args = {"prog", "--size", "100x50", "--maxiter", "10", "--fps", "2", "--duration", "3", "-o", "out.mp4", "--kernel", "scalar", "--precision", "float32", "--backend", "gpu", "--threads", "3", "--codec", "h264", "--quality", "80", "--center", "-0.5,0.5", "--start-zoom", "2", "--end-zoom", "1024", "--perturbation-threshold", "8", "--force-direct", "--gpu-bla", "--palette", "classic"};
+    std::vector<std::string> args = {"prog", "--size", "100x50", "--maxiter", "10", "--fps", "2", "--duration", "3", "-o", "out.mp4", "--kernel", "scalar", "--precision", "float32", "--backend", "gpu", "--threads", "3", "--codec", "h264", "--quality", "80", "--center", "-0.5,0.5", "--start-zoom", "2", "--end-zoom", "1024", "--easing", "linear", "--perturbation-threshold", "8", "--force-direct", "--gpu-bla", "--palette", "classic"};
     auto result = parse(args, config);
     CHECK(!result.has_value());
     CHECK(config.kernel == "scalar");
@@ -163,6 +164,7 @@ void test_command_line_success() {
     CHECK(config.center_y_text == "0.5");
     CHECK(config.animation.start_zoom == 2.0);
     CHECK(config.animation.end_zoom == 1024.0);
+    CHECK(config.animation.easing == mandelbrot::ZoomEasing::Linear);
     CHECK(config.perturbation_threshold_ulps == 8.0);
     CHECK(config.force_direct);
     CHECK(config.gpu_bla);
@@ -187,6 +189,13 @@ void test_command_line_success() {
     const auto bad_precision_result = parse(bad_precision_args, bad_precision);
     CHECK(bad_precision_result.has_value());
     CHECK(*bad_precision_result == ExitStatus::InvalidArgument);
+
+    RenderConfig bad_easing;
+    std::vector<std::string> bad_easing_args = {"prog", "--easing", "bounce"};
+    const auto bad_easing_result = parse(bad_easing_args, bad_easing);
+    CHECK(bad_easing_result.has_value());
+    CHECK(*bad_easing_result == ExitStatus::InvalidArgument);
+    CHECK(bad_easing.animation.easing == mandelbrot::ZoomEasing::Smoothstep);
 }
 
 void test_command_line_high_precision_center_text() {
@@ -333,9 +342,10 @@ void test_command_line_boundaries_accepted() {
 }
 
 // The zoom animation interpolates exponentially between start and end zoom
-// with a cubic ease: the first frame is start_zoom, the last frame is exactly
-// end_zoom (or the historical depth factor when end_zoom is not set), and
-// single-frame sequences stay at start_zoom.
+// with a selectable easing curve: smoothstep by default or linear with a
+// constant per-frame zoom ratio. The first frame is start_zoom, the last frame
+// is exactly end_zoom (or the historical depth factor when end_zoom is not
+// set), and single-frame sequences stay at start_zoom.
 void test_zoom_animation() {
     const auto close = [](double a, double b, double tolerance) {
         return std::abs(a - b) <= tolerance * std::max(1.0, std::abs(b));
@@ -369,6 +379,30 @@ void test_zoom_animation() {
     CHECK(mandelbrot::animation_zoom(0, 100, defaults) == defaults.start_zoom);
     CHECK(close(mandelbrot::animation_zoom(999, 1000, defaults),
                 mandelbrot::default_end_zoom(defaults.start_zoom), 1e-9));
+
+    // Linear easing uses a constant per-frame zoom ratio (exponential
+    // interpolation with eased == progress).
+    const mandelbrot::ZoomAnimation linear{.start_zoom=1.0, .end_zoom=256.0,
+                                           .easing=mandelbrot::ZoomEasing::Linear};
+    CHECK(mandelbrot::animation_zoom(0, 9, linear) == 1.0);
+    for (int frame = 0; frame <= 8; ++frame) {
+        CHECK(close(mandelbrot::animation_zoom(frame, 9, linear),
+                    std::pow(256.0, static_cast<double>(frame) / 8.0), 1e-9));
+    }
+    CHECK(close(mandelbrot::animation_zoom(2, 9, linear), 4.0, 1e-9));
+    CHECK(close(mandelbrot::animation_zoom(8, 9, linear), 256.0, 1e-9));
+    CHECK(mandelbrot::animation_zoom(4, 9, linear) !=
+          mandelbrot::animation_zoom(4, 9, custom));
+    CHECK(std::string(mandelbrot::zoom_easing_name(mandelbrot::ZoomEasing::Smoothstep)) ==
+          "smoothstep");
+    CHECK(std::string(mandelbrot::zoom_easing_name(mandelbrot::ZoomEasing::Linear)) ==
+          "linear");
+    mandelbrot::ZoomEasing parsed_easing = mandelbrot::ZoomEasing::Smoothstep;
+    CHECK(mandelbrot::zoom_easing_from_name("linear", parsed_easing));
+    CHECK(parsed_easing == mandelbrot::ZoomEasing::Linear);
+    CHECK(mandelbrot::zoom_easing_from_name("smoothstep", parsed_easing));
+    CHECK(parsed_easing == mandelbrot::ZoomEasing::Smoothstep);
+    CHECK(!mandelbrot::zoom_easing_from_name("bounce", parsed_easing));
 }
 
 template <typename T>

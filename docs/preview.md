@@ -46,9 +46,9 @@ vcpkg 动态 `glfw3.dll` 并随应用包复制；应用包还会在临时目录�
   新帧到达；双击或 `R` 重置视角。
 - **CPU 动画预览**：`Space` 播放/暂停，左右方向键逐帧（轻按切一帧；长按按动画 FPS 连续
   逐帧播放，按住期间用草稿帧、松开后请求最终帧），时间轴可拖动跳转；左侧面板可改
-  起始/结束缩放、时长与 FPS。播放中仅在渲染线程空闲时请求下一帧草稿，慢渲染时也能持续
-  发布新帧而不至于让所有草稿过期、卡在同一旧帧。**Set current as end** 将当前视角
-  （中心与缩放）设为动画终点，当前画面保持不变。
+  缓动（`smoothstep`/`linear`）、起始/结束缩放、时长与 FPS。播放中仅在渲染线程空闲时请求
+  下一帧草稿，慢渲染时也能持续发布新帧而不至于让所有草稿过期、卡在同一旧帧。
+  **Set current as end** 将当前视角（中心与缩放）设为动画终点，当前画面保持不变。
 - **侧边栏与全屏**：不再在画布左上角绘制 HUD 小字；`H`（或 Overlay/叠加显示 区域的
   **Show sidebar**）显示/隐藏整个左侧边栏。侧边栏覆盖在画布左侧，不参与画布宽度与渲染分辨率
   计算，所以显示/隐藏侧边栏不会改变预览画面的大小、位置或视角；侧边栏区域内的鼠标事件不会
@@ -80,7 +80,7 @@ vcpkg 动态 `glfw3.dll` 并随应用包复制；应用包还会在临时目录�
   **Cancel image export** 取消。
 - **生成视频**：Video export 区域填写输出路径、选择编码器（默认 `mandelbrot_preview.mp4` /
   `mp4v`）与质量（默认使用编码器默认质量，或取消勾选后设置 0–100）；点击
-  **Generate video** 使用当前动画参数（中心、起止缩放、时长、FPS）、所选分辨率与渲染
+  **Generate video** 使用当前动画参数（中心、起止缩放、缓动、时长、FPS）、所选分辨率与渲染
   设置导出；进度条显示帧数、渲染 FPS、已用时间/预计剩余时间，可 **Cancel export**，窗口
   标题栏同步显示导出百分比。导出在后台线程运行，先写同目录临时文件，成功后才替换目标文件，
   失败/取消不会留下半成品。
@@ -93,8 +93,9 @@ vcpkg 动态 `glfw3.dll` 并随应用包复制；应用包还会在临时目录�
   窗口带程序生成的图标，`F11` 切换无边框窗口全屏。配置保存在平台默认路径（Windows `%APPDATA%\MandelbrotExplorer\preview.ini`，
   Linux `$XDG_CONFIG_HOME/mandelbrot-explorer/preview.ini` 或 `~/.config/...`，macOS
   `~/Library/Application Support/MandelbrotExplorer/preview.ini`）；可用环境变量
-  `MB_PREVIEW_CONFIG` 指定其它路径。配置包含分辨率、侧边栏开关/宽度与语言选择；旧配置
-  缺少 `sidebar_width` 时使用默认 360 像素，旧配置的 `show_hud` 字段会兼容读取为侧边栏开关。
+  `MB_PREVIEW_CONFIG` 指定其它路径。配置包含分辨率、侧边栏开关/宽度与语言选择以及动画
+  缓动（`animation_easing`）；旧配置缺少 `sidebar_width` 时使用默认 360 像素，缺少
+  `animation_easing` 时默认 `smoothstep`，旧配置的 `show_hud` 字段会兼容读取为侧边栏开关。
 
 ## 渲染流程与精度策略
 

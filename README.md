@@ -297,6 +297,7 @@ powershell -ExecutionPolicy Bypass -File tools/smoke_test_windows_installer.ps1 
                       十进制字符串保留完整有效数字（HP 构建的深缩放需要）
 --start-zoom <value>  起始缩放（默认 0.8）
 --end-zoom <value>    结束缩放（默认 = 起始缩放 × 1.05^280；与起始相等即静态视角）
+--easing <name>       动画缓动：smoothstep|linear（默认 smoothstep；linear 为恒定逐帧倍率）
 --perturbation-threshold <ulps>
                       高精度轨道可用时，坐标间距低于该值时切换到扰动（默认 4）
 --force-direct        禁用高精度/扰动，强制 direct（仅计时/调试）
@@ -346,7 +347,7 @@ python tools/maxiter_summary.py \
 参数会被校验：宽/高 `[1, 32768]`、`--maxiter` `[1, 1000000]`、`--fps` `[0.001, 1000]`、
 `--duration` `[0.001, 86400]`、`--threads` `[0, 1024]`、`--quality` `[0, 100]`、`--device` `[-1, 255]`、`--center` 坐标
 `[-10, 10]`、`--start-zoom`/`--end-zoom` `[1e-12, 1e300]`（高精度中心字符串需提供足够位数）、`--perturbation-threshold`
-`[1, 1e9]`，`--codec` 限
+`[1, 1e9]`，`--easing` 限 `smoothstep|linear`，`--codec` 限
 `mp4v|h264|h265|vp9|av1|mjpg`，`--precision` 限 `float64|float32|double-single|ds`，
 `--palette` 限 `blackbody|grayscale|classic`，`--backend` 限
 `cpu|gpu|vulkan|cuda|auto`，且 `FPS × 时长 ≥ 1` 帧；非法输入会打印错误并退出。
@@ -365,8 +366,9 @@ python tools/maxiter_summary.py \
 | 5 | OpenCV 或运行期错误 |
 | 6 | 请求了 GPU 后端但对应 Vulkan/CUDA 不可用或不支持所需精度 |
 
-缩放动画默认围绕海马谷深焦点做指数缩放，缓动为三次贝塞尔（等价于 smoothstep）：每帧倍率由
-帧数推算，因此最后一帧精确到达 `--end-zoom`；`--start-zoom` 与 `--end-zoom` 相等即静态视角，
+缩放动画默认围绕海马谷深焦点做指数缩放，缓动默认为三次贝塞尔（等价于 smoothstep）；
+`--easing linear` 使用恒定逐帧倍率的线性推进（每帧缩放按等比递增/递减）。每帧倍率由帧数推算，
+因此最后一帧精确到达 `--end-zoom`；`--start-zoom` 与 `--end-zoom` 相等即静态视角，
 `--end-zoom` 小于起始值则是缩小动画。曲线与默认值定义在 `src/ViewSequence.h`。
 
 ### GPU 后端
@@ -461,7 +463,7 @@ vp.width = 1920; vp.height = 1080; vp.max_iterations = 2000; vp.threads = 0;
 vp.fps = 60; vp.duration_seconds = 10; vp.codec = "h264"; vp.quality = -1;
 mb_status status = mb_write_video(&vp, "zoom.mp4");   /* 无可用编码器时返回 MB_VIDEO_ERROR */
 ```
-动画曲线与 CLI 完全一致（共用 `src/ViewSequence.h`），编码器名称集合也一致（`src/VideoCodec.h`）。
+动画曲线与 CLI 完全一致（共用 `src/ViewSequence.h`，支持 smoothstep/linear 缓动），编码器名称集合也一致（`src/VideoCodec.h`）。
 
 Python 封装见 [`bindings/python`](bindings/python/README.md)（ctypes + numpy 零拷贝，无需编译）：
 
@@ -519,7 +521,7 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 
 已知限制：
 
-- 缓动曲线形状（三次贝塞尔）与每帧倍率的推算规则目前不可调，只能设置中心与两端的缩放值。
+- 缓动仅支持 `smoothstep`（三次贝塞尔）与 `linear`（恒定逐帧倍率），不支持自定义贝塞尔控制点或任意每帧倍率曲线；每帧倍率由帧数和起止缩放推算。
 - `--precision float32` 的坐标只有约 7 位有效十进制数字。缩放深度是否可用取决于**坐标量级的
   float ULP**，而不只是像素间距：中心坐标越大，相邻像素越容易舍入到同一个 float。CLI 会扫描实际
   float32 坐标，在相邻像素落到同一 float（0 ULP）或间距小于 2 ULP 时打印警告；深缩放请用

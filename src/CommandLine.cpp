@@ -56,7 +56,8 @@ const std::unordered_map<std::string, int> subcommand_index = {
     {"--device", 16},
     {"--perturbation-threshold", 17},
     {"--frame-times", 18},
-    {"--palette", 19}
+    {"--palette", 19},
+    {"--easing", 20}
 };
 
 auto parse_int(const std::string& value, const std::string& arg, int min_value, int max_value) -> std::optional<int> {
@@ -124,6 +125,8 @@ void print_usage(const char* program) {
               << "  --start-zoom <value>   Set the zoom of the first frame (default: " << defaults.animation.start_zoom << ")\n"
               << "  --end-zoom <value>     Set the zoom of the last frame (default: start-zoom * 1.05^280; equal to\n"
               << "                         start-zoom for a static video)\n"
+              << "  --easing <name>        Set animation easing: smoothstep|linear (default: "
+              << mandelbrot::zoom_easing_name(defaults.animation.easing) << ")\n"
               << "  --perturbation-threshold <ulps>\n"
               << "                         Switch to perturbation below this float64/float32 ULP spacing\n"
               << "                         when a high-precision orbit is available (default: " << defaults.perturbation_threshold_ulps << ")\n"
@@ -326,6 +329,13 @@ auto parse_command_line(std::span<char* const> args, RenderConfig& config) -> st
                         return ExitStatus::InvalidArgument;
                     }
                     config.palette = value;
+                    break;
+                case 20:
+                    if (!mandelbrot::zoom_easing_from_name(value, config.animation.easing)) {
+                        std::cerr << "Unknown easing for " << arg << ": " << value
+                                  << " (expected smoothstep or linear)\n";
+                        return ExitStatus::InvalidArgument;
+                    }
                     break;
                 default:
                     std::cerr << "Unsolved argument: " << arg << "\nPlease report this bug.\n";

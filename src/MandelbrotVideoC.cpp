@@ -61,6 +61,8 @@ constexpr std::size_t backend_params_size =
     offsetof(mb_video_params, backend) + sizeof(mb_backend);
 constexpr std::size_t device_params_size =
     offsetof(mb_video_params, device) + sizeof(int);
+constexpr std::size_t easing_params_size =
+    offsetof(mb_video_params, easing) + sizeof(mb_easing);
 
 auto require_params(const mb_video_params* params) -> bool {
     if (params == nullptr) {
@@ -175,6 +177,17 @@ mb_status mb_write_video(const mb_video_params* params, const char* path) {
     if (has_device && params->device < -1) {
         last_error = "device must be -1 or a non-negative index";
         return MB_INVALID_ARGUMENT;
+    }
+    const bool has_easing = params->struct_size >= easing_params_size;
+    if (has_easing) {
+        if (params->easing == MB_EASING_LINEAR) {
+            animation.easing = mandelbrot::ZoomEasing::Linear;
+        } else if (params->easing == MB_EASING_SMOOTHSTEP) {
+            animation.easing = mandelbrot::ZoomEasing::Smoothstep;
+        } else {
+            last_error = "unknown easing";
+            return MB_INVALID_ARGUMENT;
+        }
     }
     return guard([&] {
         std::unique_ptr<RenderBackend> backend;

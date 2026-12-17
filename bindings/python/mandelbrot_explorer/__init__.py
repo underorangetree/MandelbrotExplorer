@@ -266,6 +266,8 @@ class _VideoParams(ctypes.Structure):
         ("backend", c_int),
         ("reserved2", c_int),
         ("device", c_int),
+        ("reserved3", c_int),
+        ("easing", c_int),
     ]
 
 
@@ -354,6 +356,14 @@ def _backend_value(name: str) -> int:
         return _BACKENDS[name.lower()]
     except KeyError:
         raise ValueError(f"backend must be one of {sorted(_BACKENDS)}, got {name!r}") from None
+
+
+def _easing_value(name: str) -> int:
+    values = {"smoothstep": 0, "linear": 1}
+    try:
+        return values[name.lower()]
+    except KeyError:
+        raise ValueError(f"easing must be one of {sorted(values)}, got {name!r}") from None
 
 
 def version() -> str:
@@ -652,14 +662,16 @@ def write_video(path: str, width: int = 1920, height: int = 1080, *, max_iterati
                 codec: str | None = None, quality: int = -1,
                 center: tuple[float, float] | None = None,
                 start_zoom: float | None = None, end_zoom: float | None = None,
+                easing: str = "smoothstep",
                 precision: str = "float64", backend: str = "cpu", device: int = -1,
                 library: str | None = None) -> None:
     """Renders the zoom animation and writes it to ``path``.
 
-    ``center``, ``start_zoom`` and ``end_zoom`` customize the view; the defaults
-    reproduce the application's animation, and ``start_zoom == end_zoom`` renders
-    a static view. Needs the optional OpenCV-based ``mandelbrot_explorer_video``
-    library. Raises :class:`VideoError` when no usable encoder is available, and
+    ``center``, ``start_zoom``, ``end_zoom`` and ``easing`` (``smoothstep`` or
+    ``linear``) customize the animation; the defaults reproduce the
+    application's animation, and ``start_zoom == end_zoom`` renders a static
+    view. Needs the optional OpenCV-based ``mandelbrot_explorer_video`` library.
+    Raises :class:`VideoError` when no usable encoder is available, and
     :class:`FileNotFoundError` when the library itself is not built.
     """
     if library is not None:
@@ -686,4 +698,6 @@ def write_video(path: str, width: int = 1920, height: int = 1080, *, max_iterati
     params.backend = _backend_value(backend)
     params.reserved2 = 0
     params.device = int(device)
+    params.reserved3 = 0
+    params.easing = _easing_value(easing)
     _check_video(_lib_video().mb_write_video(ctypes.byref(params), str(path).encode()))

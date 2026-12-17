@@ -695,6 +695,15 @@ void draw_panel(PreviewController& controller, bool& show_sidebar, PreviewExport
         double fps = controller.animation_fps();
         bool animation_changed = false;
         bool timing_changed = false;
+        const char* easing_items[] = {"smoothstep", "linear"};
+        int easing_index =
+            animation.easing == mandelbrot::ZoomEasing::Linear ? 1 : 0;
+        if (ImGui::Combo(tr(chinese, "Easing", "缓动"), &easing_index, easing_items,
+                         static_cast<int>(std::size(easing_items)))) {
+            animation.easing = easing_index == 1 ? mandelbrot::ZoomEasing::Linear
+                                                 : mandelbrot::ZoomEasing::Smoothstep;
+            animation_changed = true;
+        }
         if (ImGui::InputDouble(tr(chinese, "Start zoom", "起始缩放"), &start_zoom, 0.0,
                                0.0, "%.6g")) {
             if (start_zoom > 0.0 && std::isfinite(start_zoom)) {
