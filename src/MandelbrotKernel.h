@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include "BlaTable.h"
+#include "ColorPalette.h"
 #include "ReferenceOrbit.h"
 #include "SeriesApproximation.h"
 
@@ -33,6 +34,7 @@ struct RowContextT {
     // and row_ptr may be null when only the counts are requested.
     std::int32_t* iterations = nullptr;
     std::size_t iterations_step = 0;          // row stride in bytes, unused inside a row
+    bool smooth_color = false;                // use the continuous smooth lookup
 };
 
 using RowContext = RowContextT<double>;
@@ -68,6 +70,7 @@ struct PerturbationRowContext {
     // relative to the primary center.
     const mandelbrot::SecondaryReferenceOrbit* secondary_orbits = nullptr;
     int secondary_orbit_count = 0;
+    bool smooth_color = false;
 };
 
 using PerturbationRowKernel = void (*)(const PerturbationRowContext&);

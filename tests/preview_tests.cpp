@@ -43,7 +43,7 @@ auto make_cpu_settings(int width, int height, int max_iterations) -> RenderSetti
     settings.threads = 1;
     settings.backend = "cpu";
     settings.precision = "float64";
-    settings.palette = "blackbody";
+    settings.color.palette = "blackbody";
     return settings;
 }
 
@@ -499,7 +499,7 @@ void test_unified_config_roundtrip() {
     source.settings.threads = 3;
     source.settings.backend = "cpu";
     source.settings.precision = "float32";
-    source.settings.palette = "classic";
+    source.settings.color.palette = "classic";
     source.settings.kernel = "avx2";
     source.settings.device = 1;
     source.settings.perturbation_threshold_ulps = 7.5;
@@ -524,7 +524,7 @@ void test_unified_config_roundtrip() {
     CHECK(job.codec == "h265" && job.quality == 77);
     CHECK(job.settings.animation.easing == mandelbrot::ZoomEasing::Linear);
 
-    const std::string path = "preview_unified_config_test.ini";
+    const std::string path = "preview_unified_config_test.toml";
     std::remove(path.c_str());
     std::string error;
     CHECK(mandelbrot::save_render_job_config(path, job, error));
@@ -568,7 +568,7 @@ void test_unified_config_roundtrip() {
 
     // A preview config saved by the GUI can be imported by the CLI loader:
     // export_width/export_height and the export_* fields win over viewport data.
-    const std::string preview_path = "preview_config_as_unified_test.ini";
+    const std::string preview_path = "preview_config_as_unified_test.toml";
     CHECK(save_preview_config(preview_path, source, error));
     mandelbrot::RenderJobConfig from_preview;
     CHECK(mandelbrot::load_render_job_config(preview_path, from_preview, error));
@@ -589,7 +589,7 @@ void test_unified_config_roundtrip() {
 }
 
 void test_preview_config_roundtrip() {
-    const std::string path = "preview_config_test.ini";
+    const std::string path = "preview_config_test.toml";
     std::remove(path.c_str());
     const PreviewConfig defaults;
     CHECK(defaults.export_settings.width == 1920);
@@ -602,7 +602,12 @@ void test_preview_config_roundtrip() {
     expected.settings.threads = 3;
     expected.settings.backend = "cpu";
     expected.settings.precision = "float32";
-    expected.settings.palette = "classic";
+    expected.settings.color.palette = "custom";
+    expected.settings.color.stops = {
+        {{0, 0, 0}, 0.0}, {{255, 0, 0}, 0.25}, {{255, 255, 255}, 1.0}};
+    expected.settings.color.cycle = 48;
+    expected.settings.color.smooth = true;
+    expected.settings.color.interior_color = {0x10, 0x20, 0x30};
     expected.settings.kernel = "avx2";
     expected.settings.device = 1;
     expected.settings.perturbation_threshold_ulps = 7.5;
@@ -646,7 +651,18 @@ void test_preview_config_roundtrip() {
     CHECK(loaded.settings.threads == expected.settings.threads);
     CHECK(loaded.settings.backend == expected.settings.backend);
     CHECK(loaded.settings.precision == expected.settings.precision);
-    CHECK(loaded.settings.palette == expected.settings.palette);
+    CHECK(loaded.settings.color.palette == expected.settings.color.palette);
+    CHECK(loaded.settings.color.stops.size() == expected.settings.color.stops.size());
+    for (std::size_t index = 0; index < expected.settings.color.stops.size(); ++index) {
+        CHECK(loaded.settings.color.stops[index].position ==
+              expected.settings.color.stops[index].position);
+        CHECK(loaded.settings.color.stops[index].rgb ==
+              expected.settings.color.stops[index].rgb);
+    }
+    CHECK(loaded.settings.color.cycle == expected.settings.color.cycle);
+    CHECK(loaded.settings.color.smooth == expected.settings.color.smooth);
+    CHECK(loaded.settings.color.interior_color ==
+          expected.settings.color.interior_color);
     CHECK(loaded.settings.kernel == expected.settings.kernel);
     CHECK(loaded.settings.device == expected.settings.device);
     CHECK(std::fabs(loaded.settings.perturbation_threshold_ulps - 7.5) < 1e-12);
@@ -687,15 +703,15 @@ void test_preview_config_roundtrip() {
     PreviewConfig untouched;
     untouched.zoom = 123.0;
     error.clear();
-    CHECK(load_preview_config("preview_config_missing_test.ini", untouched, error));
+    CHECK(load_preview_config("preview_config_missing_test.toml", untouched, error));
     CHECK(untouched.zoom == 123.0);
     CHECK(error.empty());
 
-    // Malformed values are rejected with a clear error.
-    const std::string bad_path = "preview_config_bad_test.ini";
+    // Malformed TOML values are rejected with a clear error.
+    const std::string bad_path = "preview_config_bad_test.toml";
     {
         std::ofstream bad(bad_path, std::ios::binary | std::ios::trunc);
-        bad << "version=1\nmax_iterations=oops\n";
+        bad << "version = 1\n[render]\nmax_iterations = \"oops\"\n";
     }
     PreviewConfig bad;
     CHECK(!load_preview_config(bad_path, bad, error));
@@ -703,37 +719,36 @@ void test_preview_config_roundtrip() {
     std::remove(bad_path.c_str());
     {
         std::ofstream bad_language(bad_path, std::ios::binary | std::ios::trunc);
-        bad_language << "version=1\nlanguage=fr\n";
+        bad_language << "version = 1\n[preview]\nlanguage = \"fr\"\n";
     }
     CHECK(!load_preview_config(bad_path, bad, error));
     CHECK(error.find("language") != std::string::npos);
     std::remove(bad_path.c_str());
     {
         std::ofstream bad_sidebar(bad_path, std::ios::binary | std::ios::trunc);
-        bad_sidebar << "version=1\nsidebar_width=0\n";
+        bad_sidebar << "version = 1\n[preview]\nsidebar_width = 0\n";
     }
     CHECK(!load_preview_config(bad_path, bad, error));
     CHECK(error.find("sidebar width") != std::string::npos);
     std::remove(bad_path.c_str());
 
-    // Older configs with the former show_hud key are still accepted as the
-    // sidebar visibility setting, and a missing sidebar_width keeps the default.
-    const std::string legacy_path = "preview_config_legacy_test.ini";
+    // Missing sections keep defaults; malformed easing is rejected.
+    const std::string minimal_path = "preview_config_minimal_test.toml";
     {
-        std::ofstream legacy(legacy_path, std::ios::binary | std::ios::trunc);
-        legacy << "version=1\nshow_hud=0\n";
+        std::ofstream minimal(minimal_path, std::ios::binary | std::ios::trunc);
+        minimal << "version = 1\n";
     }
-    PreviewConfig legacy;
+    PreviewConfig minimal;
     error.clear();
-    CHECK(load_preview_config(legacy_path, legacy, error));
-    CHECK(!legacy.show_sidebar);
-    CHECK(legacy.sidebar_width == 360.0);
-    CHECK(legacy.settings.animation.easing == mandelbrot::ZoomEasing::Smoothstep);
-    std::remove(legacy_path.c_str());
+    CHECK(load_preview_config(minimal_path, minimal, error));
+    CHECK(minimal.settings.animation.easing == mandelbrot::ZoomEasing::Smoothstep);
+    CHECK(minimal.settings.color.palette == "blackbody");
+    CHECK(minimal.sidebar_width == 360.0);
+    std::remove(minimal_path.c_str());
 
     {
         std::ofstream bad_easing(bad_path, std::ios::binary | std::ios::trunc);
-        bad_easing << "version=1\nanimation_easing=bounce\n";
+        bad_easing << "version = 1\n[animation]\neasing = \"bounce\"\n";
     }
     CHECK(!load_preview_config(bad_path, bad, error));
     CHECK(error.find("animation easing") != std::string::npos);

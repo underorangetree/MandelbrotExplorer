@@ -7,15 +7,16 @@ namespace {
 
 constexpr double glitch_g = 1e-8;
 
-void write_pixel(const PerturbationRowContext& context, int col, int iteration) {
+void write_pixel(const PerturbationRowContext& context, int col, int iteration,
+                 double escape_r2 = 0.0) {
     if (context.iterations != nullptr) {
         context.iterations[col] = iteration;
     }
     if (context.row_ptr != nullptr) {
         uint8_t* const pixel_ptr = context.row_ptr + (col * 3);
-        pixel_ptr[0] = context.color_map[iteration][0];
-        pixel_ptr[1] = context.color_map[iteration][1];
-        pixel_ptr[2] = context.color_map[iteration][2];
+        mandelbrot::write_pixel_color(pixel_ptr, context.color_map, context.max_iterations,
+                                      iteration, escape_r2,
+                                      context.smooth_color && iteration < context.max_iterations);
     }
 }
 
@@ -23,7 +24,8 @@ void write_pixel(const PerturbationRowContext& context, int col, int iteration) 
 // Returns -1 when that reference also glitches or does not cover max_iterations.
 auto render_with_secondary_reference(const mandelbrot::SecondaryReferenceOrbit& reference,
                                      double dc_real, double dc_imag,
-                                     int max_iterations) -> int {
+                                     int max_iterations, double& escape_r2) -> int {
+    escape_r2 = 0.0;
     const int orbit_points = static_cast<int>(reference.size());
     if (orbit_points <= max_iterations) {
         return -1;
@@ -36,6 +38,7 @@ auto render_with_secondary_reference(const mandelbrot::SecondaryReferenceOrbit& 
         const double zi = reference.imag[static_cast<std::size_t>(iter)] + dzi;
         const double magnitude = (zr * zr) + (zi * zi);
         if (magnitude >= 4.0) {
+            escape_r2 = magnitude;
             break;
         }
         if (iter > 0) {
@@ -66,7 +69,9 @@ auto render_with_secondary_reference(const mandelbrot::SecondaryReferenceOrbit& 
 }
 
 auto resolve_glitch_with_secondary_orbits(const PerturbationRowContext& context,
-                                          double c_real, double c_imag) -> int {
+                                          double c_real, double c_imag,
+                                          double& escape_r2) -> int {
+    escape_r2 = 0.0;
     if (context.secondary_orbits == nullptr || context.secondary_orbit_count <= 0) {
         return -1;
     }
@@ -78,9 +83,11 @@ auto resolve_glitch_with_secondary_orbits(const PerturbationRowContext& context,
         }
         const double dc_real = c_real - reference.offset_real;
         const double dc_imag = c_imag - reference.offset_imag;
-        const int result = render_with_secondary_reference(reference, dc_real, dc_imag,
-                                                           context.max_iterations);
+        double secondary_r2 = 0.0;
+        const int result = render_with_secondary_reference(
+            reference, dc_real, dc_imag, context.max_iterations, secondary_r2);
         if (result >= 0) {
+            escape_r2 = secondary_r2;
             return result;
         }
     }
@@ -105,11 +112,12 @@ void render_row_perturbation_scalar(const PerturbationRowContext& context) {
         const double delta_real =
             context.center_low_real + ((col - (context.width / 2)) * context.delta);
         const double delta_imag = row_offset;
+        double escape_r2 = 0.0;
         if (orbit_points <= context.max_iterations) {
-            const int rebased =
-                resolve_glitch_with_secondary_orbits(context, delta_real, delta_imag);
+            const int rebased = resolve_glitch_with_secondary_orbits(
+                context, delta_real, delta_imag, escape_r2);
             if (rebased >= 0) {
-                write_pixel(context, col, rebased);
+                write_pixel(context, col, rebased, escape_r2);
                 continue;
             }
         }
@@ -120,7 +128,9 @@ void render_row_perturbation_scalar(const PerturbationRowContext& context) {
         while (iter < context.max_iterations) {
             const double zr = context.reference_real[iter] + dzr;
             const double zi = context.reference_imag[iter] + dzi;
-            if ((zr * zr) + (zi * zi) >= 4.0) {
+            const double magnitude = (zr * zr) + (zi * zi);
+            if (magnitude >= 4.0) {
+                escape_r2 = magnitude;
                 break;
             }
 
@@ -139,6 +149,10 @@ void render_row_perturbation_scalar(const PerturbationRowContext& context) {
                     next_zr = zr2 - zi2 + cr;
                     ++iter;
                 }
+                if (iter < context.max_iterations) {
+                    escape_r2 =
+                        (next_zr * next_zr) + (next_zi * next_zi);
+                }
                 break;
             }
 
@@ -156,7 +170,7 @@ void render_row_perturbation_scalar(const PerturbationRowContext& context) {
             ++iter;
         }
 
-        write_pixel(context, col, iter);
+        write_pixel(context, col, iter, escape_r2);
     }
 }
 
@@ -176,13 +190,17 @@ void render_row_perturbation_bla(const PerturbationRowContext& context) {
     const double center_real = context.reference_real[1];
     const double center_imag = context.reference_imag[1];
 
-    const auto direct_finish = [&](double zr, double zi, double cr, double ci, int& iter) {
+    const auto direct_finish = [&](double zr, double zi, double cr, double ci, int& iter,
+                                   double& escape_r2) {
         while (iter < context.max_iterations && (zr * zr) + (zi * zi) < 4.0) {
             const double zr2 = zr * zr;
             const double zi2 = zi * zi;
             zi = (2.0 * zr * zi) + ci;
             zr = zr2 - zi2 + cr;
             ++iter;
+        }
+        if (iter < context.max_iterations) {
+            escape_r2 = (zr * zr) + (zi * zi);
         }
     };
 
@@ -193,6 +211,7 @@ void render_row_perturbation_bla(const PerturbationRowContext& context) {
         double dzr = 0.0;
         double dzi = 0.0;
         int iter = 0;
+        double escape_r2 = 0.0;
         if (context.sa != nullptr && context.sa->term_count > 0) {
             const int skip = context.sa->skip_iterations;
             if (skip >= 1 && skip < orbit_points && skip < context.max_iterations) {
@@ -214,25 +233,28 @@ void render_row_perturbation_bla(const PerturbationRowContext& context) {
             if (iter + 1 >= orbit_points) {
                 const double zr = context.reference_real[iter] + dzr;
                 const double zi = context.reference_imag[iter] + dzi;
-                direct_finish(zr, zi, center_real + c_real, center_imag + c_imag, iter);
+                direct_finish(zr, zi, center_real + c_real, center_imag + c_imag, iter,
+                              escape_r2);
                 break;
             }
             const double zr = context.reference_real[iter] + dzr;
             const double zi = context.reference_imag[iter] + dzi;
             const double magnitude = (zr * zr) + (zi * zi);
             if (magnitude >= 4.0) {
+                escape_r2 = magnitude;
                 break;
             }
             const double ref_magnitude =
                 (context.reference_real[iter] * context.reference_real[iter]) +
                 (context.reference_imag[iter] * context.reference_imag[iter]);
             if (iter > 0 && magnitude < glitch_g * ref_magnitude) {
-                const int rebased =
-                    resolve_glitch_with_secondary_orbits(context, c_real, c_imag);
+                const int rebased = resolve_glitch_with_secondary_orbits(
+                    context, c_real, c_imag, escape_r2);
                 if (rebased >= 0) {
                     iter = rebased;
                 } else {
-                    direct_finish(zr, zi, center_real + c_real, center_imag + c_imag, iter);
+                    direct_finish(zr, zi, center_real + c_real, center_imag + c_imag, iter,
+                                  escape_r2);
                 }
                 break;
             }
@@ -307,6 +329,6 @@ void render_row_perturbation_bla(const PerturbationRowContext& context) {
             ++iter;
         }
 
-        write_pixel(context, col, iter);
+        write_pixel(context, col, iter, escape_r2);
     }
 }

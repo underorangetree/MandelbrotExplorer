@@ -61,6 +61,7 @@ public:
     void set_backend(const std::string& backend);
     void set_precision(const std::string& precision);
     void set_palette(const std::string& palette);
+    void set_color_settings(const mandelbrot::ColorSettings& color);
     void set_max_iterations(int max_iterations);
     void set_device(int device);
     void set_kernel(const std::string& kernel);

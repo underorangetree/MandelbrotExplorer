@@ -13,6 +13,69 @@ __device__ __forceinline__ Real fma_real(Real a, Real b, Real c) {
     }
 }
 
+__device__ __forceinline__ unsigned int cuda_color_for_pixel(
+    const unsigned int* color_map,
+    int max_iterations,
+    int iter,
+    double escape_r2,
+    bool smooth) {
+    if (!smooth || iter >= max_iterations) {
+        return color_map[iter];
+    }
+    double value = escape_r2;
+    if (!(value >= 4.0)) {
+        value = 4.0;
+    } else if (value > 256.0) {
+        value = 256.0;
+    }
+    const double scaled = (value - 4.0) * (512.0 / 252.0);
+    int table_index = static_cast<int>(scaled);
+    if (table_index >= 512) {
+        table_index = 511;
+    }
+    if (table_index < 0) {
+        table_index = 0;
+    }
+    const double fraction = scaled - static_cast<double>(table_index);
+    const unsigned int table_base =
+        static_cast<unsigned int>(max_iterations + 1 + table_index);
+    const double a = static_cast<double>(__uint_as_float(color_map[table_base]));
+    const double b = static_cast<double>(__uint_as_float(color_map[table_base + 1U]));
+    const double correction = a + ((b - a) * fraction);
+    const double max_position =
+        max_iterations > 1 ? static_cast<double>(max_iterations - 1) : 0.0;
+    double position = static_cast<double>(iter) + correction;
+    if (!(position >= 0.0)) {
+        position = 0.0;
+    } else if (position > max_position) {
+        position = max_position;
+    }
+    int index = static_cast<int>(position);
+    if (index >= max_iterations) {
+        index = max_iterations - 1;
+    }
+    if (index < 0) {
+        index = 0;
+    }
+    const int next = index + 1 < max_iterations ? index + 1 : index;
+    const double t = position - static_cast<double>(index);
+    const unsigned int ca = color_map[index];
+    const unsigned int cb = color_map[next];
+    unsigned int result = 0U;
+    for (int shift = 0; shift < 24; shift += 8) {
+        const double av = static_cast<double>((ca >> shift) & 255U);
+        const double bv = static_cast<double>((cb >> shift) & 255U);
+        int rounded = static_cast<int>(av + ((bv - av) * t) + 0.5);
+        if (rounded < 0) {
+            rounded = 0;
+        } else if (rounded > 255) {
+            rounded = 255;
+        }
+        result |= static_cast<unsigned int>(rounded) << shift;
+    }
+    return result;
+}
+
 // Mirrors the CPU scalar kernel (and the Vulkan shader) operation for
 // operation. Each thread renders one pixel of the padded storage width.
 template <typename Real>
@@ -43,6 +106,7 @@ __device__ __forceinline__ void mandelbrot_pixel(
     const bool in_bulb = fma_real(xp1, xp1, y2) <= static_cast<Real>(1.0 / 16.0);
 
     int iter = 0;
+    Real escape_r2 = static_cast<Real>(0.0);
     if (in_cardioid || in_bulb) {
         iter = max_iterations;
     } else {
@@ -59,6 +123,7 @@ __device__ __forceinline__ void mandelbrot_pixel(
             ri = r * i;
             ++iter;
         }
+        escape_r2 = r2 + i2;
     }
 
     const unsigned int index = static_cast<unsigned int>(y) * static_cast<unsigned int>(width) +
@@ -67,7 +132,9 @@ __device__ __forceinline__ void mandelbrot_pixel(
         iterations_out[index] = iter;
     }
     if ((write_mask & 2) != 0) {
-        const unsigned int color = color_map[iter];
+        const unsigned int color = cuda_color_for_pixel(
+            color_map, max_iterations, iter, static_cast<double>(escape_r2),
+            (write_mask & 4) != 0);
         const unsigned int offset = index * 3U;
         colors[offset + 0] = static_cast<unsigned char>(color & 0xFFU);
         colors[offset + 1] = static_cast<unsigned char>((color >> 8U) & 0xFFU);
@@ -161,6 +228,7 @@ extern "C" __global__ void mandelbrot_ds(
     const bool in_bulb =
         ds_value(ds_add(ds_mul(xp1, xp1), y2)) <= 0.0625F;
     int iter = 0;
+    double escape_r2 = 0.0;
     if (in_cardioid || in_bulb) {
         iter = max_iterations;
     } else {
@@ -177,6 +245,7 @@ extern "C" __global__ void mandelbrot_ds(
             ri = ds_mul(r, i);
             ++iter;
         }
+        escape_r2 = static_cast<double>(ds_value(ds_add(r2, i2)));
     }
     const unsigned int index =
         static_cast<unsigned int>(y) * static_cast<unsigned int>(width) +
@@ -185,7 +254,8 @@ extern "C" __global__ void mandelbrot_ds(
         iterations_out[index] = iter;
     }
     if ((write_mask & 2) != 0) {
-        const unsigned int color = color_map[iter];
+        const unsigned int color = cuda_color_for_pixel(
+            color_map, max_iterations, iter, escape_r2, (write_mask & 4) != 0);
         const unsigned int offset = index * 3U;
         colors[offset + 0] = static_cast<unsigned char>(color & 0xFFU);
         colors[offset + 1] = static_cast<unsigned char>((color >> 8U) & 0xFFU);
@@ -204,7 +274,8 @@ struct BlaEntryGpu {
 };
 
 __device__ __forceinline__ void bla_direct_finish(
-    double zr, double zi, double cr, double ci, int& iter, int max_iterations) {
+    double zr, double zi, double cr, double ci, int& iter, int max_iterations,
+    double& escape_r2) {
     while (iter < max_iterations &&
            __dadd_rn(__dmul_rn(zr, zr), __dmul_rn(zi, zi)) < 4.0) {
         const double zr2 = __dmul_rn(zr, zr);
@@ -212,6 +283,9 @@ __device__ __forceinline__ void bla_direct_finish(
         zi = __dadd_rn(__dmul_rn(__dmul_rn(2.0, zr), zi), ci);
         zr = __dadd_rn(__dsub_rn(zr2, zi2), cr);
         ++iter;
+    }
+    if (iter < max_iterations) {
+        escape_r2 = __dadd_rn(__dmul_rn(zr, zr), __dmul_rn(zi, zi));
     }
 }
 
@@ -222,7 +296,9 @@ __device__ __forceinline__ int run_secondary_reference(
     double dc_real,
     double dc_imag,
     int max_iterations,
-    double glitch_g) {
+    double glitch_g,
+    double& escape_r2) {
+    escape_r2 = 0.0;
     const mandelbrot::SecondaryReferenceInfoGpu info = infos[index];
     if (info.points <= max_iterations) {
         return -1;
@@ -237,6 +313,7 @@ __device__ __forceinline__ int run_secondary_reference(
         const double magnitude =
             __dadd_rn(__dmul_rn(zr, zr), __dmul_rn(zi, zi));
         if (magnitude >= 4.0) {
+            escape_r2 = magnitude;
             break;
         }
         if (iter > 0) {
@@ -308,6 +385,7 @@ extern "C" __global__ void mandelbrot_bla_f64(
     double dzr = 0.0;
     double dzi = 0.0;
     int iter = 0;
+    double escape_r2 = 0.0;
     if (sa != nullptr && sa->skip_iterations >= 1 && sa->term_count > 0 &&
         sa->skip_iterations < max_iterations && sa->skip_iterations < reference_points) {
         const int skip = sa->skip_iterations;
@@ -347,6 +425,7 @@ extern "C" __global__ void mandelbrot_bla_f64(
             const double magnitude =
                 __dadd_rn(__dmul_rn(zr, zr), __dmul_rn(zi, zi));
             if (magnitude >= 4.0) {
+                escape_r2 = magnitude;
                 break;
             }
             const double ref_real = z_real[iter];
@@ -357,11 +436,13 @@ extern "C" __global__ void mandelbrot_bla_f64(
                 int resolved = -1;
                 for (int index = 0; index < secondary_count; ++index) {
                     const mandelbrot::SecondaryReferenceInfoGpu info = secondary_infos[index];
+                    double secondary_r2 = 0.0;
                     resolved = run_secondary_reference(
                         secondary_points, secondary_infos, index,
                         dc_real - info.offset_real, dc_imag - info.offset_imag,
-                        max_iterations, glitch_g);
+                        max_iterations, glitch_g, secondary_r2);
                     if (resolved >= 0) {
+                        escape_r2 = secondary_r2;
                         break;
                     }
                 }
@@ -371,7 +452,7 @@ extern "C" __global__ void mandelbrot_bla_f64(
                 }
                 const double cr = z_real[1] + dc_real;
                 const double ci = z_imag[1] + dc_imag;
-                bla_direct_finish(zr, zi, cr, ci, iter, max_iterations);
+                bla_direct_finish(zr, zi, cr, ci, iter, max_iterations, escape_r2);
                 break;
             }
         }
@@ -432,7 +513,8 @@ extern "C" __global__ void mandelbrot_bla_f64(
         iterations_out[index] = iter;
     }
     if ((write_mask & 2) != 0) {
-        const unsigned int color = color_map[iter];
+        const unsigned int color = cuda_color_for_pixel(
+            color_map, max_iterations, iter, escape_r2, (write_mask & 4) != 0);
         const unsigned int offset = index * 3U;
         colors[offset + 0U] = static_cast<unsigned char>(color & 0xFFU);
         colors[offset + 1U] = static_cast<unsigned char>((color >> 8U) & 0xFFU);

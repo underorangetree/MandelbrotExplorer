@@ -182,6 +182,25 @@ MB_API double mb_float32_min_step_ulps(const mb_context* ctx);
  * renders only. */
 MB_API mb_status mb_set_pixel_order(mb_context* ctx, mb_pixel_order order);
 
+/* Color configuration. Builtin palettes are "blackbody" (default),
+ * "grayscale" and "classic"; "custom" uses mb_set_palette_stops(). */
+MB_API mb_status mb_set_palette(mb_context* ctx, const char* palette);
+MB_API const char* mb_palette(const mb_context* ctx);
+/* Custom palette stops: "#RRGGBB,..." (uniform) or "#RRGGBB@pos,..."
+ * (explicit positions); setting stops selects the custom palette. */
+MB_API mb_status mb_set_palette_stops(mb_context* ctx, const char* stops);
+MB_API const char* mb_palette_stops(const mb_context* ctx);
+/* 0 = normalize custom gradient over max_iterations, >0 = repeat every N
+ * iterations. */
+MB_API mb_status mb_set_palette_cycle(mb_context* ctx, int cycle);
+MB_API int mb_palette_cycle(const mb_context* ctx);
+/* 0 = integer iteration colors (default), 1 = smooth linear-table coloring. */
+MB_API mb_status mb_set_smooth_color(mb_context* ctx, int enabled);
+MB_API int mb_smooth_color(const mb_context* ctx);
+/* Interior color packed as 0xRRGGBB (default 0x000000). */
+MB_API mb_status mb_set_interior_color(mb_context* ctx, uint32_t rgb);
+MB_API uint32_t mb_interior_color(const mb_context* ctx);
+
 /* Renders into the internal buffer. mb_frame_data() then points to
  * `height` rows of BGR8 pixels with stride 3 * mb_storage_width(); only the
  * first mb_width() columns are meaningful. The pointer stays valid until the
@@ -242,6 +261,19 @@ typedef struct mb_render_params {
     uint32_t reserved2;
     /* Appended in 0.7.0: GPU device index (-1 = default). */
     int device;
+    /* Reserved (set to 0): keeps the appended color fields outside the
+     * previous struct's tail padding. */
+    uint32_t reserved3;
+    /* Appended color fields: each is read only when struct_size covers it.
+     * palette = NULL keeps "blackbody" (or "custom" when palette_stops is
+     * provided). palette_stops uses the #RRGGBB[,..] or #RRGGBB@pos syntax.
+     * palette_cycle 0 = over max_iterations. smooth_color is 0 or 1.
+     * interior_color is packed 0xRRGGBB. */
+    const char* palette;
+    const char* palette_stops;
+    int palette_cycle;
+    int smooth_color;
+    uint32_t interior_color;
 } mb_render_params;
 
 /* Renders one frame with the given parameters into the outputs. */

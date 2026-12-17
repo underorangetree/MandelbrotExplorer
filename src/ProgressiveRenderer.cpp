@@ -33,16 +33,6 @@ auto parse_backend_choice(const std::string& name) -> BackendChoice {
     return BackendChoice::Auto;
 }
 
-auto palette_from_name(const std::string& name) -> Mandelbrot::Palette {
-    if (name == "grayscale") {
-        return Mandelbrot::Palette::Grayscale;
-    }
-    if (name == "classic") {
-        return Mandelbrot::Palette::Classic;
-    }
-    return Mandelbrot::Palette::BlackBody;
-}
-
 auto precision_from_name(const std::string& name) -> Mandelbrot::Precision {
     if (name == "float32") {
         return Mandelbrot::Precision::Float32;
@@ -91,7 +81,8 @@ auto same_pan_settings(const RenderSettings& a, const RenderSettings& b) -> bool
     return a.width == b.width && a.height == b.height &&
            a.max_iterations == b.max_iterations && a.threads == b.threads &&
            a.kernel == b.kernel && a.precision == b.precision &&
-           a.backend == b.backend && a.device == b.device && a.palette == b.palette &&
+           a.backend == b.backend && a.device == b.device &&
+           mandelbrot::color_settings_equal(a.color, b.color) &&
            a.perturbation_threshold_ulps == b.perturbation_threshold_ulps &&
            a.gpu_bla == b.gpu_bla && a.multi_reference == b.multi_reference;
 }
@@ -650,7 +641,7 @@ void ProgressiveRenderer::prepare_mandelbrot(Mandelbrot& mandelbrot, const Reque
     if (!settings.kernel.empty()) {
         (void)mandelbrot.set_kernel(settings.kernel.c_str());
     }
-    mandelbrot.set_palette(palette_from_name(settings.palette));
+    mandelbrot.set_color_settings(settings.color);
     mandelbrot.set_pixel_order(Mandelbrot::PixelOrder::Rgb);
     if (use_hp && orbit_set_ != nullptr) {
         mandelbrot.set_reference_orbits(orbit_set_);

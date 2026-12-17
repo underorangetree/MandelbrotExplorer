@@ -6,6 +6,8 @@ layout(set = 0, binding = 2) writeonly buffer Colors { uint8_t colors[]; };
 layout(set = 0, binding = 3) writeonly buffer Iterations { int iterations[]; };
 layout(set = 0, binding = 4) readonly buffer ColorMap { uint color_map[]; };
 
+#include "color_common.glsl"
+
 layout(push_constant) uniform Push {
     uint width;
     uint height;
@@ -34,6 +36,7 @@ void main() {
     const bool in_bulb = fma(xp1, xp1, y2) <= REAL(1.0 / 16.0);
 
     int iter = 0;
+    REAL escape_r2 = REAL(0.0);
     if (in_cardioid || in_bulb) {
         iter = int(pc.max_iterations);
     } else {
@@ -50,6 +53,7 @@ void main() {
             ri = r * i;
             ++iter;
         }
+        escape_r2 = r2 + i2;
     }
 
     const uint index = y * pc.width + x;
@@ -57,7 +61,9 @@ void main() {
         iterations[index] = iter;
     }
     if ((pc.write_mask & 2u) != 0u) {
-        const uint color = color_map[iter];
+        const bool smooth_enabled = (pc.write_mask & 4u) != 0u;
+        const uint color =
+            mb_color_for_pixel(pc.max_iterations, iter, double(escape_r2), smooth_enabled);
         const uint offset = index * 3u;
         colors[offset + 0u] = uint8_t(color & 0xFFu);
         colors[offset + 1u] = uint8_t((color >> 8u) & 0xFFu);

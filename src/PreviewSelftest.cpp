@@ -59,7 +59,7 @@ auto run_preview_selftest(std::string& error) -> bool {
     settings.threads = 1;
     settings.backend = "cpu";
     settings.precision = "float64";
-    settings.palette = "blackbody";
+    settings.color.palette = "blackbody";
     controller.apply_settings(settings);
     controller.set_view(1.0, -0.5, 0.0, "-0.5", "0");
     controller.request_final();
@@ -219,7 +219,7 @@ auto run_preview_selftest(std::string& error) -> bool {
     config.export_settings.frame_output = "selftest_frame.bmp";
     config.export_settings.quality = 70;
     config.bookmarks.push_back({"Selftest", 2.0, -0.5, 0.0, "-0.5", "0"});
-    const std::string config_path = "preview_selftest_config.ini";
+    const std::string config_path = "preview_selftest_config.toml";
     std::remove(config_path.c_str());
     std::string config_error;
     if (!save_preview_config(config_path, config, config_error)) {

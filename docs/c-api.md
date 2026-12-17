@@ -62,6 +62,25 @@ target_link_libraries(app PRIVATE MandelbrotExplorer::mandelbrot_explorer_video)
 默认 `MB_BGR`（OpenCV/FFmpeg 顺序）；`mb_set_pixel_order(ctx, MB_RGB)` 切换到 RGB
 （numpy/PIL 顺序）。切换只影响后续渲染。
 
+### 配色
+
+默认 `blackbody`；`mb_set_palette(ctx, "blackbody"|"grayscale"|"classic"|"custom")` 切换调色板。
+自定义渐变用 `mb_set_palette_stops(ctx, "#000000@0,#ff0000@0.25,#ffffff@1")`（2–16 个色标；
+也支持均匀的 `#RRGGBB,...`，两种写法不可混用；设置后自动切到 `custom`）。
+`mb_set_palette_cycle(ctx, n)` 设置自定义渐变周期（`0` = 按 `max_iterations` 归一化，`>0` 每
+`n` 次迭代循环）；`mb_set_smooth_color(ctx, 0|1)` 开关平滑着色（默认关闭，使用分段线性查表）；
+`mb_set_interior_color(ctx, 0xRRGGBB)` 设置内部色。对应的 `mb_palette`、`mb_palette_stops`、
+`mb_palette_cycle`、`mb_smooth_color`、`mb_interior_color` 返回当前值；非法色标、循环或开关值
+返回 `MB_INVALID_ARGUMENT`。`mb_palette_stops` 返回的字符串指针在下次调用同一 context 的该函数
+或销毁 context 前有效。
+
+```c
+mb_set_palette_stops(ctx, "#000000@0,#ff0000@0.25,#ffffff@1");
+mb_set_palette_cycle(ctx, 64);
+mb_set_smooth_color(ctx, 1);
+mb_set_interior_color(ctx, 0x102030);
+```
+
 ### 计算精度
 
 默认 `MB_FLOAT64`；`mb_set_precision(ctx, MB_FLOAT32)` 切换到单精度内层迭代，SIMD 每次可处理
@@ -255,6 +274,12 @@ int main(void) {
     vp.backend = MB_BACKEND_AUTO;/* 可选：cpu|gpu|vulkan|cuda|auto */
     vp.device = -1;              /* 可选：GPU 设备索引，-1 = 默认 */
     vp.easing = MB_EASING_SMOOTHSTEP; /* 可选：MB_EASING_SMOOTHSTEP 或 MB_EASING_LINEAR */
+    /* 可选配色（最新追加字段；全 0 = 默认 blackbody/无平滑/黑色内部色） */
+    vp.palette = "custom";       /* NULL/空 = blackbody */
+    vp.palette_stops = "#000000@0,#ff0000@0.25,#ffffff@1";
+    vp.palette_cycle = 64;       /* 0 = 按 max_iterations 归一化 */
+    vp.smooth_color = 1;         /* 默认 0 */
+    vp.interior_color = 0x102030;/* 0xRRGGBB */
     /* 可选的自定义视角（0.7.0 追加；全 0 即默认动画） */
     vp.center_x = -0.743643887037158704752191506114774;
     vp.center_y = 0.131825904205311970493132056385139;
@@ -287,9 +312,12 @@ int main(void) {
   保持 `MB_FLOAT64`；
 - `backend` 也是后加的可选字段（`MB_BACKEND_AUTO` 在 GPU 不可用或 FP64 过慢时回退 CPU）；
 - `device` 是后加的可选字段（GPU 设备索引，`-1` = 默认；见 `mb_set_device`）；
-- `easing` 是最新追加的可选字段（位于 `device` 之后的 `reserved3` 对齐字段之后）：只有
+- `easing` 是后加的可选字段（位于 `device` 之后的 `reserved3` 对齐字段之后）：只有
   `struct_size` 覆盖 `easing` 时才会被读取，旧调用者保持 `MB_EASING_SMOOTHSTEP`；非法枚举值
   返回 `MB_INVALID_ARGUMENT`；
+- `palette`、`palette_stops`、`palette_cycle`、`smooth_color`、`interior_color` 是最新追加的
+  可选配色字段（位于 `easing` 之后的 `reserved4` 对齐字段之后），语义与核心配色 API 相同；
+  `smooth_color` 默认 0，`interior_color` 为 `0xRRGGBB`，非法值返回 `MB_INVALID_ARGUMENT`；
 - `fps` 与 `duration_seconds` 必须有限且为正，且 `fps * duration >= 1` 帧；
 - `MB_VIDEO_ERROR` 只表示"没有可用编码器"，与参数错误（`MB_INVALID_ARGUMENT`）区分开。
 
@@ -338,8 +366,10 @@ int main(void) {
   - `struct_size` 至少要覆盖 0.6.0 的原始字段，否则返回 `MB_INVALID_ARGUMENT`，尽早暴露头文件
     与库不匹配；
   - `mb_render_params.reserved0` 是保留字段（置 0 即可，库不会读取），用于把 `precision` 放到
-    旧结构体尾部填充之后，避免旧调用者的未初始化填充被误读；`reserved1` 同理保护追加的
-    `backend` 字段（`mb_video_params` 也有 `reserved1`）；
+    旧结构体尾部填充之后，避免旧调用者的未初始化填充被误读；`reserved1`/`reserved2`/`reserved3`
+    同理保护追加的 `backend`/`device`/配色字段（`mb_video_params` 对应 `reserved1`..`reserved4`）；
+- 一次性 `mb_render_params` 也追加了 `palette`、`palette_stops`、`palette_cycle`、
+  `smooth_color`、`interior_color` 可选配色字段（位于 `reserved3` 之后），语义同上下文 API；
 - 未知枚举值会被拒绝（返回 `MB_INVALID_ARGUMENT`），不会触发未定义行为；
 - 弃用流程：先在头文件注释与 `CHANGELOG.md` 标注，至少保留一个次版本号后再移除；
 - 版本与 `SOVERSION`：0.x 期间次版本号递增可能破坏 ABI（`SOVERSION` 保持 `0`），请固定使用具体

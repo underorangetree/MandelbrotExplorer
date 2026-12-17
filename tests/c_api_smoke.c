@@ -61,6 +61,16 @@ int main(void) {
     CHECK(mb_fp64_ratio(NULL) == 0.0);
     CHECK(mb_float32_min_step_ulps(NULL) == -1.0);
     CHECK(mb_set_pixel_order(NULL, MB_BGR) == MB_INVALID_ARGUMENT);
+    CHECK(mb_palette(NULL) == NULL);
+    CHECK(mb_palette_stops(NULL) == NULL);
+    CHECK(mb_palette_cycle(NULL) == -1);
+    CHECK(mb_smooth_color(NULL) == -1);
+    CHECK(mb_interior_color(NULL) == 0);
+    CHECK(mb_set_palette(NULL, "classic") == MB_INVALID_ARGUMENT);
+    CHECK(mb_set_palette_stops(NULL, "#000000,#ffffff") == MB_INVALID_ARGUMENT);
+    CHECK(mb_set_palette_cycle(NULL, 16) == MB_INVALID_ARGUMENT);
+    CHECK(mb_set_smooth_color(NULL, 1) == MB_INVALID_ARGUMENT);
+    CHECK(mb_set_interior_color(NULL, 0x102030) == MB_INVALID_ARGUMENT);
     CHECK(mb_write_image(NULL, "never.bmp", MB_IMAGE_BMP) == MB_INVALID_ARGUMENT);
     CHECK(mb_render_frame(NULL, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
     CHECK(mb_render_image(NULL, "never.bmp", MB_IMAGE_BMP) == MB_INVALID_ARGUMENT);
@@ -404,12 +414,81 @@ int main(void) {
             bad = params;
             bad.max_iterations = 1000001;
             CHECK(mb_render_frame(&bad, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
+            bad = params;
+            bad.palette = "bogus";
+            CHECK(mb_render_frame(&bad, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
+            bad = params;
+            bad.palette_stops = "bad";
+            CHECK(mb_render_frame(&bad, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
+            bad = params;
+            bad.palette_cycle = -1;
+            CHECK(mb_render_frame(&bad, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
+            bad = params;
+            bad.smooth_color = 2;
+            CHECK(mb_render_frame(&bad, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
+            bad = params;
+            bad.interior_color = 0x1000000u;
+            CHECK(mb_render_frame(&bad, NULL, 0, NULL, 0) == MB_INVALID_ARGUMENT);
 
             CHECK(mb_render_image(&params, NULL, MB_IMAGE_BMP) == MB_INVALID_ARGUMENT);
             CHECK(mb_render_image(&params, "c_api_smoke_oneshot.bmp", (mb_image_format)9) == MB_INVALID_ARGUMENT);
             bad = params;
             bad.kernel = "bogus";
             CHECK(mb_render_image(&bad, "c_api_smoke_oneshot.bmp", MB_IMAGE_BMP) == MB_INVALID_ARGUMENT);
+        }
+
+        /* Color API and appended one-shot color fields. */
+        {
+            CHECK(strcmp(mb_palette(ctx), "blackbody") == 0);
+            CHECK(strcmp(mb_palette_stops(ctx), "") == 0);
+            CHECK(mb_palette_cycle(ctx) == 0);
+            CHECK(mb_smooth_color(ctx) == 0);
+            CHECK(mb_interior_color(ctx) == 0);
+
+            CHECK(mb_set_palette_stops(ctx, "#000000@0,#ff0000@0.25,#ffffff@1") == MB_OK);
+            CHECK(strcmp(mb_palette(ctx), "custom") == 0);
+            CHECK(strcmp(mb_palette_stops(ctx),
+                         "#000000@0,#FF0000@0.25,#FFFFFF@1") == 0);
+            CHECK(mb_set_palette_cycle(ctx, 32) == MB_OK);
+            CHECK(mb_palette_cycle(ctx) == 32);
+            CHECK(mb_set_smooth_color(ctx, 1) == MB_OK);
+            CHECK(mb_smooth_color(ctx) == 1);
+            CHECK(mb_set_interior_color(ctx, 0x102030u) == MB_OK);
+            CHECK(mb_interior_color(ctx) == 0x102030u);
+            CHECK(mb_set_palette_stops(ctx, "bad") == MB_INVALID_ARGUMENT);
+            CHECK(mb_set_palette_cycle(ctx, -1) == MB_INVALID_ARGUMENT);
+            CHECK(mb_set_smooth_color(ctx, 2) == MB_INVALID_ARGUMENT);
+
+            unsigned char* color_context = (unsigned char*)malloc((size_t)32 * stride);
+            unsigned char* color_shot = (unsigned char*)malloc((size_t)32 * stride);
+            CHECK(color_context != NULL && color_shot != NULL);
+            CHECK(mb_render_into(ctx, color_context, stride) == MB_OK);
+            mb_render_params colored = params;
+            colored.palette = "custom";
+            colored.palette_stops = "#000000@0,#ff0000@0.25,#ffffff@1";
+            colored.palette_cycle = 32;
+            colored.smooth_color = 1;
+            colored.interior_color = 0x102030u;
+            CHECK(mb_render_frame(&colored, color_shot, stride, NULL, 0) == MB_OK);
+            CHECK(memcmp(color_context, color_shot, (size_t)32 * stride) == 0);
+            free(color_context);
+            free(color_shot);
+
+            /* Structs ending before the appended color fields ignore them. */
+            mb_render_params before_color = colored;
+            before_color.struct_size = offsetof(mb_render_params, palette);
+            before_color.palette = NULL;
+            before_color.palette_stops = NULL;
+            unsigned char* before_color_frame = (unsigned char*)malloc((size_t)32 * stride);
+            CHECK(before_color_frame != NULL);
+            CHECK(mb_render_frame(&before_color, before_color_frame, stride, NULL, 0) == MB_OK);
+            free(before_color_frame);
+
+            /* Restore defaults for any later checks. */
+            CHECK(mb_set_palette(ctx, "blackbody") == MB_OK);
+            CHECK(mb_set_palette_cycle(ctx, 0) == MB_OK);
+            CHECK(mb_set_smooth_color(ctx, 0) == MB_OK);
+            CHECK(mb_set_interior_color(ctx, 0) == MB_OK);
         }
 
         params.struct_size = 0;

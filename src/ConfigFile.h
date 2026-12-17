@@ -5,10 +5,10 @@
 namespace mandelbrot {
 
 // Unified render-job configuration shared by the CLI and the preview GUI.
-// The headerless key=value file uses the same render keys as PreviewConfig
-// (a superset with preview-only fields); CLI export/import writes/reads this
-// render-job subset, and loading accepts a preview config by preferring its
-// export_width/export_height when present.
+// The TOML file uses sections [render], [animation], [color] and [export]
+// (version = 1); a preview config is the same schema with additional
+// [preview] and [[bookmarks]] sections. CLI export/import writes/reads this
+// render-job subset, and loading accepts a preview config too.
 struct RenderJobConfig {
     RenderSettings settings;
     double fps = 60.0;

@@ -22,6 +22,7 @@ struct FrameJob {
     std::size_t color_stride = 0;
     std::int32_t* iterations = nullptr;
     std::size_t iterations_stride = 0;
+    bool smooth_color = false;
     const std::atomic<bool>* cancelled = nullptr;
 };
 
@@ -54,6 +55,7 @@ struct PerturbationFrameJob {
     std::size_t color_stride = 0;
     std::int32_t* iterations = nullptr;
     std::size_t iterations_stride = 0;
+    bool smooth_color = false;
     const std::atomic<bool>* cancelled = nullptr;
 };
 

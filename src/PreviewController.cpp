@@ -124,10 +124,18 @@ void PreviewController::set_precision(const std::string& precision) {
 }
 
 void PreviewController::set_palette(const std::string& palette) {
-    if (settings_.palette == palette) {
+    if (settings_.color.palette == palette) {
         return;
     }
-    settings_.palette = palette;
+    settings_.color.palette = palette;
+    settings_changed();
+}
+
+void PreviewController::set_color_settings(const mandelbrot::ColorSettings& color) {
+    if (mandelbrot::color_settings_equal(settings_.color, color)) {
+        return;
+    }
+    settings_.color = color;
     settings_changed();
 }
 

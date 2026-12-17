@@ -1,19 +1,14 @@
 #include "ConfigFile.h"
-#include <cerrno>
-#include <charconv>
+#include <array>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <initializer_list>
-#include <map>
 #include <string>
-#include <string_view>
 #include <system_error>
 #include <utility>
-#include <vector>
 #include "MandelbrotLimits.h"
+#include "TomlConfigHelpers.h"
 
 namespace mandelbrot {
 namespace {
@@ -31,68 +26,10 @@ constexpr double max_perturbation_threshold = 1e9;
 constexpr double min_center = -10.0;
 constexpr double max_center = 10.0;
 
-auto trim(std::string_view text) -> std::string_view {
-    std::size_t begin = 0;
-    std::size_t end = text.size();
-    while (begin < end &&
-           (text[begin] == ' ' || text[begin] == '\t' || text[begin] == '\r' ||
-            text[begin] == '\n')) {
-        ++begin;
-    }
-    while (end > begin &&
-           (text[end - 1] == ' ' || text[end - 1] == '\t' || text[end - 1] == '\r' ||
-            text[end - 1] == '\n')) {
-        --end;
-    }
-    return text.substr(begin, end - begin);
-}
-
-auto parse_int(std::string_view text, int& value) -> bool {
-    const char* begin = text.data();
-    const char* end = begin + text.size();
-    const auto result = std::from_chars(begin, end, value);
-    return result.ec == std::errc{} && result.ptr == end;
-}
-
-auto parse_double(std::string_view text, double& value) -> bool {
-    // std::from_chars for floating-point values is not available in older
-    // libc++ (the macOS CI toolchain), so parse through strtod while still
-    // requiring the whole trimmed value to match.
-    if (text.empty()) {
-        return false;
-    }
-    const std::string buffer(text);
-    char* end = nullptr;
-    errno = 0;
-    const double parsed = std::strtod(buffer.c_str(), &end);
-    if (end != buffer.c_str() + buffer.size() || errno == ERANGE ||
-        !std::isfinite(parsed)) {
-        return false;
-    }
-    value = parsed;
-    return true;
-}
-
-auto parse_bool(std::string_view text, bool& value) -> bool {
-    if (text == "1" || text == "true" || text == "yes" || text == "on") {
-        value = true;
-        return true;
-    }
-    if (text == "0" || text == "false" || text == "no" || text == "off") {
-        value = false;
-        return true;
-    }
-    return false;
-}
-
 auto format_double(double value) -> std::string {
     char buffer[64];
     std::snprintf(buffer, sizeof(buffer), "%.17g", value);
     return buffer;
-}
-
-auto format_bool(bool value) -> std::string {
-    return value ? "1" : "0";
 }
 
 auto is_one_of(const std::string& value, std::initializer_list<const char*> allowed)
@@ -105,9 +42,43 @@ auto is_one_of(const std::string& value, std::initializer_list<const char*> allo
     return false;
 }
 
-auto is_valid_codec(const std::string& codec) -> bool {
-    // Matches VideoCodec.h (kept here without including OpenCV in the core).
-    return is_one_of(codec, {"mp4v", "h264", "avc1", "h265", "hevc", "vp9", "av1", "mjpg"});
+auto write_text_atomic(const std::string& path, const std::string& text, std::string& error)
+    -> bool {
+    const std::filesystem::path target(path);
+    if (target.has_parent_path()) {
+        std::error_code directory_error;
+        std::filesystem::create_directories(target.parent_path(), directory_error);
+        if (directory_error) {
+            error = "could not create config directory " +
+                    target.parent_path().string() + ": " + directory_error.message();
+            return false;
+        }
+    }
+    const std::string temporary_path = path + ".tmp";
+    std::ofstream file(temporary_path, std::ios::binary | std::ios::trunc);
+    if (!file) {
+        error = "could not open config for write: " + temporary_path;
+        return false;
+    }
+    file << text;
+    file.flush();
+    if (!file) {
+        file.close();
+        std::remove(temporary_path.c_str());
+        error = "could not write config: " + temporary_path;
+        return false;
+    }
+    file.close();
+    std::error_code remove_error;
+    std::filesystem::remove(target, remove_error);
+    std::error_code rename_error;
+    std::filesystem::rename(temporary_path, target, rename_error);
+    if (rename_error) {
+        std::remove(temporary_path.c_str());
+        error = "could not replace config " + path + ": " + rename_error.message();
+        return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -145,8 +116,7 @@ auto validate_render_settings(const RenderSettings& settings, std::string& error
         error = "invalid kernel in config: " + settings.kernel;
         return false;
     }
-    if (!is_one_of(settings.palette, {"blackbody", "grayscale", "classic"})) {
-        error = "invalid palette in config: " + settings.palette;
+    if (!validate_color_settings(settings.color, error)) {
         return false;
     }
     const ZoomAnimation& animation = settings.animation;
@@ -171,7 +141,7 @@ auto validate_render_settings(const RenderSettings& settings, std::string& error
         const double default_end = default_end_zoom(animation.start_zoom);
         if (!std::isfinite(default_end) || default_end <= 0.0 ||
             default_end > max_zoom) {
-            error = "default end zoom overflows in config; set animation_end_zoom explicitly";
+            error = "default end zoom overflows in config; set animation.end_zoom explicitly";
             return false;
         }
     }
@@ -211,7 +181,8 @@ auto validate_render_job_config(const RenderJobConfig& config, std::string& erro
         error = "output file in config must not be empty";
         return false;
     }
-    if (!is_valid_codec(config.codec)) {
+    if (!is_one_of(config.codec, {"mp4v", "h264", "avc1", "h265", "hevc", "vp9",
+                                  "av1", "mjpg"})) {
         error = "invalid codec in config: " + config.codec;
         return false;
     }
@@ -229,139 +200,114 @@ auto load_render_job_config(const std::string& path, RenderJobConfig& config,
         error = "config path must not be empty";
         return false;
     }
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
-        error = "could not open config file: " + path;
+    std::error_code exists_error;
+    if (!std::filesystem::exists(path, exists_error)) {
+        if (exists_error) {
+            error = "could not inspect config " + path + ": " + exists_error.message();
+        } else {
+            error = "could not open config file: " + path;
+        }
         return false;
     }
-    std::map<std::string, std::string> values;
-    std::string line;
-    int line_number = 0;
-    while (std::getline(file, line)) {
-        ++line_number;
-        if (!line.empty() && line.back() == '\r') {
-            line.pop_back();
-        }
-        const std::string_view trimmed = trim(line);
-        if (trimmed.empty() || trimmed.front() == '#') {
-            continue;
-        }
-        const std::size_t separator = trimmed.find('=');
-        if (separator == std::string_view::npos) {
-            error = "invalid config line " + std::to_string(line_number);
-            return false;
-        }
-        const std::string key(trim(trimmed.substr(0, separator)));
-        const std::string value(trim(trimmed.substr(separator + 1)));
-        if (key.empty()) {
-            error = "empty key in config line " + std::to_string(line_number);
-            return false;
-        }
-        values[key] = value;
-    }
-    if (!file.eof() && file.fail()) {
-        error = "could not read config file: " + path;
+    toml::table root;
+    try {
+        root = toml::parse_file(path);
+    } catch (const toml::parse_error& parse_error) {
+        error = "invalid TOML in " + path + ": " + std::string(parse_error.what());
+        return false;
+    } catch (const std::exception& exception) {
+        error = "could not read config " + path + ": " + exception.what();
         return false;
     }
 
-    const auto version_it = values.find("version");
-    int version = 0;
-    if (version_it == values.end() || !parse_int(version_it->second, version) ||
-        version != 1) {
-        error = "missing or unsupported config version";
+    const toml::node* version_node = root.get("version");
+    const toml::value<std::int64_t>* version =
+        version_node != nullptr ? version_node->as_integer() : nullptr;
+    if (version == nullptr || version->get() != 1) {
+        error = "missing or unsupported config version (expected version = 1)";
         return false;
     }
 
+    using namespace toml_config;
     RenderJobConfig loaded;
-    const auto read_string = [&](const char* key, std::string& target) -> bool {
-        if (const auto it = values.find(key); it != values.end()) {
-            target = it->second;
-        }
-        return true;
-    };
-    const auto read_int = [&](const char* key, int& target) -> bool {
-        const auto it = values.find(key);
-        if (it == values.end()) {
-            return true;
-        }
-        int parsed = 0;
-        if (!parse_int(it->second, parsed)) {
-            error = std::string("invalid integer for ") + key;
-            return false;
-        }
-        target = parsed;
-        return true;
-    };
-    const auto read_double = [&](const char* key, double& target) -> bool {
-        const auto it = values.find(key);
-        if (it == values.end()) {
-            return true;
-        }
-        double parsed = 0.0;
-        if (!parse_double(it->second, parsed)) {
-            error = std::string("invalid number for ") + key;
-            return false;
-        }
-        target = parsed;
-        return true;
-    };
-    const auto read_bool = [&](const char* key, bool& target) -> bool {
-        const auto it = values.find(key);
-        if (it == values.end()) {
-            return true;
-        }
-        bool parsed = false;
-        if (!parse_bool(it->second, parsed)) {
-            error = std::string("invalid boolean for ") + key;
-            return false;
-        }
-        target = parsed;
-        return true;
-    };
-
-    RenderSettings& settings = loaded.settings;
-    read_string("backend", settings.backend);
-    read_string("precision", settings.precision);
-    read_string("palette", settings.palette);
-    read_string("kernel", settings.kernel);
-    if (!read_int("width", settings.width) || !read_int("height", settings.height) ||
-        // A preview config stores its viewport size in width/height and its
-        // export resolution in export_width/export_height; prefer the latter
-        // so importing preview.ini reproduces the preview's video export size.
-        !read_int("export_width", settings.width) ||
-        !read_int("export_height", settings.height) ||
-        !read_int("max_iterations", settings.max_iterations) ||
-        !read_int("threads", settings.threads) || !read_int("device", settings.device) ||
-        !read_double("perturbation_threshold_ulps",
-                     settings.perturbation_threshold_ulps) ||
-        !read_bool("gpu_bla", settings.gpu_bla) ||
-        !read_bool("multi_reference", settings.multi_reference) ||
-        !read_double("center_x", settings.animation.center_x) ||
-        !read_double("center_y", settings.animation.center_y) ||
-        !read_string("center_x_text", settings.center_x_text) ||
-        !read_string("center_y_text", settings.center_y_text) ||
-        !read_double("animation_start_zoom", settings.animation.start_zoom) ||
-        !read_double("animation_end_zoom", settings.animation.end_zoom) ||
-        !read_double("animation_fps", loaded.fps) ||
-        !read_double("animation_duration", loaded.duration_seconds) ||
-        !read_string("export_video_output", loaded.output_file) ||
-        !read_string("export_codec", loaded.codec) ||
-        !read_int("export_quality", loaded.quality) ||
-        !read_string("frame_times_file", loaded.frame_times_file) ||
-        !read_bool("force_direct", loaded.force_direct)) {
+    const toml::table* render = section(root, "render", "config", error);
+    if (!error.empty()) {
         return false;
     }
-    std::string easing_name = zoom_easing_name(settings.animation.easing);
-    read_string("animation_easing", easing_name);
-    if (!zoom_easing_from_name(easing_name, settings.animation.easing)) {
-        error = "invalid animation easing in config: " + easing_name;
+    if (render != nullptr) {
+        if (!read_string(*render, "backend", "render", loaded.settings.backend, error) ||
+            !read_string(*render, "precision", "render", loaded.settings.precision, error) ||
+            !read_string(*render, "kernel", "render", loaded.settings.kernel, error) ||
+            !read_int(*render, "device", "render", loaded.settings.device, error) ||
+            !read_int(*render, "max_iterations", "render",
+                      loaded.settings.max_iterations, error) ||
+            !read_int(*render, "threads", "render", loaded.settings.threads, error) ||
+            !read_double(*render, "perturbation_threshold_ulps", "render",
+                         loaded.settings.perturbation_threshold_ulps, error) ||
+            !read_bool(*render, "gpu_bla", "render", loaded.settings.gpu_bla, error) ||
+            !read_bool(*render, "multi_reference", "render",
+                       loaded.settings.multi_reference, error) ||
+            !read_bool(*render, "force_direct", "render", loaded.force_direct, error)) {
+            return false;
+        }
+    }
+    const toml::table* animation = section(root, "animation", "config", error);
+    if (!error.empty()) {
         return false;
     }
-    if (settings.center_x_text.empty()) {
-        settings.center_x_text = format_double(settings.animation.center_x);
+    if (animation != nullptr) {
+        std::string easing = zoom_easing_name(loaded.settings.animation.easing);
+        if (!read_double(*animation, "center_x", "animation",
+                         loaded.settings.animation.center_x, error) ||
+            !read_double(*animation, "center_y", "animation",
+                         loaded.settings.animation.center_y, error) ||
+            !read_string(*animation, "center_x_text", "animation",
+                         loaded.settings.center_x_text, error) ||
+            !read_string(*animation, "center_y_text", "animation",
+                         loaded.settings.center_y_text, error) ||
+            !read_double(*animation, "start_zoom", "animation",
+                         loaded.settings.animation.start_zoom, error) ||
+            !read_double(*animation, "end_zoom", "animation",
+                         loaded.settings.animation.end_zoom, error) ||
+            !read_string(*animation, "easing", "animation", easing, error) ||
+            !read_double(*animation, "fps", "animation", loaded.fps, error) ||
+            !read_double(*animation, "duration", "animation",
+                         loaded.duration_seconds, error)) {
+            return false;
+        }
+        if (!zoom_easing_from_name(easing, loaded.settings.animation.easing)) {
+            error = "invalid animation easing in config: " + easing;
+            return false;
+        }
     }
-    if (settings.center_y_text.empty()) {
-        settings.center_y_text = format_double(settings.animation.center_y);
+    if (loaded.settings.center_x_text.empty()) {
+        loaded.settings.center_x_text = format_double(loaded.settings.animation.center_x);
+    }
+    if (loaded.settings.center_y_text.empty()) {
+        loaded.settings.center_y_text = format_double(loaded.settings.animation.center_y);
+    }
+    const toml::table* color = section(root, "color", "config", error);
+    if (!error.empty()) {
+        return false;
+    }
+    if (color != nullptr && !read_color_settings(*color, loaded.settings.color, error)) {
+        return false;
+    }
+    const toml::table* export_table = section(root, "export", "config", error);
+    if (!error.empty()) {
+        return false;
+    }
+    if (export_table != nullptr) {
+        if (!read_int(*export_table, "width", "export", loaded.settings.width, error) ||
+            !read_int(*export_table, "height", "export", loaded.settings.height, error) ||
+            !read_string(*export_table, "video_output", "export",
+                         loaded.output_file, error) ||
+            !read_string(*export_table, "codec", "export", loaded.codec, error) ||
+            !read_int(*export_table, "quality", "export", loaded.quality, error) ||
+            !read_string(*export_table, "frame_times_file", "export",
+                         loaded.frame_times_file, error)) {
+            return false;
+        }
     }
     if (!validate_render_job_config(loaded, error)) {
         return false;
@@ -380,85 +326,49 @@ auto save_render_job_config(const std::string& path, const RenderJobConfig& conf
     if (!validate_render_job_config(config, error)) {
         return false;
     }
-    const std::filesystem::path target(path);
-    if (target.has_parent_path()) {
-        std::error_code directory_error;
-        std::filesystem::create_directories(target.parent_path(), directory_error);
-        if (directory_error) {
-            error = "could not create config directory " +
-                    target.parent_path().string() + ": " + directory_error.message();
-            return false;
-        }
-    }
-    const std::string temporary_path = path + ".tmp";
-    std::ofstream file(temporary_path, std::ios::binary | std::ios::trunc);
-    if (!file) {
-        error = "could not open config for write: " + temporary_path;
-        return false;
-    }
-    const auto write_string = [&](const char* key, const std::string& value) {
-        file << key << '=' << value << '\n';
-    };
-    const auto write_int = [&](const char* key, int value) {
-        file << key << '=' << value << '\n';
-    };
-    const auto write_double = [&](const char* key, double value) {
-        file << key << '=' << format_double(value) << '\n';
-    };
-    const auto write_bool = [&](const char* key, bool value) {
-        file << key << '=' << format_bool(value) << '\n';
-    };
-
+    using namespace toml_config;
     const RenderSettings& settings = config.settings;
-    write_int("version", 1);
-    write_string("backend", settings.backend);
-    write_string("precision", settings.precision);
-    write_string("palette", settings.palette);
-    write_string("kernel", settings.kernel);
-    write_int("width", settings.width);
-    write_int("height", settings.height);
-    write_int("max_iterations", settings.max_iterations);
-    write_int("threads", settings.threads);
-    write_int("device", settings.device);
-    write_double("perturbation_threshold_ulps", settings.perturbation_threshold_ulps);
-    write_bool("gpu_bla", settings.gpu_bla);
-    write_bool("multi_reference", settings.multi_reference);
-    write_double("center_x", settings.animation.center_x);
-    write_double("center_y", settings.animation.center_y);
-    write_string("center_x_text", settings.center_x_text);
-    write_string("center_y_text", settings.center_y_text);
-    write_double("animation_start_zoom", settings.animation.start_zoom);
-    write_double("animation_end_zoom", settings.animation.end_zoom);
-    write_string("animation_easing", zoom_easing_name(settings.animation.easing));
-    write_double("animation_fps", config.fps);
-    write_double("animation_duration", config.duration_seconds);
-    // Also mirror the render resolution under the preview export keys so the
-    // same file can be loaded by PreviewConfig without losing export size.
-    write_int("export_width", settings.width);
-    write_int("export_height", settings.height);
-    write_string("export_video_output", config.output_file);
-    write_string("export_codec", config.codec);
-    write_int("export_quality", config.quality);
-    write_string("frame_times_file", config.frame_times_file);
-    write_bool("force_direct", config.force_direct);
-    file.flush();
-    if (!file) {
-        file.close();
-        std::remove(temporary_path.c_str());
-        error = "could not write config: " + temporary_path;
-        return false;
-    }
-    file.close();
-    std::error_code remove_error;
-    std::filesystem::remove(target, remove_error);
-    std::error_code rename_error;
-    std::filesystem::rename(temporary_path, target, rename_error);
-    if (rename_error) {
-        std::remove(temporary_path.c_str());
-        error = "could not replace config " + path + ": " + rename_error.message();
-        return false;
-    }
-    return true;
+    toml::table root;
+    root.insert_or_assign("version", 1);
+
+    toml::table render;
+    render.insert_or_assign("backend", settings.backend);
+    render.insert_or_assign("precision", settings.precision);
+    render.insert_or_assign("kernel", settings.kernel);
+    render.insert_or_assign("device", settings.device);
+    render.insert_or_assign("max_iterations", settings.max_iterations);
+    render.insert_or_assign("threads", settings.threads);
+    render.insert_or_assign("perturbation_threshold_ulps",
+                            settings.perturbation_threshold_ulps);
+    render.insert_or_assign("gpu_bla", settings.gpu_bla);
+    render.insert_or_assign("multi_reference", settings.multi_reference);
+    render.insert_or_assign("force_direct", config.force_direct);
+    root.insert_or_assign("render", std::move(render));
+
+    toml::table animation;
+    animation.insert_or_assign("center_x", settings.animation.center_x);
+    animation.insert_or_assign("center_y", settings.animation.center_y);
+    animation.insert_or_assign("center_x_text", settings.center_x_text);
+    animation.insert_or_assign("center_y_text", settings.center_y_text);
+    animation.insert_or_assign("start_zoom", settings.animation.start_zoom);
+    animation.insert_or_assign("end_zoom", settings.animation.end_zoom);
+    animation.insert_or_assign("easing", zoom_easing_name(settings.animation.easing));
+    animation.insert_or_assign("fps", config.fps);
+    animation.insert_or_assign("duration", config.duration_seconds);
+    root.insert_or_assign("animation", std::move(animation));
+
+    root.insert_or_assign("color", make_color_table(settings.color));
+
+    toml::table export_table;
+    export_table.insert_or_assign("width", settings.width);
+    export_table.insert_or_assign("height", settings.height);
+    export_table.insert_or_assign("video_output", config.output_file);
+    export_table.insert_or_assign("codec", config.codec);
+    export_table.insert_or_assign("quality", config.quality);
+    export_table.insert_or_assign("frame_times_file", config.frame_times_file);
+    root.insert_or_assign("export", std::move(export_table));
+
+    return write_text_atomic(path, render_to_string(root), error);
 }
 
 } // namespace mandelbrot

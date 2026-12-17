@@ -71,64 +71,8 @@ Mandelbrot::Mandelbrot(int _width, int _height, int _maxIterations, int _threads
 }
 
 void Mandelbrot::rebuild_color_map() {
-    color_map.clear();
-    color_map.reserve(static_cast<size_t>(max_iterations) + 1);
-    const float iter_scale = 4.0F;
-    const float min_kelvin = 100.0F;
-    const float max_kelvin = 6000.0F;
-    auto clamp = [](float value) -> uint8_t {
-        return static_cast<uint8_t>(std::clamp(value, 0.0F, 255.0F));
-    };
-    for (int iter = 0; iter < max_iterations; ++iter) {
-        float r = 0.0F;
-        float g = 0.0F;
-        float b = 0.0F;
-        if (palette_ == Palette::Grayscale) {
-            const float t = static_cast<float>(iter) / static_cast<float>(std::max(1, max_iterations - 1));
-            const float value = clamp(255.0F * std::sqrt(t));
-            r = value;
-            g = value;
-            b = value;
-        } else if (palette_ == Palette::Classic) {
-            // Classic rainbow: hue starts at red and repeats every 360
-            // iterations regardless of max_iterations (red -> yellow -> green
-            // -> cyan -> blue -> magenta -> red), with saturation and value
-            // both at 0.8 to avoid neon colors.
-            constexpr int classic_cycle_length = 360;
-            const int cycle = iter % classic_cycle_length;
-            const float hue =
-                static_cast<float>(cycle) / static_cast<float>(classic_cycle_length);
-            const float scaled = hue * 6.0F;
-            const float sector_float = std::floor(scaled);
-            const int sector = static_cast<int>(sector_float) % 6;
-            const float f = scaled - sector_float;
-            constexpr float saturation = 0.8F;
-            constexpr float brightness = 0.8F;
-            const float value = 255.0F * brightness;
-            const float p = value * (1.0F - saturation);
-            const float q = value * (1.0F - (saturation * f));
-            const float u = value * (1.0F - (saturation * (1.0F - f)));
-            switch (sector) {
-                case 0: r = value; g = u; b = p; break;
-                case 1: r = q; g = value; b = p; break;
-                case 2: r = p; g = value; b = u; break;
-                case 3: r = p; g = q; b = value; break;
-                case 4: r = u; g = p; b = value; break;
-                default: r = value; g = p; b = q; break;
-            }
-        } else {
-            const float kelvin = std::min(min_kelvin + (iter_scale * static_cast<float>(iter)), max_kelvin);
-            b = 51 * iter_scale * kelvin * (kelvin - 2000) / 800 / max_kelvin;
-            g = 51 * iter_scale * kelvin * (kelvin - 500) / 1100 / max_kelvin;
-            r = 255 * iter_scale * kelvin / max_kelvin;
-        }
-        if (pixel_order_ == PixelOrder::Rgb) {
-            color_map.push_back({clamp(r), clamp(g), clamp(b)});
-        } else {
-            color_map.push_back({clamp(b), clamp(g), clamp(r)});
-        }
-    }
-    color_map.push_back({0, 0, 0});
+    color_map = mandelbrot::build_color_map(color_settings_, max_iterations,
+                                            pixel_order_ == PixelOrder::Rgb);
 }
 
 void Mandelbrot::set_pixel_order(PixelOrder order) {
@@ -241,6 +185,7 @@ void Mandelbrot::render_perturbation_tile(int row_index, int x_begin, int x_end)
             ? reference_orbit_set_->secondary.data()
             : nullptr,
         .secondary_orbit_count = secondary_reference_orbit_count(),
+        .smooth_color = color_settings_.smooth,
     };
     if (perturbation_kernel_ != nullptr) {
         perturbation_kernel_(context);
@@ -271,7 +216,8 @@ void Mandelbrot::render_tile(int row_index, int x_begin, int x_end) {
             max_iterations,
             color_map.data(),
             row_iterations,
-            iteration_step_
+            iteration_step_,
+            color_settings_.smooth
         };
         kernel_f32_(context);
     } else {
@@ -284,7 +230,8 @@ void Mandelbrot::render_tile(int row_index, int x_begin, int x_end) {
             max_iterations,
             color_map.data(),
             row_iterations,
-            iteration_step_
+            iteration_step_,
+            color_settings_.smooth
         };
         kernel_(context);
     }
@@ -362,6 +309,7 @@ auto Mandelbrot::generate_region(const RegionTargets& targets) -> void {
                     ? reference_orbit_set_->secondary.data()
                     : nullptr,
                 .secondary_orbit_count = secondary_reference_orbit_count(),
+                .smooth_color = color_settings_.smooth,
             };
             if (perturbation_kernel_ != nullptr) {
                 perturbation_kernel_(context);
@@ -435,6 +383,7 @@ auto Mandelbrot::generate_region(const RegionTargets& targets) -> void {
                 .color_stride = scratch_stride,
                 .iterations = nullptr,
                 .iterations_stride = 0,
+                .smooth_color = color_settings_.smooth,
                 .cancelled = &cancel_requested_,
             };
             if (!backend_->render(job)) {
@@ -511,6 +460,7 @@ auto Mandelbrot::generate_region(const RegionTargets& targets) -> void {
                 color_map.data(),
                 nullptr,
                 0,
+                color_settings_.smooth,
             };
             kernel_f32_(context);
         } else {
@@ -524,6 +474,7 @@ auto Mandelbrot::generate_region(const RegionTargets& targets) -> void {
                 color_map.data(),
                 nullptr,
                 0,
+                color_settings_.smooth,
             };
             kernel_(context);
         }
@@ -608,6 +559,7 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
                           static_cast<size_t>(y) * targets.iterations_stride)
                     : nullptr,
                 .iterations_stride = targets.iterations_stride,
+                .smooth_color = color_settings_.smooth,
                 .cancelled = &cancel_requested_
             };
             if (!backend_->render(job)) {
@@ -676,6 +628,7 @@ auto Mandelbrot::generate_frame(const FrameTargets& targets) -> void {
                           static_cast<size_t>(y) * targets.iterations_stride)
                     : nullptr,
                 .iterations_stride = targets.iterations_stride,
+                .smooth_color = color_settings_.smooth,
                 .cancelled = &cancel_requested_
             };
             if (!backend_->render_perturbation(job)) {

@@ -116,6 +116,12 @@ class _RenderParams(ctypes.Structure):
         ("backend", c_int),
         ("reserved2", c_int),
         ("device", c_int),
+        ("reserved3", c_int),
+        ("palette", c_char_p),
+        ("palette_stops", c_char_p),
+        ("palette_cycle", c_int),
+        ("smooth_color", c_int),
+        ("interior_color", c_int),
     ]
 
 
@@ -210,6 +216,21 @@ def _configure(library: ctypes.CDLL) -> None:
     library.mb_float32_min_step_ulps.argtypes = [c_void_p]
     library.mb_float32_min_step_ulps.restype = c_double
     library.mb_set_pixel_order.argtypes = [c_void_p, c_int]
+    library.mb_set_palette.argtypes = [c_void_p, c_char_p]
+    library.mb_palette.argtypes = [c_void_p]
+    library.mb_palette.restype = c_char_p
+    library.mb_set_palette_stops.argtypes = [c_void_p, c_char_p]
+    library.mb_palette_stops.argtypes = [c_void_p]
+    library.mb_palette_stops.restype = c_char_p
+    library.mb_set_palette_cycle.argtypes = [c_void_p, c_int]
+    library.mb_palette_cycle.argtypes = [c_void_p]
+    library.mb_palette_cycle.restype = c_int
+    library.mb_set_smooth_color.argtypes = [c_void_p, c_int]
+    library.mb_smooth_color.argtypes = [c_void_p]
+    library.mb_smooth_color.restype = c_int
+    library.mb_set_interior_color.argtypes = [c_void_p, c_int]
+    library.mb_interior_color.argtypes = [c_void_p]
+    library.mb_interior_color.restype = c_int
     library.mb_render.argtypes = [c_void_p]
     library.mb_render_into.argtypes = [c_void_p, POINTER(c_ubyte), c_size_t]
     library.mb_render_outputs.argtypes = [c_void_p, POINTER(c_ubyte), c_size_t,
@@ -268,6 +289,12 @@ class _VideoParams(ctypes.Structure):
         ("device", c_int),
         ("reserved3", c_int),
         ("easing", c_int),
+        ("reserved4", c_int),
+        ("palette", c_char_p),
+        ("palette_stops", c_char_p),
+        ("palette_cycle", c_int),
+        ("smooth_color", c_int),
+        ("interior_color", c_int),
     ]
 
 
@@ -366,6 +393,26 @@ def _easing_value(name: str) -> int:
         raise ValueError(f"easing must be one of {sorted(values)}, got {name!r}") from None
 
 
+def _color_value(value: str | int) -> int:
+    if isinstance(value, int):
+        if 0 <= value <= 0xFFFFFF:
+            return value
+        raise ValueError(f"color must be in 0x000000..0xFFFFFF, got {value!r}")
+    text = str(value).strip()
+    if text.startswith("#"):
+        text = text[1:]
+    if len(text) != 6:
+        raise ValueError(f"color must be #RRGGBB, got {value!r}")
+    try:
+        return int(text, 16)
+    except ValueError:
+        raise ValueError(f"color must be #RRGGBB, got {value!r}") from None
+
+
+def _color_text(value: int) -> str:
+    return f"#{value & 0xFFFFFF:06X}"
+
+
 def version() -> str:
     """Version of the loaded shared library, e.g. ``"0.8.0"``."""
     return _lib().mb_version().decode()
@@ -387,7 +434,10 @@ class Mandelbrot:
                  threads: int = 0, kernel: str | None = None,
                  pixel_order: str = "bgr", library: str | None = None,
                  precision: str = "float64", backend: str = "cpu",
-                 device: int = -1) -> None:
+                 device: int = -1, palette: str | None = None,
+                 palette_stops: str | None = None, palette_cycle: int = 0,
+                 smooth_color: bool = False,
+                 interior_color: str | int = "#000000") -> None:
         if library is not None:
             load_library(library)
         self._lib = _lib()
@@ -399,6 +449,16 @@ class Mandelbrot:
             self.set_precision(precision)
             self.set_device(device)
             self.set_backend(backend)
+            if palette is not None:
+                self.set_palette(palette)
+            if palette_stops is not None:
+                self.set_palette_stops(palette_stops)
+            if palette_cycle != 0:
+                self.set_palette_cycle(palette_cycle)
+            if smooth_color:
+                self.set_smooth_color(smooth_color)
+            if _color_value(interior_color) != 0:
+                self.set_interior_color(interior_color)
             if kernel is not None:
                 self.set_kernel(kernel)
         except Exception:
@@ -498,6 +558,33 @@ class Mandelbrot:
         """
         return float(self._lib.mb_float32_min_step_ulps(self._handle))
 
+    @property
+    def palette(self) -> str:
+        """Current palette name (``blackbody``, ``grayscale``, ``classic``, ``custom``)."""
+        name = self._lib.mb_palette(self._handle)
+        return name.decode() if name else ""
+
+    @property
+    def palette_stops(self) -> str:
+        """Custom palette stops in the canonical ``#RRGGBB@position`` form."""
+        text = self._lib.mb_palette_stops(self._handle)
+        return text.decode() if text else ""
+
+    @property
+    def palette_cycle(self) -> int:
+        """Custom palette cycle length in iterations (0 = over max_iterations)."""
+        return int(self._lib.mb_palette_cycle(self._handle))
+
+    @property
+    def smooth_color(self) -> bool:
+        """Whether smooth piecewise-linear iteration coloring is enabled."""
+        return self._lib.mb_smooth_color(self._handle) == 1
+
+    @property
+    def interior_color(self) -> str:
+        """Interior color as ``#RRGGBB``."""
+        return _color_text(int(self._lib.mb_interior_color(self._handle)))
+
     # -- configuration -----------------------------------------------------
     def set_view(self, zoom: float, center_x: float, center_y: float) -> None:
         _check(self._lib.mb_set_view(self._handle, zoom, center_x, center_y))
@@ -530,6 +617,23 @@ class Mandelbrot:
 
     def set_pixel_order(self, order: str) -> None:
         _check(self._lib.mb_set_pixel_order(self._handle, _pixel_order_value(order)))
+
+    def set_palette(self, palette: str) -> None:
+        """Selects ``blackbody``, ``grayscale``, ``classic`` or ``custom``."""
+        _check(self._lib.mb_set_palette(self._handle, palette.encode()))
+
+    def set_palette_stops(self, stops: str) -> None:
+        """Sets custom stops (``#RRGGBB,...`` or ``#RRGGBB@pos,...``) and selects custom."""
+        _check(self._lib.mb_set_palette_stops(self._handle, stops.encode()))
+
+    def set_palette_cycle(self, cycle: int) -> None:
+        _check(self._lib.mb_set_palette_cycle(self._handle, int(cycle)))
+
+    def set_smooth_color(self, enabled: bool = True) -> None:
+        _check(self._lib.mb_set_smooth_color(self._handle, 1 if enabled else 0))
+
+    def set_interior_color(self, color: str | int) -> None:
+        _check(self._lib.mb_set_interior_color(self._handle, _color_value(color)))
 
     def cancel(self) -> None:
         """Requests cancellation of a running render (thread safe)."""
@@ -591,7 +695,10 @@ class Mandelbrot:
 
 def _make_params(width: int, height: int, max_iterations: int, threads: int, zoom: float,
                  center_x: float, center_y: float, kernel: str | None, pixel_order: str,
-                 precision: str, backend: str, device: int) -> _RenderParams:
+                 precision: str, backend: str, device: int,
+                 palette: str | None = None, palette_stops: str | None = None,
+                 palette_cycle: int = 0, smooth_color: bool = False,
+                 interior_color: str | int = "#000000") -> _RenderParams:
     params = _RenderParams()
     params.struct_size = ctypes.sizeof(_RenderParams)
     params.width = width
@@ -609,6 +716,12 @@ def _make_params(width: int, height: int, max_iterations: int, threads: int, zoo
     params.backend = _backend_value(backend)
     params.reserved2 = 0
     params.device = int(device)
+    params.reserved3 = 0
+    params.palette = palette.encode() if palette else None
+    params.palette_stops = palette_stops.encode() if palette_stops else None
+    params.palette_cycle = int(palette_cycle)
+    params.smooth_color = 1 if smooth_color else 0
+    params.interior_color = _color_value(interior_color)
     return params
 
 
@@ -616,6 +729,9 @@ def render_frame(width: int, height: int, *, max_iterations: int = 2000, threads
                  zoom: float = 1.0, center: tuple[float, float] = (-0.5, 0.0),
                  kernel: str | None = None, pixel_order: str = "bgr",
                  precision: str = "float64", backend: str = "cpu", device: int = -1,
+                 palette: str | None = None, palette_stops: str | None = None,
+                 palette_cycle: int = 0, smooth_color: bool = False,
+                 interior_color: str | int = "#000000",
                  colors: bool = True, iterations: bool = False, library: str | None = None):
     """One-shot render; see :meth:`Mandelbrot.render` for the return value."""
     _require_numpy()
@@ -627,7 +743,9 @@ def render_frame(width: int, height: int, *, max_iterations: int = 2000, threads
     color_buffer = _np.empty((height, storage_width, 3), dtype=_np.uint8) if colors else None
     iteration_buffer = _np.empty((height, storage_width), dtype=_np.int32) if iterations else None
     params = _make_params(width, height, max_iterations, threads, zoom, center[0], center[1],
-                          kernel, pixel_order, precision, backend, device)
+                          kernel, pixel_order, precision, backend, device,
+                          palette, palette_stops, palette_cycle, smooth_color,
+                          interior_color)
     color_pointer = color_buffer.ctypes.data_as(POINTER(c_ubyte)) if color_buffer is not None else None
     iteration_pointer = iteration_buffer.ctypes.data_as(POINTER(c_int32)) if iteration_buffer is not None else None
     _check(_lib().mb_render_frame(
@@ -647,12 +765,17 @@ def render_image(path: str, width: int, height: int, *, max_iterations: int = 20
                  zoom: float = 1.0, center: tuple[float, float] = (-0.5, 0.0),
                  kernel: str | None = None, pixel_order: str = "bgr", format: str = "bmp",
                  precision: str = "float64", backend: str = "cpu", device: int = -1,
+                 palette: str | None = None, palette_stops: str | None = None,
+                 palette_cycle: int = 0, smooth_color: bool = False,
+                 interior_color: str | int = "#000000",
                  library: str | None = None) -> None:
     """One-shot render written directly to ``path`` (bmp or pnm)."""
     if library is not None:
         load_library(library)
     params = _make_params(width, height, max_iterations, threads, zoom, center[0], center[1],
-                          kernel, pixel_order, precision, backend, device)
+                          kernel, pixel_order, precision, backend, device,
+                          palette, palette_stops, palette_cycle, smooth_color,
+                          interior_color)
     _check(_lib().mb_render_image(ctypes.byref(params), str(path).encode(), _image_format_value(format)))
 
 
@@ -663,6 +786,9 @@ def write_video(path: str, width: int = 1920, height: int = 1080, *, max_iterati
                 center: tuple[float, float] | None = None,
                 start_zoom: float | None = None, end_zoom: float | None = None,
                 easing: str = "smoothstep",
+                palette: str | None = None, palette_stops: str | None = None,
+                palette_cycle: int = 0, smooth_color: bool = False,
+                interior_color: str | int = "#000000",
                 precision: str = "float64", backend: str = "cpu", device: int = -1,
                 library: str | None = None) -> None:
     """Renders the zoom animation and writes it to ``path``.
@@ -700,4 +826,10 @@ def write_video(path: str, width: int = 1920, height: int = 1080, *, max_iterati
     params.device = int(device)
     params.reserved3 = 0
     params.easing = _easing_value(easing)
+    params.reserved4 = 0
+    params.palette = palette.encode() if palette else None
+    params.palette_stops = palette_stops.encode() if palette_stops else None
+    params.palette_cycle = int(palette_cycle)
+    params.smooth_color = 1 if smooth_color else 0
+    params.interior_color = _color_value(interior_color)
     _check_video(_lib_video().mb_write_video(ctypes.byref(params), str(path).encode()))

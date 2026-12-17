@@ -17,7 +17,7 @@
 - 🎮 可选 Vulkan/CUDA GPU 后端 – `--backend gpu|vulkan|cuda|auto` 用计算着色器/内核渲染，CPU 内核作为回退；Vulkan/CUDA 均支持 direct（float32/float64/double-single）帧与 GPU BLA/SA，CLI 默认自动选择（FP64 较快的 GPU 在 4K/8K 大帧上使用 GPU，慢 FP64 消费卡保持 CPU BLA；`--gpu-bla` 可强制 GPU，`MB_GPU_BLA=auto|on|off` 可覆盖）；支持 `--device` 多 GPU 选择与显存受限时的行带分块；消费级显卡的 FP64 很慢时会自动警告/回退。
 - 🔬 可选高精度深缩放 – 超过 `double` 坐标分辨率时，用 Boost.Multiprecision `mpfr_float` 计算参考轨道，再以 `double` 偏移量做扰动迭代；长迭代视角自动使用 BLA 跳块和多项式级数近似（SA），x86 用 AVX2、ARM 用 NEON、AVX-512 可显式启用，SA 自动选择 4–8 项系数与最大有效 skip（`-DMANDELBROT_EXPLORER_WITH_HP=ON`；见 [docs/high-precision.md](docs/high-precision.md)）。
 - 🧵 多线程渲染 – 线程池配合按行的原子任务窃取，动态均衡各行的负载。
-- 🎨 彩色可视化 – 内置 `blackbody|grayscale|classic` 调色板（CLI `--palette` 与预览共享）。
+- 🎨 彩色可视化 – 内置 `blackbody|grayscale|classic` 调色板与自定义渐变调色板（`#RRGGBB` 均匀色标或 `#RRGGBB@position` 显式位置），支持默认关闭的平滑迭代着色（分段线性查表近似，无逐像素 log 套 log）与独立内部色；CLI、预览、统一配置与 C ABI/Python 同步。
 - 🖥️ 可选实时预览窗口 – `-DMANDELBROT_EXPLORER_WITH_GUI=ON` 构建 `MandelbrotExplorer`（GLFW + Dear ImGui/OpenGL3）：CPU 渐进细化、动画播放/暂停/跳转、GPU 实时平移/缩放、HUD 与即时参数调整；默认关闭，不影响核心/C ABI/wheel（见 [docs/preview.md](docs/preview.md)）。
 - 🎥 视频导出 – 生成 MP4 视频，支持平滑缩放动画。
 
@@ -306,7 +306,13 @@ powershell -ExecutionPolicy Bypass -File tools/smoke_test_windows_installer.ps1 
                       高精度轨道可用时，坐标间距低于该值时切换到扰动（默认 4）
 --force-direct        禁用高精度/扰动，强制 direct（仅计时/调试）
 --gpu-bla             强制 GPU BLA/SA（默认 auto：FP64 较快的 GPU 且 4K/8K 大帧时自动选择，否则 CPU）
---palette <name>      调色板：blackbody|grayscale|classic（默认 blackbody）
+--palette <name>      调色板：blackbody|grayscale|classic|custom（默认 blackbody）
+--palette-stops <list>
+                      自定义色标：#RRGGBB,...（均匀）或 #RRGGBB@pos,...（显式位置，2–16 个）
+--palette-cycle <n>   自定义调色板循环周期（0 = 按 max_iterations 归一化，>0 = 每 n 次迭代循环）
+--smooth-color        启用平滑迭代着色（默认关闭，使用分段线性查表）
+--interior-color <hex>
+                      内部色 #RRGGBB（默认 #000000）
 ```
 
 示例：
@@ -353,7 +359,8 @@ python tools/maxiter_summary.py \
 `[-10, 10]`、`--start-zoom`/`--end-zoom` `[1e-12, 1e300]`（高精度中心字符串需提供足够位数）、`--perturbation-threshold`
 `[1, 1e9]`，`--easing` 限 `smoothstep|linear`，`--codec` 限
 `mp4v|h264|h265|vp9|av1|mjpg`，`--precision` 限 `float64|float32|double-single|ds`，
-`--palette` 限 `blackbody|grayscale|classic`，`--backend` 限
+`--palette` 限 `blackbody|grayscale|classic|custom`，`--palette-cycle` `[0, 1000000]`，
+`--palette-stops` 限 2–16 个色标且显式位置在 `[0,1]` 内严格递增，`--backend` 限
 `cpu|gpu|vulkan|cuda|auto`，且 `FPS × 时长 ≥ 1` 帧；非法输入会打印错误并退出。
 编码器是否可用取决于 OpenCV 的构建（FFmpeg 后端）；打不开时会报错退出，
 `--quality` 不被某编码器支持时打印警告并继续。
@@ -375,27 +382,48 @@ python tools/maxiter_summary.py \
 因此最后一帧精确到达 `--end-zoom`；`--start-zoom` 与 `--end-zoom` 相等即静态视角，
 `--end-zoom` 小于起始值则是缩小动画。曲线与默认值定义在 `src/ViewSequence.h`。
 
+### 配色系统
+
+- 内置调色板 `blackbody`（默认）、`grayscale`、`classic` 保持原有整数查表颜色不变。
+- `custom` 自定义调色板使用 2–16 个色标，支持两种写法（同一调色板不可混用）：
+  - `#RRGGBB,...`：按出现顺序在 `[0, 1]` 上均匀分布；
+  - `#RRGGBB@position,...`：显式归一化位置（`0 ≤ position ≤ 1` 且严格递增）。
+  - 相邻色标之间按 RGB 通道线性插值；第一个色标之前/最后一个之后分别保持首尾颜色。
+  - `--palette-cycle 0`（默认）把渐变按 `max_iterations` 归一化；`>0` 时每 n 次迭代循环一次
+    （相位 `t = frac(iter / n)`）。
+- `--smooth-color` 启用连续迭代着色，默认关闭；开启后使用分段线性修正表
+  `f(|z|^2) ≈ 1 - log2(log2|z|)`（`|z|^2 ∈ [4, 256]`，512 段）在相邻颜色表项间插值，
+  不在像素循环中计算 `log`/`log(log)`。CPU/GPU 共用同一张表（GPU 将其追加在颜色表缓冲区末尾）。
+- `--interior-color #RRGGBB` 设置达到 `max_iterations` 的像素颜色（默认黑色）；
+  平滑与自定义调色板在标量、AVX2、AVX-512、NEON、扰动/BLA、Vulkan 与 CUDA 路径上一致。
+- 预览侧边栏的 Render 区域提供 Palette（含自定义色标增删/取色/位置）、Smooth coloring 与
+  Interior color 控件；这些设置随 `preview.toml` 与统一配置保存/导入。
+- C ABI 提供 `mb_set_palette`、`mb_set_palette_stops`、`mb_set_palette_cycle`、
+  `mb_set_smooth_color`、`mb_set_interior_color` 及对应查询函数，并在 `mb_render_params` /
+  `mb_video_params` 末尾追加同名可选字段；Python 提供对应属性/方法与关键字参数。
+
 ### 统一配置文件（GUI/CLI）
 
-GUI 与 CLI 共用同一套 `key=value` 配置文件（`version=1`），用于保存和复现一次渲染/视频导出：
+GUI 与 CLI 共用同一套 **TOML** 配置文件（`version = 1`；通过 vendored `toml++` 解析，独立于
+核心库/C ABI 的 `mandelbrot_explorer_config` 静态库），用于保存和复现一次渲染/视频导出：
 
 - CLI：`--config <file>` 导入配置后渲染；命令行中显式传入的其他参数会覆盖配置文件（与
   `--config` 出现位置无关）。`--export-config <file>` 将解析后的完整配置写出并退出，便于把
   一组命令行参数保存为可复用配置：
   ```bash
   MandelbrotExplorerCLI -s 1920x1080 --maxiter 3000 --fps 60 --duration 10 \
-    --start-zoom 0.8 --end-zoom 100000 --easing linear --export-config deep.ini
-  MandelbrotExplorerCLI --config deep.ini -o deep.mp4
+    --start-zoom 0.8 --end-zoom 100000 --easing linear --export-config deep.toml
+  MandelbrotExplorerCLI --config deep.toml -o deep.mp4
   ```
 - GUI：左侧 **Config file / 配置文件** 区域填写路径后点击 **Export config / 导出配置** 或
-  **Import config / 导入配置**；导入会应用渲染、动画与视频导出参数（分辨率、中心/起止缩放/
-  缓动、FPS/时长、编码器/质量/输出路径等），并保留当前侧边栏、语言、书签与单帧图片输出路径。
-  `MandelbrotExplorer --config deep.ini` 可在启动时直接导入配置。
-- 配置保存渲染参数（尺寸、迭代、线程、后端/精度/内核、设备、中心双精度值与完整十进制文本、
-  起止缩放、缓动、扰动阈值、GPU BLA、多参考、调色板）以及 FPS、时长、输出路径、编码器、
-  质量等参数；CLI 还保存 `force_direct` 与 `frame_times_file`，GUI 会忽略这两个 CLI 专用项。
-- 预览自动保存的 `preview.ini` 使用同一套键名的超集；CLI 的 `--config` 也可直接读取预览配置，
-  并优先使用其中的 `export_width`/`export_height` 作为输出分辨率。
+  **Import config / 导入配置**；导入会应用渲染、配色、动画与视频导出参数，并保留当前侧边栏、
+  语言、书签与单帧图片输出路径。`MandelbrotExplorer --config deep.toml` 可在启动时直接导入配置。
+- TOML 使用节组织：`[render]`、`[animation]`、`[color]`、`[export]`（以及预览配置的
+  `[preview]` 与 `[[bookmarks]]`）；`[color]` 包含 `palette`、`smooth`、`interior_color`、
+  `cycle` 与 `stops = [{ color = "#RRGGBB", position = 0.25 }, ...]`（写入时统一展开为显式
+  位置）。CLI 还保存 `force_direct` 与 `frame_times_file`，GUI 会忽略这两个 CLI 专用项。
+- 预览自动保存使用 `preview.toml`（同一 schema 的超集）；CLI 的 `--config` 也可直接读取它并
+  使用 `[export]` 中的分辨率/输出/编码器设置。测试版不读取旧 `preview.ini`，到 1.0 再考虑兼容。
 
 ### GPU 后端
 
@@ -490,6 +518,9 @@ vp.fps = 60; vp.duration_seconds = 10; vp.codec = "h264"; vp.quality = -1;
 mb_status status = mb_write_video(&vp, "zoom.mp4");   /* 无可用编码器时返回 MB_VIDEO_ERROR */
 ```
 动画曲线与 CLI 完全一致（共用 `src/ViewSequence.h`，支持 smoothstep/linear 缓动），编码器名称集合也一致（`src/VideoCodec.h`）。
+颜色配置可通过上下文函数 `mb_set_palette` / `mb_set_palette_stops` / `mb_set_palette_cycle` /
+`mb_set_smooth_color` / `mb_set_interior_color` 设置（`mb_palette` 等查询），也可使用
+`mb_render_params` 与 `mb_video_params` 末尾追加的同名可选字段；`smooth_color` 默认 0。
 
 Python 封装见 [`bindings/python`](bindings/python/README.md)（ctypes + numpy 零拷贝，无需编译）：
 
@@ -497,10 +528,16 @@ Python 封装见 [`bindings/python`](bindings/python/README.md)（ctypes + numpy
 import mandelbrot_explorer as me
 with me.Mandelbrot(1280, 720, max_iterations=1000, backend="auto") as m:
     m.set_view(2.0, -0.5, 0.0)
+    m.set_palette_stops("#000000@0,#ff0000@0.25,#ffffff@1")
+    m.set_palette_cycle(64)
+    m.set_smooth_color(True)
+    m.set_interior_color("#102030")
     colors, iterations = m.render(iterations=True)   # (h, w, 3) uint8 / (h, w) int32
 
 # 视频导出需要 OpenCV 版的 mandelbrot_explorer_video 库：
-me.write_video("zoom.mp4", 1920, 1080, fps=60, duration=10, codec="h264")
+me.write_video("zoom.mp4", 1920, 1080, fps=60, duration=10, codec="h264",
+               palette="custom", palette_stops="#000000@0,#ff0000@0.25,#ffffff@1",
+               smooth_color=True, interior_color="#102030")
 ```
 
 ## 测试
@@ -592,8 +629,9 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 - `src/VulkanBackend.cpp` + `shaders/` – 可选 Vulkan 计算后端：设备/内存管理、命令缓冲、direct f32/f64/`mandelbrot_ds.comp`（double-single，Dekker two-product）与 BLA+SA 扰动管线、SPIR-V 与回读；`src/RenderBackend.h` 是 CPU/GPU 共用的一帧接口（含 `render_perturbation`）。
 - `src/CudaBackend.cpp` + `src/CudaKernel.cu` – 可选 CUDA 后端：Driver API 动态加载、PTX 内核嵌入、设备缓冲与 pinned 回读；支持 direct f32/f64/double-single（`mandelbrot_ds`）与 BLA+SA 扰动帧。
 - `src/RenderSettings.h` – CLI/预览共用的渲染配置结构（`RenderConfig` 在此基础上追加视频编码字段）。
-- `src/ConfigFile.{h,cpp}` – CLI/GUI 共用的统一配置文件（`RenderJobConfig`）解析、校验与原子写入。
-- `src/ProgressiveRenderer.{h,cpp}` + `src/PreviewController.{h,cpp}` + `src/PreviewConfig.{h,cpp}` + `src/PreviewImageExport.{h,cpp}` + `src/PreviewSelftest.{h,cpp}` – 与 UI 解耦的渐进细化渲染器、交互/动画控制器、配置持久化/预设、无 OpenCV 依赖的 PNG/BMP 帧导出和 headless selftest。
+- `src/ColorPalette.{h,cpp}` – 共享配色模型 `ColorSettings`（内置/自定义渐变色标、循环、平滑开关、内部色）、颜色表构建与 512 段分段线性平滑修正表；`write_pixel_color` 由全部 CPU 内核复用。
+- `src/ConfigFile.{h,cpp}` + `src/PreviewConfig.{h,cpp}` + `src/TomlConfigHelpers.h`（`mandelbrot_explorer_config` 静态库，私有链接 vendored `third_party/tomlplusplus/toml++/toml.hpp`）– CLI/GUI 共用 TOML 配置、校验、原子写入与 `RenderJobConfig` 转换。
+- `src/ProgressiveRenderer.{h,cpp}` + `src/PreviewController.{h,cpp}` + `src/PreviewImageExport.{h,cpp}` + `src/PreviewSelftest.{h,cpp}` – 与 UI 解耦的渐进细化渲染器、交互/动画控制器、配置预设、无 OpenCV 依赖的 PNG/BMP 帧导出和 headless selftest。
 - `src/PreviewApp.cpp` + `src/PreviewVideoExport.{h,cpp}` – 可选 GLFW + Dear ImGui/OpenGL3 预览窗口（`MandelbrotExplorer`），通过 OpenGL 纹理显示工作线程输出的 RGB 帧；视频导出在 `WITH_VIDEO=ON` 时可用（质量/进度/取消/原子替换），图片导出与预设/配置在无视频库时也可用。
 - `MandelbrotKernel.cpp` – 运行时 CPU 探测与内核选择（`__cpuid`/`_xgetbv` 或 `__builtin_cpu_supports`）。
 - `ThreadPool.cpp` / `CommandLine.cpp` – 线程池与命令行解析。
@@ -603,6 +641,8 @@ mandelbrot_benchmark anim ...    # 按应用同样的缩放曲线对比总耗时
 本项目基于 [MIT 许可证](LICENSE) 发布。
 
 第三方依赖：[OpenCV](https://opencv.org/)（Apache-2.0 许可证），发布二进制时请一并保留其许可声明。
+TOML 配置使用 vendored [toml++](https://github.com/marzer/tomlplusplus) v3.4.0（MIT，单头文件，
+`third_party/tomlplusplus/`）；仅 `mandelbrot_explorer_config` 静态库编译它，核心库与 C ABI 共享库不依赖 toml++。
 可选 GPU 后端使用 Vulkan Headers/Loader（Apache-2.0）；`glslang` 仅在重新生成 SPIR-V 时需要。
 CUDA 后端构建时需要 NVIDIA CUDA Toolkit（遵循 NVIDIA 的许可），运行期只需要 NVIDIA 驱动。
 可选预览窗口使用 GLFW（zlib/libpng 许可证）、Dear ImGui（MIT）与 glad（MIT，生成代码）；这些依赖

@@ -111,6 +111,21 @@ auto make_period_two_orbit(int max_iterations)
     return orbit;
 }
 
+auto make_smooth_color_settings() -> mandelbrot::ColorSettings {
+    mandelbrot::ColorSettings color;
+    color.palette = "custom";
+    std::string parse_error;
+    if (!mandelbrot::parse_palette_stops("#000000@0,#FF0000@0.25,#FFFFFF@1",
+                                          color.stops, parse_error)) {
+        std::fprintf(stderr, "could not parse test palette stops: %s\n",
+                     parse_error.c_str());
+    }
+    color.cycle = 32;
+    color.smooth = true;
+    color.interior_color = {0x10, 0x20, 0x30};
+    return color;
+}
+
 auto test_multi_reference_backend(RenderBackend& backend) -> bool {
     constexpr int width = 64;
     constexpr int height = 16;
@@ -311,6 +326,16 @@ auto test_perturbation_backend(RenderBackend& backend) -> bool {
         CHECK(!gpu.perturbation_backend_failed());
         CHECK(compare(reference, actual, cpu.storage_width(), height));
 
+        const mandelbrot::ColorSettings smooth_color = make_smooth_color_settings();
+        cpu.set_color_settings(smooth_color);
+        gpu.set_color_settings(smooth_color);
+        const Frame smooth_reference = render(cpu, true, true);
+        const Frame smooth_actual = render(gpu, true, true);
+        CHECK(!gpu.perturbation_backend_failed());
+        CHECK(compare(smooth_reference, smooth_actual, cpu.storage_width(), height));
+        cpu.set_color_settings(mandelbrot::ColorSettings{});
+        gpu.set_color_settings(mandelbrot::ColorSettings{});
+
         const auto approximation =
             mandelbrot::build_series_approximation(*orbit, 3.0 / zoom, 6, 1e-8);
         CHECK(approximation != nullptr);
@@ -334,8 +359,91 @@ auto test_perturbation_backend(RenderBackend& backend) -> bool {
         const Frame actual_sa = render(gpu_sa, false, true);
         CHECK(!gpu_sa.perturbation_backend_failed());
         CHECK(compare(reference_sa, actual_sa, cpu_sa.storage_width(), height));
+
+        cpu_sa.set_color_settings(smooth_color);
+        gpu_sa.set_color_settings(smooth_color);
+        const Frame smooth_sa_reference = render(cpu_sa, true, true);
+        const Frame smooth_sa_actual = render(gpu_sa, true, true);
+        CHECK(!gpu_sa.perturbation_backend_failed());
+        CHECK(compare(smooth_sa_reference, smooth_sa_actual, cpu_sa.storage_width(), height));
     }
     return test_multi_reference_backend(backend);
+}
+
+auto test_smooth_color_backend(RenderBackend& backend) -> bool {
+    constexpr int width = 96;
+    constexpr int height = 64;
+    constexpr int max_iterations = 128;
+    mandelbrot::ColorSettings color;
+    color.palette = "custom";
+    std::string parse_error;
+    if (!mandelbrot::parse_palette_stops("#000000@0,#FF0000@0.25,#FFFFFF@1",
+                                          color.stops, parse_error)) {
+        std::fprintf(stderr, "could not parse test palette stops: %s\n",
+                     parse_error.c_str());
+        return false;
+    }
+    color.cycle = 32;
+    color.smooth = true;
+    color.interior_color = {0x10, 0x20, 0x30};
+
+    Mandelbrot cpu(width, height, max_iterations, 2);
+    Mandelbrot gpu(width, height, max_iterations, 2);
+    cpu.setView(1.0, -0.5, 0.0);
+    gpu.setView(1.0, -0.5, 0.0);
+    gpu.set_backend(&backend);
+    cpu.set_color_settings(color);
+    gpu.set_color_settings(color);
+    const Frame reference = render(cpu, true, true);
+    const Frame actual = render(gpu, true, true);
+
+    const std::size_t pixels = static_cast<std::size_t>(width) * height;
+    if (!reference.iterations.empty() && !actual.iterations.empty()) {
+        std::size_t differences = 0;
+        for (std::size_t index = 0; index < pixels; ++index) {
+            differences += reference.iterations[index] != actual.iterations[index] ? 1 : 0;
+        }
+        if (differences > std::max<std::size_t>(1, pixels / 1000)) {
+            std::fprintf(stderr, "GPU/CPU smooth iteration mismatch: %zu / %zu pixels\n",
+                         differences, pixels);
+            return false;
+        }
+    }
+    if (!reference.colors.empty() && !actual.colors.empty()) {
+        std::size_t differing_pixels = 0;
+        int max_channel_delta = 0;
+        for (std::size_t index = 0; index < pixels; ++index) {
+            const std::size_t offset = index * 3;
+            bool differs = false;
+            for (int channel = 0; channel < 3; ++channel) {
+                const int delta =
+                    std::abs(static_cast<int>(reference.colors[offset + static_cast<std::size_t>(channel)]) -
+                             static_cast<int>(actual.colors[offset + static_cast<std::size_t>(channel)]));
+                max_channel_delta = std::max(max_channel_delta, delta);
+                differs = differs || delta != 0;
+            }
+            differing_pixels += differs ? 1 : 0;
+        }
+        std::printf("  smooth color max channel delta: %d, differing pixels: %zu / %zu\n",
+                    max_channel_delta, differing_pixels, pixels);
+        if (max_channel_delta > 2 || differing_pixels > pixels / 10) {
+            std::fprintf(stderr, "GPU/CPU smooth color mismatch\n");
+            return false;
+        }
+    }
+    const std::size_t center =
+        (static_cast<std::size_t>(height / 2) * static_cast<std::size_t>(cpu.storage_width()) +
+         static_cast<std::size_t>(width / 2)) * 3;
+    if (reference.colors.size() <= center + 2 || actual.colors.size() <= center + 2 ||
+        reference.colors[center] != 0x30 || reference.colors[center + 1] != 0x20 ||
+        reference.colors[center + 2] != 0x10 ||
+        actual.colors[center] != reference.colors[center] ||
+        actual.colors[center + 1] != reference.colors[center + 1] ||
+        actual.colors[center + 2] != reference.colors[center + 2]) {
+        std::fprintf(stderr, "smooth interior color mismatch\n");
+        return false;
+    }
+    return true;
 }
 
 auto test_backend(RenderBackend& backend) -> bool {
@@ -407,6 +515,9 @@ auto test_backend(RenderBackend& backend) -> bool {
         return false;
     }
     if (!test_region_backend(backend)) {
+        return false;
+    }
+    if (!test_smooth_color_backend(backend)) {
         return false;
     }
     if (!test_perturbation_backend(backend)) {

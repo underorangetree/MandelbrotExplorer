@@ -13,6 +13,7 @@
 #include <string_view>
 #include <vector>
 #include "BackendSelection.h"
+#include "ColorC.h"
 #include "Mandelbrot.h"
 
 #ifndef MANDELBROT_EXPLORER_VERSION
@@ -28,6 +29,7 @@ struct mb_context {
     int active_device = -1;
     bool backend_failed = false;
     std::string backend_error;
+    mutable std::string palette_stops_cache;
     mb_context(int width, int height, int max_iterations, int threads)
         : impl(width, height, max_iterations, threads) {
     }
@@ -312,6 +314,30 @@ void apply_params(Mandelbrot& impl, const mb_render_params* params,
         }
         set_render_backend(impl, params->backend, has_device ? params->device : -1, backend);
     }
+    const bool has_palette =
+        params->struct_size >= offsetof(mb_render_params, palette) + sizeof(params->palette);
+    const bool has_stops =
+        params->struct_size >=
+        offsetof(mb_render_params, palette_stops) + sizeof(params->palette_stops);
+    const bool has_cycle =
+        params->struct_size >=
+        offsetof(mb_render_params, palette_cycle) + sizeof(params->palette_cycle);
+    const bool has_smooth =
+        params->struct_size >=
+        offsetof(mb_render_params, smooth_color) + sizeof(params->smooth_color);
+    const bool has_interior =
+        params->struct_size >=
+        offsetof(mb_render_params, interior_color) + sizeof(params->interior_color);
+    if (has_palette || has_stops || has_cycle || has_smooth || has_interior) {
+        mandelbrot::ColorSettings color;
+        mandelbrot::apply_c_color_overrides(
+            color, has_palette ? params->palette : nullptr, has_palette,
+            has_stops ? params->palette_stops : nullptr, has_stops,
+            has_cycle ? params->palette_cycle : 0, has_cycle,
+            has_smooth ? params->smooth_color : 0, has_smooth,
+            has_interior ? params->interior_color : 0u, has_interior);
+        impl.set_color_settings(color);
+    }
     impl.setView(params->zoom, params->center_x, params->center_y);
 }
 
@@ -553,6 +579,122 @@ mb_status mb_set_pixel_order(mb_context* ctx, mb_pixel_order order) {
             last_error = "unknown pixel order";
             return MB_INVALID_ARGUMENT;
     }
+}
+
+mb_status mb_set_palette(mb_context* ctx, const char* palette) {
+    if (!require_context(ctx)) {
+        return MB_INVALID_ARGUMENT;
+    }
+    if (palette == nullptr) {
+        last_error = "palette must not be null";
+        return MB_INVALID_ARGUMENT;
+    }
+    return guard([&] {
+        mandelbrot::ColorSettings color = ctx->impl.color_settings();
+        color.palette = palette;
+        if (color.palette == "custom" && color.stops.empty()) {
+            std::string parse_error;
+            std::vector<mandelbrot::ColorStop> stops;
+            if (!mandelbrot::parse_palette_stops(
+                    "#000000@0,#1E3A8A@0.25,#F59E0B@0.75,#FFFFFF@1", stops,
+                    parse_error)) {
+                throw std::invalid_argument(parse_error);
+            }
+            color.stops = std::move(stops);
+        }
+        ctx->impl.set_color_settings(color);
+    });
+}
+
+const char* mb_palette(const mb_context* ctx) {
+    return ctx != nullptr ? ctx->impl.color_settings().palette.c_str() : nullptr;
+}
+
+mb_status mb_set_palette_stops(mb_context* ctx, const char* stops_text) {
+    if (!require_context(ctx)) {
+        return MB_INVALID_ARGUMENT;
+    }
+    if (stops_text == nullptr || stops_text[0] == '\0') {
+        last_error = "palette stops must not be null or empty";
+        return MB_INVALID_ARGUMENT;
+    }
+    return guard([&] {
+        mandelbrot::ColorSettings color = ctx->impl.color_settings();
+        std::string parse_error;
+        if (!mandelbrot::parse_palette_stops(stops_text, color.stops, parse_error)) {
+            throw std::invalid_argument(parse_error);
+        }
+        color.palette = "custom";
+        ctx->impl.set_color_settings(color);
+    });
+}
+
+const char* mb_palette_stops(const mb_context* ctx) {
+    if (ctx == nullptr) {
+        return nullptr;
+    }
+    ctx->palette_stops_cache =
+        mandelbrot::format_palette_stops(ctx->impl.color_settings().stops);
+    return ctx->palette_stops_cache.c_str();
+}
+
+mb_status mb_set_palette_cycle(mb_context* ctx, int cycle) {
+    if (!require_context(ctx)) {
+        return MB_INVALID_ARGUMENT;
+    }
+    if (cycle < 0 || cycle > mandelbrot::max_palette_cycle) {
+        last_error = "palette_cycle is out of range";
+        return MB_INVALID_ARGUMENT;
+    }
+    return guard([&] {
+        mandelbrot::ColorSettings color = ctx->impl.color_settings();
+        color.cycle = cycle;
+        ctx->impl.set_color_settings(color);
+    });
+}
+
+int mb_palette_cycle(const mb_context* ctx) {
+    return ctx != nullptr ? ctx->impl.color_settings().cycle : -1;
+}
+
+mb_status mb_set_smooth_color(mb_context* ctx, int enabled) {
+    if (!require_context(ctx)) {
+        return MB_INVALID_ARGUMENT;
+    }
+    if (enabled != 0 && enabled != 1) {
+        last_error = "smooth_color must be 0 or 1";
+        return MB_INVALID_ARGUMENT;
+    }
+    return guard([&] {
+        mandelbrot::ColorSettings color = ctx->impl.color_settings();
+        color.smooth = enabled != 0;
+        ctx->impl.set_color_settings(color);
+    });
+}
+
+int mb_smooth_color(const mb_context* ctx) {
+    return ctx != nullptr ? (ctx->impl.color_settings().smooth ? 1 : 0) : -1;
+}
+
+mb_status mb_set_interior_color(mb_context* ctx, uint32_t rgb) {
+    if (!require_context(ctx)) {
+        return MB_INVALID_ARGUMENT;
+    }
+    if ((rgb & 0xFF000000u) != 0u) {
+        last_error = "interior_color must be 0xRRGGBB";
+        return MB_INVALID_ARGUMENT;
+    }
+    return guard([&] {
+        mandelbrot::ColorSettings color = ctx->impl.color_settings();
+        color.interior_color = mandelbrot::interior_color_from_u32(rgb);
+        ctx->impl.set_color_settings(color);
+    });
+}
+
+uint32_t mb_interior_color(const mb_context* ctx) {
+    return ctx != nullptr
+               ? mandelbrot::interior_color_to_u32(ctx->impl.color_settings().interior_color)
+               : 0u;
 }
 
 mb_status mb_render(mb_context* ctx) {

@@ -290,7 +290,7 @@ struct PreviewExportUi {
     PreviewExportUi() {
         copy_text(output_path, "mandelbrot_preview.mp4");
         copy_text(frame_output_path, "mandelbrot_preview.png");
-        copy_text(config_path, "mandelbrot_config.ini");
+        copy_text(config_path, "mandelbrot_config.toml");
     }
 };
 
@@ -499,7 +499,7 @@ auto string_combo(const char* label, const std::string& current, const char* con
 void draw_panel(PreviewController& controller, bool& show_sidebar, PreviewExportUi& export_ui) {
     constexpr const char* backends[] = {"auto", "cpu", "gpu", "vulkan", "cuda"};
     constexpr const char* precisions[] = {"double-single", "float32", "float64"};
-    constexpr const char* palettes[] = {"blackbody", "grayscale", "classic"};
+    constexpr const char* palettes[] = {"blackbody", "grayscale", "classic", "custom"};
     constexpr const char* kernels[] = {"auto", "scalar", "avx2", "avx512", "neon"};
     bool chinese = effective_chinese(export_ui.language);
     // Leave enough room for labels to the right of controls, including when
@@ -608,11 +608,155 @@ void draw_panel(PreviewController& controller, bool& show_sidebar, PreviewExport
         if (precision_index >= 0) {
             controller.set_precision(precisions[precision_index]);
         }
+        mandelbrot::ColorSettings color = controller.settings().color;
+        bool color_changed = false;
         const int palette_index = string_combo(tr(chinese, "Palette", "调色板"),
-                                               controller.settings().palette, palettes,
+                                               color.palette, palettes,
                                                static_cast<int>(std::size(palettes)));
         if (palette_index >= 0) {
-            controller.set_palette(palettes[palette_index]);
+            color.palette = palettes[palette_index];
+            if (color.palette == "custom" && color.stops.empty()) {
+                std::string stops_error;
+                std::vector<mandelbrot::ColorStop> stops;
+                if (mandelbrot::parse_palette_stops(
+                        "#000000@0,#1E3A8A@0.25,#F59E0B@0.75,#FFFFFF@1",
+                        stops, stops_error)) {
+                    color.stops = std::move(stops);
+                }
+            }
+            color_changed = true;
+        }
+        if (ImGui::Checkbox(tr(chinese, "Smooth coloring", "平滑着色"), &color.smooth)) {
+            color_changed = true;
+        }
+        {
+            float interior[3] = {
+                static_cast<float>(color.interior_color[0]) / 255.0f,
+                static_cast<float>(color.interior_color[1]) / 255.0f,
+                static_cast<float>(color.interior_color[2]) / 255.0f,
+            };
+            if (ImGui::ColorEdit3(tr(chinese, "Interior color", "内部色"), interior,
+                                  ImGuiColorEditFlags_Float)) {
+                for (int channel = 0; channel < 3; ++channel) {
+                    const float scaled = std::clamp(interior[channel], 0.0f, 1.0f) * 255.0f;
+                    color.interior_color[static_cast<std::size_t>(channel)] =
+                        static_cast<std::uint8_t>(std::lround(scaled));
+                }
+                color_changed = true;
+            }
+        }
+        if (color.palette == "custom") {
+            if (color.stops.size() < 2) {
+                std::string stops_error;
+                std::vector<mandelbrot::ColorStop> stops;
+                if (mandelbrot::parse_palette_stops(
+                        "#000000@0,#1E3A8A@0.25,#F59E0B@0.75,#FFFFFF@1",
+                        stops, stops_error)) {
+                    color.stops = std::move(stops);
+                    color_changed = true;
+                }
+            }
+            ImGui::TextDisabled("%s", tr(chinese, "Custom palette stops (RGB, position 0..1)",
+                                         "自定义调色板色标（RGB 与 0..1 位置）"));
+            for (std::size_t index = 0; index < color.stops.size(); ++index) {
+                ImGui::PushID(static_cast<int>(index));
+                float rgb[3] = {
+                    static_cast<float>(color.stops[index].rgb[0]) / 255.0f,
+                    static_cast<float>(color.stops[index].rgb[1]) / 255.0f,
+                    static_cast<float>(color.stops[index].rgb[2]) / 255.0f,
+                };
+                if (ImGui::ColorEdit3("##stop_color", rgb, ImGuiColorEditFlags_Float)) {
+                    for (int channel = 0; channel < 3; ++channel) {
+                        const float scaled = std::clamp(rgb[channel], 0.0f, 1.0f) * 255.0f;
+                        color.stops[index].rgb[static_cast<std::size_t>(channel)] =
+                            static_cast<std::uint8_t>(std::lround(scaled));
+                    }
+                    color_changed = true;
+                }
+                ImGui::SameLine();
+                double position = color.stops[index].position;
+                ImGui::SetNextItemWidth(std::max(60.0f, item_width * 0.35f));
+                if (ImGui::InputDouble("##stop_pos", &position, 0.01, 0.05, "%.3f")) {
+                    const double previous =
+                        index == 0 ? -1.0 : color.stops[index - 1].position;
+                    const double next =
+                        index + 1 >= color.stops.size() ? 2.0
+                                                       : color.stops[index + 1].position;
+                    if (std::isfinite(position) && position >= 0.0 && position <= 1.0 &&
+                        position > previous && position < next) {
+                        color.stops[index].position = position;
+                        color_changed = true;
+                    }
+                }
+                ImGui::SameLine();
+                ImGui::BeginDisabled(color.stops.size() <= 2);
+                if (ImGui::SmallButton(tr(chinese, "Remove", "删除"))) {
+                    color.stops.erase(color.stops.begin() +
+                                      static_cast<std::ptrdiff_t>(index));
+                    color_changed = true;
+                    ImGui::EndDisabled();
+                    ImGui::PopID();
+                    break;
+                }
+                ImGui::EndDisabled();
+                ImGui::PopID();
+            }
+            bool can_add = color.stops.size() <
+                           static_cast<std::size_t>(mandelbrot::max_palette_stops);
+            if (can_add) {
+                if (ImGui::SmallButton(tr(chinese, "Add stop", "添加色标"))) {
+                    double best_gap = 0.0;
+                    std::size_t insert_index = color.stops.size();
+                    mandelbrot::ColorStop new_stop = color.stops.back();
+                    if (!color.stops.empty()) {
+                        if (color.stops.front().position > 0.0 &&
+                            color.stops.front().position > best_gap) {
+                            best_gap = color.stops.front().position;
+                            insert_index = 0;
+                            new_stop.rgb = color.stops.front().rgb;
+                            new_stop.position = best_gap * 0.5;
+                        }
+                        for (std::size_t index = 0; index + 1 < color.stops.size();
+                             ++index) {
+                            const double gap = color.stops[index + 1].position -
+                                               color.stops[index].position;
+                            if (gap > best_gap) {
+                                best_gap = gap;
+                                insert_index = index + 1;
+                                new_stop.position =
+                                    color.stops[index].position + gap * 0.5;
+                                for (int channel = 0; channel < 3; ++channel) {
+                                    const int a = color.stops[index]
+                                                      .rgb[static_cast<std::size_t>(channel)];
+                                    const int b = color.stops[index + 1]
+                                                      .rgb[static_cast<std::size_t>(channel)];
+                                    new_stop.rgb[static_cast<std::size_t>(channel)] =
+                                        static_cast<std::uint8_t>((a + b) / 2);
+                                }
+                            }
+                        }
+                        if (color.stops.back().position < 1.0) {
+                            const double gap = 1.0 - color.stops.back().position;
+                            if (gap > best_gap) {
+                                best_gap = gap;
+                                insert_index = color.stops.size();
+                                new_stop.rgb = color.stops.back().rgb;
+                                new_stop.position =
+                                    color.stops.back().position + gap * 0.5;
+                            }
+                        }
+                    }
+                    if (best_gap > 1e-6) {
+                        color.stops.insert(
+                            color.stops.begin() + static_cast<std::ptrdiff_t>(insert_index),
+                            new_stop);
+                        color_changed = true;
+                    }
+                }
+            }
+        }
+        if (color_changed) {
+            controller.set_color_settings(color);
         }
         const int kernel_index = string_combo(tr(chinese, "Kernel", "内核"),
                                               controller.settings().kernel, kernels,

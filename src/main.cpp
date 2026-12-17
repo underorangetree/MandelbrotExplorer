@@ -165,11 +165,7 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
     } else if (config.precision == "double-single") {
         mandelbrot.set_precision(Mandelbrot::Precision::DoubleSingle);
     }
-    if (config.palette == "grayscale") {
-        mandelbrot.set_palette(Mandelbrot::Palette::Grayscale);
-    } else if (config.palette == "classic") {
-        mandelbrot.set_palette(Mandelbrot::Palette::Classic);
-    }
+    mandelbrot.set_color_settings(config.color);
     std::string backend_description = "cpu";
     const bool gpu_auto = config.backend == "auto";
     const bool gpu_requested = config.backend != "cpu" && !gpu_auto;

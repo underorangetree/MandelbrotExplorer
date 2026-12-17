@@ -9,7 +9,8 @@ constexpr int simd_size_f32 = 16;
 constexpr int chain_count = 2; // 2 independent chains hide the z = z^2 + c latency
 }
 
-void render_row_avx512(const RowContext& context) {
+template <bool Smooth>
+void render_row_avx512_impl(const RowContext& context) {
     const int x_begin = context.x_begin;
     const int x_end = context.x_end;
     const int max_iterations = context.max_iterations;
@@ -18,6 +19,7 @@ void render_row_avx512(const RowContext& context) {
     std::int32_t* const iteration_out = context.iterations;
     const double* const r_data = context.r_data;
     alignas(64) int64_t iterations[chain_count][simd_size];
+    alignas(64) double escape[chain_count][simd_size];
     const __m512d y_vec = _mm512_set1_pd(context.ci);
     const __m512d zeros = _mm512_setzero_pd();
     const __m512d sixteenth = _mm512_set1_pd(1.0 / 16.0);
@@ -63,6 +65,8 @@ void render_row_avx512(const RowContext& context) {
             continue_mask_1 = static_cast<__mmask8>(~(in_cardioid | in_bulb));
             iteration_vec_1 = _mm512_maskz_mov_epi64(static_cast<__mmask8>(~continue_mask_1), max_iter_vec);
         }
+        [[maybe_unused]] __m512d escape_0 = zeros;
+        [[maybe_unused]] __m512d escape_1 = zeros;
         for (int iter = 0; iter < max_iterations; ++iter) {
             // One set of squares per chain, reused by the escape test and the
             // step, so only r and i are carried between iterations.
@@ -70,7 +74,13 @@ void render_row_avx512(const RowContext& context) {
                 const __m512d r2 = _mm512_mul_pd(r_0, r_0);
                 const __m512d i2 = _mm512_mul_pd(i_0, i_0);
                 const __m512d ri = _mm512_mul_pd(r_0, i_0);
-                continue_mask_0 = _mm512_mask_cmp_pd_mask(continue_mask_0, _mm512_add_pd(r2, i2), fours, _CMP_LT_OQ);
+                const __m512d mag = _mm512_add_pd(r2, i2);
+                const __mmask8 was_alive = continue_mask_0;
+                continue_mask_0 = _mm512_mask_cmp_pd_mask(continue_mask_0, mag, fours, _CMP_LT_OQ);
+                if constexpr (Smooth) {
+                    const __mmask8 escaped = static_cast<__mmask8>(was_alive & ~continue_mask_0);
+                    escape_0 = _mm512_mask_blend_pd(escaped, escape_0, mag);
+                }
                 iteration_vec_0 = _mm512_mask_sub_epi64(iteration_vec_0, continue_mask_0, iteration_vec_0, minus_one);
                 i_0 = _mm512_fmadd_pd(twos, ri, y_vec);
                 r_0 = _mm512_add_pd(r2, _mm512_sub_pd(x_vec_0, i2));
@@ -79,7 +89,13 @@ void render_row_avx512(const RowContext& context) {
                 const __m512d r2 = _mm512_mul_pd(r_1, r_1);
                 const __m512d i2 = _mm512_mul_pd(i_1, i_1);
                 const __m512d ri = _mm512_mul_pd(r_1, i_1);
-                continue_mask_1 = _mm512_mask_cmp_pd_mask(continue_mask_1, _mm512_add_pd(r2, i2), fours, _CMP_LT_OQ);
+                const __m512d mag = _mm512_add_pd(r2, i2);
+                const __mmask8 was_alive = continue_mask_1;
+                continue_mask_1 = _mm512_mask_cmp_pd_mask(continue_mask_1, mag, fours, _CMP_LT_OQ);
+                if constexpr (Smooth) {
+                    const __mmask8 escaped = static_cast<__mmask8>(was_alive & ~continue_mask_1);
+                    escape_1 = _mm512_mask_blend_pd(escaped, escape_1, mag);
+                }
                 iteration_vec_1 = _mm512_mask_sub_epi64(iteration_vec_1, continue_mask_1, iteration_vec_1, minus_one);
                 i_1 = _mm512_fmadd_pd(twos, ri, y_vec);
                 r_1 = _mm512_add_pd(r2, _mm512_sub_pd(x_vec_1, i2));
@@ -90,6 +106,10 @@ void render_row_avx512(const RowContext& context) {
         }
         _mm512_store_si512(reinterpret_cast<__m512i*>(iterations[0]), iteration_vec_0);
         _mm512_store_si512(reinterpret_cast<__m512i*>(iterations[1]), iteration_vec_1);
+        if constexpr (Smooth) {
+            _mm512_store_pd(escape[0], escape_0);
+            _mm512_store_pd(escape[1], escape_1);
+        }
         if (iteration_out != nullptr) {
             for (int c = 0; c < chain_count; ++c) {
                 for (int d = 0; d < simd_size; ++d) {
@@ -98,22 +118,43 @@ void render_row_avx512(const RowContext& context) {
             }
         }
         if (row_ptr != nullptr) {
-            for (int c = 0; c < chain_count; ++c) {
-                for (int d = 0; d < simd_size; ++d) {
-                    uint8_t* const pixel_ptr = row_ptr + (x + c * simd_size + d) * 3;
-                    const uint64_t iter = static_cast<uint64_t>(iterations[c][d]);
-                    pixel_ptr[0] = color_map[iter][0];
-                    pixel_ptr[1] = color_map[iter][1];
-                    pixel_ptr[2] = color_map[iter][2];
+            if constexpr (Smooth) {
+                for (int c = 0; c < chain_count; ++c) {
+                    for (int d = 0; d < simd_size; ++d) {
+                        uint8_t* const pixel_ptr =
+                            row_ptr + (x + c * simd_size + d) * 3;
+                        mandelbrot::write_pixel_color(
+                            pixel_ptr, color_map, max_iterations,
+                            static_cast<int>(iterations[c][d]), escape[c][d], true);
+                    }
+                }
+            } else {
+                for (int c = 0; c < chain_count; ++c) {
+                    for (int d = 0; d < simd_size; ++d) {
+                        uint8_t* const pixel_ptr = row_ptr + (x + c * simd_size + d) * 3;
+                        const uint64_t iter = static_cast<uint64_t>(iterations[c][d]);
+                        pixel_ptr[0] = color_map[iter][0];
+                        pixel_ptr[1] = color_map[iter][1];
+                        pixel_ptr[2] = color_map[iter][2];
+                    }
                 }
             }
         }
     }
 }
 
+void render_row_avx512(const RowContext& context) {
+    if (context.smooth_color && context.row_ptr != nullptr) {
+        render_row_avx512_impl<true>(context);
+    } else {
+        render_row_avx512_impl<false>(context);
+    }
+}
+
 // Float32 variant: same structure as the float64 kernel, with 16 lanes per
 // chain (two chains, 32 columns per iteration).
-void render_row_avx512_f32(const RowContextF& context) {
+template <bool Smooth>
+void render_row_avx512_f32_impl(const RowContextF& context) {
     const int x_begin = context.x_begin;
     const int x_end = context.x_end;
     const int max_iterations = context.max_iterations;
@@ -122,6 +163,7 @@ void render_row_avx512_f32(const RowContextF& context) {
     std::int32_t* const iteration_out = context.iterations;
     const float* const r_data = context.r_data;
     alignas(64) int32_t iterations[chain_count][simd_size_f32];
+    alignas(64) float escape[chain_count][simd_size_f32];
     const __m512 y_vec = _mm512_set1_ps(context.ci);
     const __m512 zeros = _mm512_setzero_ps();
     const __m512 sixteenth = _mm512_set1_ps(1.0F / 16.0F);
@@ -163,6 +205,8 @@ void render_row_avx512_f32(const RowContextF& context) {
             continue_mask_1 = static_cast<__mmask16>(~(in_cardioid | in_bulb));
             iteration_vec_1 = _mm512_maskz_mov_epi32(static_cast<__mmask16>(~continue_mask_1), max_iter_vec);
         }
+        [[maybe_unused]] __m512 escape_0 = zeros;
+        [[maybe_unused]] __m512 escape_1 = zeros;
         for (int iter = 0; iter < max_iterations; ++iter) {
             // One set of squares per chain, reused by the escape test and the
             // step, so only r and i are carried between iterations.
@@ -170,7 +214,14 @@ void render_row_avx512_f32(const RowContextF& context) {
                 const __m512 r2 = _mm512_mul_ps(r_0, r_0);
                 const __m512 i2 = _mm512_mul_ps(i_0, i_0);
                 const __m512 ri = _mm512_mul_ps(r_0, i_0);
-                continue_mask_0 = _mm512_mask_cmp_ps_mask(continue_mask_0, _mm512_add_ps(r2, i2), fours, _CMP_LT_OQ);
+                const __m512 mag = _mm512_add_ps(r2, i2);
+                const __mmask16 was_alive = continue_mask_0;
+                continue_mask_0 = _mm512_mask_cmp_ps_mask(continue_mask_0, mag, fours, _CMP_LT_OQ);
+                if constexpr (Smooth) {
+                    const __mmask16 escaped =
+                        static_cast<__mmask16>(was_alive & static_cast<__mmask16>(~continue_mask_0));
+                    escape_0 = _mm512_mask_blend_ps(escaped, escape_0, mag);
+                }
                 iteration_vec_0 = _mm512_mask_sub_epi32(iteration_vec_0, continue_mask_0, iteration_vec_0, minus_one);
                 i_0 = _mm512_fmadd_ps(twos, ri, y_vec);
                 r_0 = _mm512_add_ps(r2, _mm512_sub_ps(x_vec_0, i2));
@@ -179,7 +230,14 @@ void render_row_avx512_f32(const RowContextF& context) {
                 const __m512 r2 = _mm512_mul_ps(r_1, r_1);
                 const __m512 i2 = _mm512_mul_ps(i_1, i_1);
                 const __m512 ri = _mm512_mul_ps(r_1, i_1);
-                continue_mask_1 = _mm512_mask_cmp_ps_mask(continue_mask_1, _mm512_add_ps(r2, i2), fours, _CMP_LT_OQ);
+                const __m512 mag = _mm512_add_ps(r2, i2);
+                const __mmask16 was_alive = continue_mask_1;
+                continue_mask_1 = _mm512_mask_cmp_ps_mask(continue_mask_1, mag, fours, _CMP_LT_OQ);
+                if constexpr (Smooth) {
+                    const __mmask16 escaped =
+                        static_cast<__mmask16>(was_alive & static_cast<__mmask16>(~continue_mask_1));
+                    escape_1 = _mm512_mask_blend_ps(escaped, escape_1, mag);
+                }
                 iteration_vec_1 = _mm512_mask_sub_epi32(iteration_vec_1, continue_mask_1, iteration_vec_1, minus_one);
                 i_1 = _mm512_fmadd_ps(twos, ri, y_vec);
                 r_1 = _mm512_add_ps(r2, _mm512_sub_ps(x_vec_1, i2));
@@ -190,6 +248,10 @@ void render_row_avx512_f32(const RowContextF& context) {
         }
         _mm512_store_si512(reinterpret_cast<__m512i*>(iterations[0]), iteration_vec_0);
         _mm512_store_si512(reinterpret_cast<__m512i*>(iterations[1]), iteration_vec_1);
+        if constexpr (Smooth) {
+            _mm512_store_ps(escape[0], escape_0);
+            _mm512_store_ps(escape[1], escape_1);
+        }
         if (iteration_out != nullptr) {
             for (int c = 0; c < chain_count; ++c) {
                 for (int d = 0; d < simd_size_f32; ++d) {
@@ -198,15 +260,36 @@ void render_row_avx512_f32(const RowContextF& context) {
             }
         }
         if (row_ptr != nullptr) {
-            for (int c = 0; c < chain_count; ++c) {
-                for (int d = 0; d < simd_size_f32; ++d) {
-                    uint8_t* const pixel_ptr = row_ptr + (x + c * simd_size_f32 + d) * 3;
-                    const int32_t iter = iterations[c][d];
-                    pixel_ptr[0] = color_map[iter][0];
-                    pixel_ptr[1] = color_map[iter][1];
-                    pixel_ptr[2] = color_map[iter][2];
+            if constexpr (Smooth) {
+                for (int c = 0; c < chain_count; ++c) {
+                    for (int d = 0; d < simd_size_f32; ++d) {
+                        uint8_t* const pixel_ptr =
+                            row_ptr + (x + c * simd_size_f32 + d) * 3;
+                        mandelbrot::write_pixel_color(
+                            pixel_ptr, color_map, max_iterations, iterations[c][d],
+                            static_cast<double>(escape[c][d]), true);
+                    }
+                }
+            } else {
+                for (int c = 0; c < chain_count; ++c) {
+                    for (int d = 0; d < simd_size_f32; ++d) {
+                        uint8_t* const pixel_ptr =
+                            row_ptr + (x + c * simd_size_f32 + d) * 3;
+                        const int32_t iter = iterations[c][d];
+                        pixel_ptr[0] = color_map[iter][0];
+                        pixel_ptr[1] = color_map[iter][1];
+                        pixel_ptr[2] = color_map[iter][2];
+                    }
                 }
             }
         }
+    }
+}
+
+void render_row_avx512_f32(const RowContextF& context) {
+    if (context.smooth_color && context.row_ptr != nullptr) {
+        render_row_avx512_f32_impl<true>(context);
+    } else {
+        render_row_avx512_f32_impl<false>(context);
     }
 }

@@ -1,77 +1,19 @@
 #include "PreviewConfig.h"
-#include <cerrno>
-#include <charconv>
 #include <cmath>
-#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
-#include <map>
 #include <string>
-#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
 #include "MandelbrotLimits.h"
+#include "TomlConfigHelpers.h"
 
 namespace mandelbrot_preview {
 namespace {
-
-auto trim(std::string_view text) -> std::string_view {
-    std::size_t begin = 0;
-    std::size_t end = text.size();
-    while (begin < end &&
-           (text[begin] == ' ' || text[begin] == '\t' || text[begin] == '\r' ||
-            text[begin] == '\n')) {
-        ++begin;
-    }
-    while (end > begin &&
-           (text[end - 1] == ' ' || text[end - 1] == '\t' || text[end - 1] == '\r' ||
-            text[end - 1] == '\n')) {
-        --end;
-    }
-    return text.substr(begin, end - begin);
-}
-
-auto parse_int(std::string_view text, int& value) -> bool {
-    const char* begin = text.data();
-    const char* end = begin + text.size();
-    const auto result = std::from_chars(begin, end, value);
-    return result.ec == std::errc{} && result.ptr == end;
-}
-
-auto parse_double(std::string_view text, double& value) -> bool {
-    // std::from_chars for floating-point values is not available in older
-    // libc++ (notably the Apple Clang toolchain used by macOS CI), so parse
-    // through strtod while still requiring the whole trimmed value to match.
-    if (text.empty()) {
-        return false;
-    }
-    const std::string buffer(text);
-    char* end = nullptr;
-    errno = 0;
-    const double parsed = std::strtod(buffer.c_str(), &end);
-    if (end != buffer.c_str() + buffer.size() || errno == ERANGE ||
-        !std::isfinite(parsed)) {
-        return false;
-    }
-    value = parsed;
-    return true;
-}
-
-auto parse_bool(std::string_view text, bool& value) -> bool {
-    if (text == "1" || text == "true" || text == "yes" || text == "on") {
-        value = true;
-        return true;
-    }
-    if (text == "0" || text == "false" || text == "no" || text == "off") {
-        value = false;
-        return true;
-    }
-    return false;
-}
 
 auto environment_value(const char* name) -> std::string {
 #ifdef _MSC_VER
@@ -95,10 +37,6 @@ auto format_double(double value) -> std::string {
     return buffer;
 }
 
-auto format_bool(bool value) -> std::string {
-    return value ? "1" : "0";
-}
-
 auto is_one_of(const std::string& value, std::initializer_list<const char*> allowed)
     -> bool {
     for (const char* candidate : allowed) {
@@ -119,8 +57,7 @@ auto validate_config(const PreviewConfig& config, std::string& error) -> bool {
         error = "invalid precision in preview config: " + settings.precision;
         return false;
     }
-    if (!is_one_of(settings.palette, {"blackbody", "grayscale", "classic"})) {
-        error = "invalid palette in preview config: " + settings.palette;
+    if (!mandelbrot::validate_color_settings(settings.color, error)) {
         return false;
     }
     if (!is_one_of(settings.kernel, {"auto", "scalar", "avx2", "avx512", "neon"})) {
@@ -183,6 +120,46 @@ auto validate_config(const PreviewConfig& config, std::string& error) -> bool {
     return true;
 }
 
+auto write_text_atomic(const std::string& path, const std::string& text, std::string& error)
+    -> bool {
+    const std::filesystem::path target(path);
+    if (target.has_parent_path()) {
+        std::error_code directory_error;
+        std::filesystem::create_directories(target.parent_path(), directory_error);
+        if (directory_error) {
+            error = "could not create preview config directory " +
+                    target.parent_path().string() + ": " + directory_error.message();
+            return false;
+        }
+    }
+    const std::string temporary_path = path + ".tmp";
+    std::ofstream file(temporary_path, std::ios::binary | std::ios::trunc);
+    if (!file) {
+        error = "could not open preview config for write: " + temporary_path;
+        return false;
+    }
+    file << text;
+    file.flush();
+    if (!file) {
+        file.close();
+        std::remove(temporary_path.c_str());
+        error = "could not write preview config: " + temporary_path;
+        return false;
+    }
+    file.close();
+    std::error_code remove_error;
+    std::filesystem::remove(target, remove_error);
+    std::error_code rename_error;
+    std::filesystem::rename(temporary_path, target, rename_error);
+    if (rename_error) {
+        std::remove(temporary_path.c_str());
+        error = "could not replace preview config " + path + ": " +
+                rename_error.message();
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 auto default_preview_config_path() -> std::string {
@@ -192,25 +169,25 @@ auto default_preview_config_path() -> std::string {
     }
 #ifdef _WIN32
     if (const std::string appdata = environment_value("APPDATA"); !appdata.empty()) {
-        return appdata + "\\MandelbrotExplorer\\preview.ini";
+        return appdata + "\\MandelbrotExplorer\\preview.toml";
     }
     if (const std::string profile = environment_value("USERPROFILE"); !profile.empty()) {
-        return profile + "\\MandelbrotExplorer\\preview.ini";
+        return profile + "\\MandelbrotExplorer\\preview.toml";
     }
-    return "preview.ini";
+    return "preview.toml";
 #elif defined(__APPLE__)
     if (const std::string home = environment_value("HOME"); !home.empty()) {
-        return home + "/Library/Application Support/MandelbrotExplorer/preview.ini";
+        return home + "/Library/Application Support/MandelbrotExplorer/preview.toml";
     }
-    return "preview.ini";
+    return "preview.toml";
 #else
     if (const std::string xdg = environment_value("XDG_CONFIG_HOME"); !xdg.empty()) {
-        return xdg + "/mandelbrot-explorer/preview.ini";
+        return xdg + "/mandelbrot-explorer/preview.toml";
     }
     if (const std::string home = environment_value("HOME"); !home.empty()) {
-        return home + "/.config/mandelbrot-explorer/preview.ini";
+        return home + "/.config/mandelbrot-explorer/preview.toml";
     }
-    return "preview.ini";
+    return "preview.toml";
 #endif
 }
 
@@ -285,185 +262,170 @@ auto load_preview_config(const std::string& path, PreviewConfig& config,
         }
         return true;
     }
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
-        error = "could not open preview config: " + path;
+    toml::table root;
+    try {
+        root = toml::parse_file(path);
+    } catch (const toml::parse_error& parse_error) {
+        error = "invalid TOML in preview config " + path + ": " +
+                std::string(parse_error.what());
         return false;
-    }
-    std::map<std::string, std::string> values;
-    std::string line;
-    int line_number = 0;
-    while (std::getline(file, line)) {
-        ++line_number;
-        if (!line.empty() && line.back() == '\r') {
-            line.pop_back();
-        }
-        const std::string_view trimmed = trim(line);
-        if (trimmed.empty() || trimmed.front() == '#') {
-            continue;
-        }
-        const std::size_t separator = trimmed.find('=');
-        if (separator == std::string_view::npos) {
-            error = "invalid preview config line " + std::to_string(line_number);
-            return false;
-        }
-        const std::string key(trim(trimmed.substr(0, separator)));
-        const std::string value(trim(trimmed.substr(separator + 1)));
-        if (key.empty()) {
-            error = "empty key in preview config line " + std::to_string(line_number);
-            return false;
-        }
-        values[key] = value;
-    }
-    if (!file.eof() && file.fail()) {
-        error = "could not read preview config: " + path;
+    } catch (const std::exception& exception) {
+        error = "could not read preview config " + path + ": " + exception.what();
         return false;
     }
 
-    const auto version_it = values.find("version");
-    int version = 0;
-    if (version_it == values.end() || !parse_int(version_it->second, version) ||
-        version != 1) {
-        error = "missing or unsupported preview config version";
+    const toml::node* version_node = root.get("version");
+    const toml::value<std::int64_t>* version =
+        version_node != nullptr ? version_node->as_integer() : nullptr;
+    if (version == nullptr || version->get() != 1) {
+        error = "missing or unsupported preview config version (expected version = 1)";
         return false;
     }
 
+    using namespace mandelbrot::toml_config;
     PreviewConfig loaded = config;
-    const auto read_string = [&](const char* key, std::string& target) -> bool {
-        if (const auto it = values.find(key); it != values.end()) {
-            target = it->second;
-        }
-        return true;
-    };
-    const auto read_int = [&](const char* key, int& target) -> bool {
-        const auto it = values.find(key);
-        if (it == values.end()) {
-            return true;
-        }
-        int parsed = 0;
-        if (!parse_int(it->second, parsed)) {
-            error = std::string("invalid integer for ") + key;
-            return false;
-        }
-        target = parsed;
-        return true;
-    };
-    const auto read_double = [&](const char* key, double& target) -> bool {
-        const auto it = values.find(key);
-        if (it == values.end()) {
-            return true;
-        }
-        double parsed = 0.0;
-        if (!parse_double(it->second, parsed)) {
-            error = std::string("invalid number for ") + key;
-            return false;
-        }
-        target = parsed;
-        return true;
-    };
-    const auto read_bool = [&](const char* key, bool& target) -> bool {
-        const auto it = values.find(key);
-        if (it == values.end()) {
-            return true;
-        }
-        bool parsed = false;
-        if (!parse_bool(it->second, parsed)) {
-            error = std::string("invalid boolean for ") + key;
-            return false;
-        }
-        target = parsed;
-        return true;
-    };
-
     RenderSettings& settings = loaded.settings;
-    read_string("backend", settings.backend);
-    read_string("precision", settings.precision);
-    read_string("palette", settings.palette);
-    read_string("kernel", settings.kernel);
-    if (!read_int("width", settings.width) || !read_int("height", settings.height) ||
-        !read_int("max_iterations", settings.max_iterations) ||
-        !read_int("threads", settings.threads) || !read_int("device", settings.device) ||
-        !read_double("perturbation_threshold_ulps",
-                     settings.perturbation_threshold_ulps) ||
-        !read_bool("gpu_bla", settings.gpu_bla) ||
-        !read_bool("multi_reference", settings.multi_reference) ||
-        !read_double("center_x", settings.animation.center_x) ||
-        !read_double("center_y", settings.animation.center_y) ||
-        !read_string("center_x_text", settings.center_x_text) ||
-        !read_string("center_y_text", settings.center_y_text) ||
-        !read_double("animation_start_zoom", settings.animation.start_zoom) ||
-        !read_double("animation_end_zoom", settings.animation.end_zoom) ||
-        !read_double("current_zoom", loaded.zoom) ||
-        !read_double("animation_duration", loaded.animation_duration) ||
-        !read_double("animation_fps", loaded.animation_fps) ||
-        !read_bool("show_sidebar", loaded.show_sidebar)) {
+
+    const toml::table* render = section(root, "render", "preview config", error);
+    if (!error.empty()) {
         return false;
     }
-    // Older configs used show_hud for the former top-left HUD toggle; keep
-    // reading it as the sidebar visibility flag.
-    if (values.find("show_sidebar") == values.end() &&
-        !read_bool("show_hud", loaded.show_sidebar)) {
+    if (render != nullptr) {
+        if (!read_string(*render, "backend", "render", settings.backend, error) ||
+            !read_string(*render, "precision", "render", settings.precision, error) ||
+            !read_string(*render, "kernel", "render", settings.kernel, error) ||
+            !read_int(*render, "device", "render", settings.device, error) ||
+            !read_int(*render, "max_iterations", "render", settings.max_iterations,
+                      error) ||
+            !read_int(*render, "threads", "render", settings.threads, error) ||
+            !read_double(*render, "perturbation_threshold_ulps", "render",
+                         settings.perturbation_threshold_ulps, error) ||
+            !read_bool(*render, "gpu_bla", "render", settings.gpu_bla, error) ||
+            !read_bool(*render, "multi_reference", "render", settings.multi_reference,
+                       error)) {
+            return false;
+        }
+    }
+
+    const toml::table* animation = section(root, "animation", "preview config", error);
+    if (!error.empty()) {
         return false;
     }
-    std::string animation_easing =
-        mandelbrot::zoom_easing_name(settings.animation.easing);
-    read_string("animation_easing", animation_easing);
-    if (!mandelbrot::zoom_easing_from_name(animation_easing, settings.animation.easing)) {
-        error = "invalid animation easing in preview config: " + animation_easing;
+    if (animation != nullptr) {
+        std::string easing = mandelbrot::zoom_easing_name(settings.animation.easing);
+        if (!read_double(*animation, "center_x", "animation",
+                         settings.animation.center_x, error) ||
+            !read_double(*animation, "center_y", "animation",
+                         settings.animation.center_y, error) ||
+            !read_string(*animation, "center_x_text", "animation",
+                         settings.center_x_text, error) ||
+            !read_string(*animation, "center_y_text", "animation",
+                         settings.center_y_text, error) ||
+            !read_double(*animation, "start_zoom", "animation",
+                         settings.animation.start_zoom, error) ||
+            !read_double(*animation, "end_zoom", "animation",
+                         settings.animation.end_zoom, error) ||
+            !read_string(*animation, "easing", "animation", easing, error) ||
+            !read_double(*animation, "fps", "animation", loaded.animation_fps, error) ||
+            !read_double(*animation, "duration", "animation",
+                         loaded.animation_duration, error)) {
+            return false;
+        }
+        if (!mandelbrot::zoom_easing_from_name(easing, settings.animation.easing)) {
+            error = "invalid animation easing in preview config: " + easing;
+            return false;
+        }
+    }
+
+    const toml::table* color = section(root, "color", "preview config", error);
+    if (!error.empty()) {
         return false;
     }
-    read_string("language", loaded.language);
-    if (!read_double("sidebar_width", loaded.sidebar_width)) {
-        return false;
-    }
-    read_string("export_video_output", loaded.export_settings.video_output);
-    read_string("export_frame_output", loaded.export_settings.frame_output);
-    read_string("export_codec", loaded.export_settings.codec);
-    if (!read_int("export_quality", loaded.export_settings.quality) ||
-        !read_int("export_width", loaded.export_settings.width) ||
-        !read_int("export_height", loaded.export_settings.height)) {
+    if (color != nullptr && !read_color_settings(*color, settings.color, error)) {
         return false;
     }
 
-    int bookmark_count = static_cast<int>(loaded.bookmarks.size());
-    if (!read_int("bookmark_count", bookmark_count)) {
+    const toml::table* export_table = section(root, "export", "preview config", error);
+    if (!error.empty()) {
         return false;
     }
-    if (bookmark_count < 0 || bookmark_count > 1000) {
-        error = "invalid bookmark count in preview config";
+    if (export_table != nullptr) {
+        if (!read_int(*export_table, "width", "export", loaded.export_settings.width,
+                      error) ||
+            !read_int(*export_table, "height", "export", loaded.export_settings.height,
+                      error) ||
+            !read_string(*export_table, "video_output", "export",
+                         loaded.export_settings.video_output, error) ||
+            !read_string(*export_table, "frame_output", "export",
+                         loaded.export_settings.frame_output, error) ||
+            !read_string(*export_table, "codec", "export",
+                         loaded.export_settings.codec, error) ||
+            !read_int(*export_table, "quality", "export",
+                      loaded.export_settings.quality, error)) {
+            return false;
+        }
+    }
+
+    const toml::table* preview = section(root, "preview", "preview config", error);
+    if (!error.empty()) {
         return false;
     }
-    loaded.bookmarks.clear();
-    loaded.bookmarks.reserve(static_cast<std::size_t>(bookmark_count));
-    for (int index = 0; index < bookmark_count; ++index) {
-        const std::string prefix = "bookmark_" + std::to_string(index) + "_";
-        PreviewBookmark bookmark;
-        const auto name_it = values.find(prefix + "name");
-        if (name_it == values.end() || name_it->second.empty()) {
-            error = "missing bookmark name for bookmark " + std::to_string(index);
+    if (preview != nullptr) {
+        if (!read_int(*preview, "width", "preview", settings.width, error) ||
+            !read_int(*preview, "height", "preview", settings.height, error) ||
+            !read_double(*preview, "current_zoom", "preview", loaded.zoom, error) ||
+            !read_bool(*preview, "show_sidebar", "preview", loaded.show_sidebar, error) ||
+            !read_double(*preview, "sidebar_width", "preview", loaded.sidebar_width,
+                         error) ||
+            !read_string(*preview, "language", "preview", loaded.language, error)) {
             return false;
         }
-        bookmark.name = name_it->second;
-        if (!read_double((prefix + "zoom").c_str(), bookmark.zoom) ||
-            !read_double((prefix + "center_x").c_str(), bookmark.center_x) ||
-            !read_double((prefix + "center_y").c_str(), bookmark.center_y)) {
+    }
+
+    const toml::node* bookmarks_node = root.get("bookmarks");
+    if (bookmarks_node != nullptr) {
+        const toml::array* bookmarks = bookmarks_node->as_array();
+        if (bookmarks == nullptr) {
+            error = "invalid bookmarks array in preview config";
             return false;
         }
-        if (const auto x_text_it = values.find(prefix + "center_x_text");
-            x_text_it != values.end()) {
-            bookmark.center_x_text = x_text_it->second;
+        if (bookmarks->size() > 1000) {
+            error = "too many bookmarks in preview config";
+            return false;
         }
-        if (const auto y_text_it = values.find(prefix + "center_y_text");
-            y_text_it != values.end()) {
-            bookmark.center_y_text = y_text_it->second;
+        loaded.bookmarks.clear();
+        loaded.bookmarks.reserve(bookmarks->size());
+        for (const toml::node& entry : *bookmarks) {
+            const toml::table* bookmark_table = entry.as_table();
+            if (bookmark_table == nullptr) {
+                error = "each bookmark must be a TOML table";
+                return false;
+            }
+            PreviewBookmark bookmark;
+            if (!read_string(*bookmark_table, "name", "bookmark", bookmark.name, error) ||
+                !read_double(*bookmark_table, "zoom", "bookmark", bookmark.zoom, error) ||
+                !read_double(*bookmark_table, "center_x", "bookmark", bookmark.center_x,
+                             error) ||
+                !read_double(*bookmark_table, "center_y", "bookmark", bookmark.center_y,
+                             error) ||
+                !read_string(*bookmark_table, "center_x_text", "bookmark",
+                             bookmark.center_x_text, error) ||
+                !read_string(*bookmark_table, "center_y_text", "bookmark",
+                             bookmark.center_y_text, error)) {
+                return false;
+            }
+            if (bookmark.name.empty()) {
+                error = "missing bookmark name in preview config";
+                return false;
+            }
+            if (bookmark.center_x_text.empty()) {
+                bookmark.center_x_text = format_double(bookmark.center_x);
+            }
+            if (bookmark.center_y_text.empty()) {
+                bookmark.center_y_text = format_double(bookmark.center_y);
+            }
+            loaded.bookmarks.push_back(std::move(bookmark));
         }
-        if (bookmark.center_x_text.empty()) {
-            bookmark.center_x_text = format_double(bookmark.center_x);
-        }
-        if (bookmark.center_y_text.empty()) {
-            bookmark.center_y_text = format_double(bookmark.center_y);
-        }
-        loaded.bookmarks.push_back(std::move(bookmark));
     }
 
     if (!validate_config(loaded, error)) {
@@ -483,97 +445,71 @@ auto save_preview_config(const std::string& path, const PreviewConfig& config,
     if (!validate_config(config, error)) {
         return false;
     }
-    const std::filesystem::path target(path);
-    if (target.has_parent_path()) {
-        std::error_code directory_error;
-        std::filesystem::create_directories(target.parent_path(), directory_error);
-        if (directory_error) {
-            error = "could not create preview config directory " +
-                    target.parent_path().string() + ": " + directory_error.message();
-            return false;
-        }
-    }
-    const std::string temporary_path = path + ".tmp";
-    std::ofstream file(temporary_path, std::ios::binary | std::ios::trunc);
-    if (!file) {
-        error = "could not open preview config for write: " + temporary_path;
-        return false;
-    }
-    const auto write_string = [&](const char* key, const std::string& value) {
-        file << key << '=' << value << '\n';
-    };
-    const auto write_int = [&](const char* key, int value) {
-        file << key << '=' << value << '\n';
-    };
-    const auto write_double = [&](const char* key, double value) {
-        file << key << '=' << format_double(value) << '\n';
-    };
-    const auto write_bool = [&](const char* key, bool value) {
-        file << key << '=' << format_bool(value) << '\n';
-    };
-
+    using namespace mandelbrot::toml_config;
     const RenderSettings& settings = config.settings;
-    write_int("version", 1);
-    write_string("backend", settings.backend);
-    write_string("precision", settings.precision);
-    write_string("palette", settings.palette);
-    write_string("kernel", settings.kernel);
-    write_int("width", settings.width);
-    write_int("height", settings.height);
-    write_int("max_iterations", settings.max_iterations);
-    write_int("threads", settings.threads);
-    write_int("device", settings.device);
-    write_double("perturbation_threshold_ulps", settings.perturbation_threshold_ulps);
-    write_bool("gpu_bla", settings.gpu_bla);
-    write_bool("multi_reference", settings.multi_reference);
-    write_double("center_x", settings.animation.center_x);
-    write_double("center_y", settings.animation.center_y);
-    write_string("center_x_text", settings.center_x_text);
-    write_string("center_y_text", settings.center_y_text);
-    write_double("animation_start_zoom", settings.animation.start_zoom);
-    write_double("animation_end_zoom", settings.animation.end_zoom);
-    write_string("animation_easing", mandelbrot::zoom_easing_name(settings.animation.easing));
-    write_double("current_zoom", config.zoom);
-    write_double("animation_duration", config.animation_duration);
-    write_double("animation_fps", config.animation_fps);
-    write_bool("show_sidebar", config.show_sidebar);
-    write_double("sidebar_width", config.sidebar_width);
-    write_string("language", config.language);
-    write_string("export_video_output", config.export_settings.video_output);
-    write_string("export_frame_output", config.export_settings.frame_output);
-    write_string("export_codec", config.export_settings.codec);
-    write_int("export_quality", config.export_settings.quality);
-    write_int("export_width", config.export_settings.width);
-    write_int("export_height", config.export_settings.height);
-    write_int("bookmark_count", static_cast<int>(config.bookmarks.size()));
-    for (std::size_t index = 0; index < config.bookmarks.size(); ++index) {
-        const PreviewBookmark& bookmark = config.bookmarks[index];
-        const std::string prefix = "bookmark_" + std::to_string(index) + "_";
-        write_string((prefix + "name").c_str(), bookmark.name);
-        write_double((prefix + "zoom").c_str(), bookmark.zoom);
-        write_double((prefix + "center_x").c_str(), bookmark.center_x);
-        write_double((prefix + "center_y").c_str(), bookmark.center_y);
-        write_string((prefix + "center_x_text").c_str(), bookmark.center_x_text);
-        write_string((prefix + "center_y_text").c_str(), bookmark.center_y_text);
+    toml::table root;
+    root.insert_or_assign("version", 1);
+
+    toml::table render;
+    render.insert_or_assign("backend", settings.backend);
+    render.insert_or_assign("precision", settings.precision);
+    render.insert_or_assign("kernel", settings.kernel);
+    render.insert_or_assign("device", settings.device);
+    render.insert_or_assign("max_iterations", settings.max_iterations);
+    render.insert_or_assign("threads", settings.threads);
+    render.insert_or_assign("perturbation_threshold_ulps",
+                            settings.perturbation_threshold_ulps);
+    render.insert_or_assign("gpu_bla", settings.gpu_bla);
+    render.insert_or_assign("multi_reference", settings.multi_reference);
+    root.insert_or_assign("render", std::move(render));
+
+    toml::table animation;
+    animation.insert_or_assign("center_x", settings.animation.center_x);
+    animation.insert_or_assign("center_y", settings.animation.center_y);
+    animation.insert_or_assign("center_x_text", settings.center_x_text);
+    animation.insert_or_assign("center_y_text", settings.center_y_text);
+    animation.insert_or_assign("start_zoom", settings.animation.start_zoom);
+    animation.insert_or_assign("end_zoom", settings.animation.end_zoom);
+    animation.insert_or_assign("easing",
+                               mandelbrot::zoom_easing_name(settings.animation.easing));
+    animation.insert_or_assign("fps", config.animation_fps);
+    animation.insert_or_assign("duration", config.animation_duration);
+    root.insert_or_assign("animation", std::move(animation));
+
+    root.insert_or_assign("color", make_color_table(settings.color));
+
+    toml::table export_table;
+    export_table.insert_or_assign("width", config.export_settings.width);
+    export_table.insert_or_assign("height", config.export_settings.height);
+    export_table.insert_or_assign("video_output", config.export_settings.video_output);
+    export_table.insert_or_assign("frame_output", config.export_settings.frame_output);
+    export_table.insert_or_assign("codec", config.export_settings.codec);
+    export_table.insert_or_assign("quality", config.export_settings.quality);
+    root.insert_or_assign("export", std::move(export_table));
+
+    toml::table preview;
+    preview.insert_or_assign("width", settings.width);
+    preview.insert_or_assign("height", settings.height);
+    preview.insert_or_assign("current_zoom", config.zoom);
+    preview.insert_or_assign("show_sidebar", config.show_sidebar);
+    preview.insert_or_assign("sidebar_width", config.sidebar_width);
+    preview.insert_or_assign("language", config.language);
+    root.insert_or_assign("preview", std::move(preview));
+
+    toml::array bookmarks;
+    for (const PreviewBookmark& bookmark : config.bookmarks) {
+        toml::table entry;
+        entry.insert_or_assign("name", bookmark.name);
+        entry.insert_or_assign("zoom", bookmark.zoom);
+        entry.insert_or_assign("center_x", bookmark.center_x);
+        entry.insert_or_assign("center_y", bookmark.center_y);
+        entry.insert_or_assign("center_x_text", bookmark.center_x_text);
+        entry.insert_or_assign("center_y_text", bookmark.center_y_text);
+        bookmarks.push_back(std::move(entry));
     }
-    file.flush();
-    if (!file) {
-        file.close();
-        std::remove(temporary_path.c_str());
-        error = "could not write preview config: " + temporary_path;
-        return false;
-    }
-    file.close();
-    std::error_code remove_error;
-    std::filesystem::remove(target, remove_error);
-    std::error_code rename_error;
-    std::filesystem::rename(temporary_path, target, rename_error);
-    if (rename_error) {
-        std::remove(temporary_path.c_str());
-        error = "could not replace preview config " + path + ": " + rename_error.message();
-        return false;
-    }
-    return true;
+    root.insert_or_assign("bookmarks", std::move(bookmarks));
+
+    return write_text_atomic(path, render_to_string(root), error);
 }
 
 } // namespace mandelbrot_preview

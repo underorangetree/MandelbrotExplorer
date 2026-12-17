@@ -170,7 +170,7 @@ void test_command_line_success() {
     CHECK(config.perturbation_threshold_ulps == 8.0);
     CHECK(config.force_direct);
     CHECK(config.gpu_bla);
-    CHECK(config.palette == "classic");
+    CHECK(config.color.palette == "classic");
 
     // double-single (and its short alias) is accepted and normalised; palettes
     // are validated.
@@ -178,7 +178,7 @@ void test_command_line_success() {
     std::vector<std::string> ds_args = {"prog", "--precision", "ds", "--palette", "grayscale"};
     CHECK(!parse(ds_args, ds_config).has_value());
     CHECK(ds_config.precision == "double-single");
-    CHECK(ds_config.palette == "grayscale");
+    CHECK(ds_config.color.palette == "grayscale");
 
     RenderConfig bad_palette;
     std::vector<std::string> bad_palette_args = {"prog", "--palette", "rainbow"};
@@ -198,10 +198,35 @@ void test_command_line_success() {
     CHECK(bad_easing_result.has_value());
     CHECK(*bad_easing_result == ExitStatus::InvalidArgument);
     CHECK(bad_easing.animation.easing == mandelbrot::ZoomEasing::Smoothstep);
+
+    RenderConfig color_config;
+    std::vector<std::string> color_args = {
+        "prog", "--palette-stops", "#000000@0,#ff0000@0.25,#ffffff@1",
+        "--palette-cycle", "24", "--smooth-color", "--interior-color", "#102030"};
+    CHECK(!parse(color_args, color_config).has_value());
+    CHECK(color_config.color.palette == "custom");
+    CHECK(color_config.color.stops.size() == 3);
+    CHECK(color_config.color.stops[1].position == 0.25);
+    CHECK(color_config.color.cycle == 24);
+    CHECK(color_config.color.smooth);
+    CHECK((color_config.color.interior_color ==
+           std::array<std::uint8_t, 3>{0x10, 0x20, 0x30}));
+
+    RenderConfig bad_stops;
+    std::vector<std::string> bad_stops_args = {
+        "prog", "--palette-stops", "#000000,#ff0000@0.25"};
+    const auto bad_stops_result = parse(bad_stops_args, bad_stops);
+    CHECK(bad_stops_result.has_value());
+    CHECK(*bad_stops_result == ExitStatus::InvalidArgument);
+    RenderConfig bad_interior;
+    std::vector<std::string> bad_interior_args = {"prog", "--interior-color", "red"};
+    const auto bad_interior_result = parse(bad_interior_args, bad_interior);
+    CHECK(bad_interior_result.has_value());
+    CHECK(*bad_interior_result == ExitStatus::InvalidArgument);
 }
 
 void test_unified_config() {
-    const std::string path = "cli_config_test.ini";
+    const std::string path = "cli_config_test.toml";
     std::remove(path.c_str());
     RenderConfig source;
     source.width = 320;
@@ -212,7 +237,13 @@ void test_unified_config() {
     source.precision = "float32";
     source.kernel = "scalar";
     source.device = 1;
-    source.palette = "classic";
+    source.color.palette = "custom";
+    source.color.stops = {{{0, 0, 0}, 0.0},
+                          {{255, 0, 0}, 0.25},
+                          {{255, 255, 255}, 1.0}};
+    source.color.cycle = 16;
+    source.color.smooth = true;
+    source.color.interior_color = {0x12, 0x34, 0x56};
     source.gpu_bla = true;
     source.multi_reference = false;
     source.perturbation_threshold_ulps = 12.5;
@@ -250,7 +281,15 @@ void test_unified_config() {
     CHECK(imported.precision == "float32");
     CHECK(imported.kernel == "scalar");
     CHECK(imported.device == 1);
-    CHECK(imported.palette == "classic");
+    CHECK(imported.color.palette == "custom");
+    CHECK(imported.color.stops.size() == 3);
+    CHECK((imported.color.stops[1].rgb ==
+           std::array<std::uint8_t, 3>{255, 0, 0}));
+    CHECK(imported.color.stops[1].position == 0.25);
+    CHECK(imported.color.cycle == 16);
+    CHECK(imported.color.smooth);
+    CHECK(imported.color.interior_color ==
+          (std::array<std::uint8_t, 3>{0x12, 0x34, 0x56}));
     CHECK(imported.gpu_bla);
     CHECK(!imported.multi_reference);
     CHECK(imported.perturbation_threshold_ulps == 12.5);
@@ -271,15 +310,14 @@ void test_unified_config() {
 
     // A preview config is a superset; importing it uses the export resolution
     // and video export fields, not the preview viewport dimensions.
-    const std::string preview_style = "cli_config_preview_style.ini";
+    const std::string preview_style = "cli_config_preview_style.toml";
     {
         std::ofstream file(preview_style, std::ios::binary | std::ios::trunc);
-        file << "version=1\n"
-                "width=640\nheight=360\n"
-                "export_width=1280\nexport_height=720\n"
-                "animation_fps=30\nanimation_duration=2.5\n"
-                "export_video_output=preview_export.mp4\n"
-                "export_codec=h265\nexport_quality=73\n";
+        file << "version = 1\n"
+                "[export]\nwidth = 1280\nheight = 720\n"
+                "video_output = \"preview_export.mp4\"\n"
+                "codec = \"h265\"\nquality = 73\n"
+                "[animation]\nfps = 30\nduration = 2.5\n";
     }
     RenderConfig from_preview;
     std::vector<std::string> preview_args = {"prog", "--config", preview_style};
@@ -295,15 +333,15 @@ void test_unified_config() {
     // Malformed, missing and invalid config files fail with InvalidArgument.
     RenderConfig missing;
     std::vector<std::string> missing_args = {"prog", "--config",
-                                             "no_such_config_test.ini"};
+                                             "no_such_config_test.toml"};
     const auto missing_result = parse(missing_args, missing);
     CHECK(missing_result.has_value());
     CHECK(*missing_result == ExitStatus::InvalidArgument);
 
-    const std::string bad_path = "cli_config_bad_test.ini";
+    const std::string bad_path = "cli_config_bad_test.toml";
     {
         std::ofstream file(bad_path, std::ios::binary | std::ios::trunc);
-        file << "version=1\nanimation_easing=bounce\n";
+        file << "version = 1\n[animation]\neasing = \"bounce\"\n";
     }
     RenderConfig bad_config;
     std::vector<std::string> bad_args = {"prog", "--config", bad_path};
@@ -313,7 +351,7 @@ void test_unified_config() {
 
     {
         std::ofstream file(bad_path, std::ios::binary | std::ios::trunc);
-        file << "version=1\nwidth=0\n";
+        file << "version = 1\n[export]\nwidth = 0\n";
     }
     const auto bad_width_result = parse(bad_args, bad_config);
     CHECK(bad_width_result.has_value());
@@ -322,10 +360,10 @@ void test_unified_config() {
 
     // --export-config records the target path after resolving the options.
     RenderConfig export_config;
-    std::vector<std::string> export_args = {"prog", "--export-config", "chosen.ini",
+    std::vector<std::string> export_args = {"prog", "--export-config", "chosen.toml",
                                             "--size", "64x32", "--easing", "linear"};
     CHECK(!parse(export_args, export_config).has_value());
-    CHECK(export_config.export_config_file == "chosen.ini");
+    CHECK(export_config.export_config_file == "chosen.toml");
     CHECK(export_config.width == 64 && export_config.height == 32);
     CHECK(export_config.animation.easing == mandelbrot::ZoomEasing::Linear);
     std::remove(path.c_str());
@@ -662,6 +700,128 @@ void test_float32_kernels_match_scalar() {
 
 // Every kernel must produce the same image through the full framework
 // (coordinate setup, padding, scheduling, cropping) as the scalar kernel.
+void test_color_system() {
+    std::array<std::uint8_t, 3> rgb{};
+    CHECK(mandelbrot::parse_hex_color("#0a1B2c", rgb));
+    CHECK((rgb == std::array<std::uint8_t, 3>{0x0A, 0x1B, 0x2C}));
+    CHECK(mandelbrot::format_hex_color(rgb) == "#0A1B2C");
+    CHECK(!mandelbrot::parse_hex_color("#12345", rgb));
+
+    std::vector<mandelbrot::ColorStop> stops;
+    std::string error;
+    CHECK(mandelbrot::parse_palette_stops("#000000,#FF0000,#FFFFFF", stops, error));
+    CHECK(stops.size() == 3);
+    CHECK(stops[0].position == 0.0 && stops[1].position == 0.5 &&
+          stops[2].position == 1.0);
+    CHECK((stops[1].rgb == std::array<std::uint8_t, 3>{255, 0, 0}));
+    CHECK(mandelbrot::parse_palette_stops("#000000@0,#ff0000@0.25,#ffffff@1", stops,
+                                          error));
+    CHECK(stops.size() == 3 && stops[1].position == 0.25);
+    CHECK(!mandelbrot::parse_palette_stops("#000000,#ff0000@0.25", stops, error));
+    CHECK(!mandelbrot::parse_palette_stops("#000000@0,#ff0000@0", stops, error));
+    CHECK(!mandelbrot::parse_palette_stops("bad", stops, error));
+
+    // Custom gradient sampling, normalized and cyclic, plus interior color.
+    mandelbrot::ColorSettings color;
+    color.palette = "custom";
+    color.stops = {{{0, 0, 0}, 0.0}, {{255, 255, 255}, 1.0}};
+    color.interior_color = {0x10, 0x20, 0x30};
+    const auto normalized = mandelbrot::build_color_map(color, 5, true);
+    CHECK(normalized.size() == 6);
+    CHECK((normalized[0] == std::array<std::uint8_t, 3>{0, 0, 0}));
+    CHECK((normalized[1] == std::array<std::uint8_t, 3>{64, 64, 64}));
+    CHECK((normalized[2] == std::array<std::uint8_t, 3>{128, 128, 128}));
+    CHECK((normalized[3] == std::array<std::uint8_t, 3>{191, 191, 191}));
+    CHECK((normalized[4] == std::array<std::uint8_t, 3>{255, 255, 255}));
+    CHECK((normalized[5] ==
+           std::array<std::uint8_t, 3>{0x10, 0x20, 0x30}));
+    const auto bgr = mandelbrot::build_color_map(color, 5, false);
+    CHECK((bgr[5] == std::array<std::uint8_t, 3>{0x30, 0x20, 0x10}));
+    color.cycle = 4;
+    const auto cyclic = mandelbrot::build_color_map(color, 5, true);
+    CHECK((cyclic[1] == std::array<std::uint8_t, 3>{64, 64, 64}));
+    CHECK((cyclic[3] == std::array<std::uint8_t, 3>{191, 191, 191}));
+    CHECK((cyclic[4] == std::array<std::uint8_t, 3>{0, 0, 0}));
+
+    // A context renders custom colors and the interior color.
+    Mandelbrot mandelbrot(32, 32, 64);
+    mandelbrot.setView(1.0, -0.5, 0.0);
+    mandelbrot.set_color_settings(color);
+    const cv::Mat frame = generate_mat(mandelbrot);
+    CHECK(frame.at<cv::Vec3b>(16, 16) == cv::Vec3b(0x30, 0x20, 0x10));
+
+    // Smooth correction lookup is a finite, monotone piecewise-linear table.
+    CHECK(std::fabs(mandelbrot::smooth_correction(4.0) - 1.0) < 1e-6);
+    const double correction_16 = mandelbrot::smooth_correction(16.0);
+    CHECK(std::fabs(correction_16) < 0.02);
+    CHECK(std::isfinite(mandelbrot::smooth_correction(256.0)));
+    CHECK(mandelbrot::smooth_correction(512.0) ==
+          mandelbrot::smooth_correction(256.0));
+
+    std::string validation_error;
+    mandelbrot::ColorSettings invalid;
+    invalid.palette = "custom";
+    CHECK(!mandelbrot::validate_color_settings(invalid, validation_error));
+    invalid.palette = "bogus";
+    CHECK(!mandelbrot::validate_color_settings(invalid, validation_error));
+}
+
+void test_smooth_color_kernels() {
+    constexpr int width = 64;
+    constexpr int height = 32;
+    constexpr int max_iterations = 96;
+    mandelbrot::ColorSettings color;
+    color.palette = "blackbody";
+    color.smooth = true;
+    color.interior_color = {0x10, 0x20, 0x30};
+
+    Mandelbrot scalar(width, height, max_iterations);
+    scalar.setView(1.0, -0.5, 0.0);
+    CHECK(scalar.set_kernel("scalar"));
+    scalar.set_color_settings(color);
+    const cv::Mat smooth_reference = generate_mat(scalar);
+    CHECK(smooth_reference.at<cv::Vec3b>(height / 2, width / 2) ==
+          cv::Vec3b(0x30, 0x20, 0x10));
+
+    Mandelbrot plain(width, height, max_iterations);
+    plain.setView(1.0, -0.5, 0.0);
+    CHECK(plain.set_kernel("scalar"));
+    const cv::Mat integer_reference = generate_mat(plain);
+    CHECK(cv::norm(smooth_reference, integer_reference, cv::NORM_INF) > 0.0);
+
+    for (const char* name : {"avx512", "avx2", "neon"}) {
+        if (find_kernel(name).function == nullptr) {
+            continue;
+        }
+        Mandelbrot forced(width, height, max_iterations);
+        forced.setView(1.0, -0.5, 0.0);
+        CHECK(forced.set_kernel(name));
+        forced.set_color_settings(color);
+        const cv::Mat smooth = generate_mat(forced);
+        CHECK(cv::norm(smooth, smooth_reference, cv::NORM_INF) == 0.0);
+
+        Mandelbrot forced_f32(width, height, max_iterations);
+        forced_f32.setView(1.0, -0.5, 0.0);
+        if (find_kernel(name).function_f32 == nullptr) {
+            continue;
+        }
+        CHECK(forced_f32.set_kernel(name));
+        forced_f32.set_precision(Mandelbrot::Precision::Float32);
+        forced_f32.set_color_settings(color);
+        const cv::Mat smooth_f32 = generate_mat(forced_f32);
+        CHECK(smooth_f32.at<cv::Vec3b>(height / 2, width / 2) ==
+              cv::Vec3b(0x30, 0x20, 0x10));
+
+        Mandelbrot scalar_f32(width, height, max_iterations);
+        scalar_f32.setView(1.0, -0.5, 0.0);
+        CHECK(scalar_f32.set_kernel("scalar"));
+        scalar_f32.set_precision(Mandelbrot::Precision::Float32);
+        scalar_f32.set_color_settings(color);
+        const cv::Mat smooth_scalar_f32 = generate_mat(scalar_f32);
+        CHECK(cv::norm(smooth_f32, smooth_scalar_f32, cv::NORM_INF) == 0.0);
+    }
+}
+
 void test_forced_kernel_rendering() {
     Mandelbrot automatic(64, 32, 64);
     automatic.setView(1.0, 0.0, 0.0);
@@ -1522,6 +1682,8 @@ auto main() -> int {
     test_command_line_errors();
     test_command_line_boundaries_accepted();
     test_zoom_animation();
+    test_color_system();
+    test_smooth_color_kernels();
     test_kernel_matches_scalar();
     test_float32_kernels_match_scalar();
     test_forced_kernel_rendering();

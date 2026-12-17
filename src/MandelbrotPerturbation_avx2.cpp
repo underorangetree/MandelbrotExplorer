@@ -8,7 +8,7 @@
 // render_row_perturbation_scalar. The reference orbit index is shared by all
 // lanes, so Z_n is broadcast while the per-pixel delta stays vectorized.
 void render_row_perturbation_avx2(const PerturbationRowContext& context) {
-    if (context.reference_points <= context.max_iterations ||
+    if (context.smooth_color || context.reference_points <= context.max_iterations ||
         context.x_end - context.x_begin < 4) {
         render_row_perturbation_scalar(context);
         return;
@@ -105,7 +105,8 @@ void render_row_perturbation_avx2(const PerturbationRowContext& context) {
 // perturbation step. Glitched groups are re-rendered by the scalar BLA kernel,
 // so the result never depends on how pixels are packed into lanes.
 void render_row_perturbation_bla_avx2(const PerturbationRowContext& context) {
-    if (context.bla == nullptr || context.reference_points <= context.max_iterations ||
+    if (context.smooth_color || context.bla == nullptr ||
+        context.reference_points <= context.max_iterations ||
         context.reference_points <= 1 || context.x_end - context.x_begin < 4) {
         render_row_perturbation_bla(context);
         return;

@@ -36,7 +36,7 @@ auto main() -> int {
     settings.threads = 1;
     settings.backend = "cpu";
     settings.precision = "float64";
-    settings.palette = "classic";
+    settings.color.palette = "classic";
     settings.animation.start_zoom = 1.0;
     settings.animation.end_zoom = 2.0;
 

@@ -88,6 +88,31 @@ int main(void) {
             return 1;
         }
         bad = params;
+        bad.palette = "bogus";
+        if (mb_write_video(&bad, "video_api_smoke.mp4") != MB_INVALID_ARGUMENT) {
+            return 1;
+        }
+        bad = params;
+        bad.palette_stops = "bad";
+        if (mb_write_video(&bad, "video_api_smoke.mp4") != MB_INVALID_ARGUMENT) {
+            return 1;
+        }
+        bad = params;
+        bad.palette_cycle = -1;
+        if (mb_write_video(&bad, "video_api_smoke.mp4") != MB_INVALID_ARGUMENT) {
+            return 1;
+        }
+        bad = params;
+        bad.smooth_color = 2;
+        if (mb_write_video(&bad, "video_api_smoke.mp4") != MB_INVALID_ARGUMENT) {
+            return 1;
+        }
+        bad = params;
+        bad.interior_color = 0x1000000u;
+        if (mb_write_video(&bad, "video_api_smoke.mp4") != MB_INVALID_ARGUMENT) {
+            return 1;
+        }
+        bad = params;
         bad.center_x = NAN;
         if (mb_write_video(&bad, "video_api_smoke.mp4") != MB_INVALID_ARGUMENT) {
             return 1;
@@ -300,6 +325,40 @@ int main(void) {
             return 1;
         }
         remove("video_api_smoke_before_easing.mp4");
+    }
+
+    /* Color fields work through the appended mb_video_params layout. */
+    {
+        mb_video_params colored = params;
+        colored.width = 160;
+        colored.height = 120;
+        colored.max_iterations = 8;
+        colored.palette = "custom";
+        colored.palette_stops = "#000000@0,#ff0000@0.25,#ffffff@1";
+        colored.palette_cycle = 16;
+        colored.smooth_color = 1;
+        colored.interior_color = 0x102030u;
+        if (mb_write_video(&colored, "video_api_smoke_color.mp4") != MB_OK) {
+            return 1;
+        }
+        remove("video_api_smoke_color.mp4");
+    }
+
+    /* A struct ending before the appended color fields must ignore them. */
+    {
+        mb_video_params before_color = params;
+        before_color.struct_size = offsetof(mb_video_params, palette);
+        before_color.palette = "bogus";
+        before_color.palette_stops = "bad";
+        before_color.palette_cycle = -1;
+        before_color.smooth_color = 9;
+        before_color.width = 160;
+        before_color.height = 120;
+        before_color.max_iterations = 8;
+        if (mb_write_video(&before_color, "video_api_smoke_before_color.mp4") != MB_OK) {
+            return 1;
+        }
+        remove("video_api_smoke_before_color.mp4");
     }
 
     /* Float32 arithmetic renders the animation too. */

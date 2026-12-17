@@ -15,6 +15,7 @@ void render_row_scalar_impl(const RowContextT<Real>& context) {
     const Real y2 = ci * ci;
     const Real y2_over_4 = y2 * static_cast<Real>(0.25);
     std::int32_t* const iterations = context.iterations;
+    const bool smooth = context.smooth_color && context.row_ptr != nullptr;
     for (int col = context.x_begin; col < context.x_end; ++col) {
         const Real cr = context.r_data[col];
         const Real xq = cr - static_cast<Real>(0.25);
@@ -23,6 +24,7 @@ void render_row_scalar_impl(const RowContextT<Real>& context) {
         const bool in_cardioid = q * (q + xq) <= y2_over_4;
         const bool in_bulb = std::fma(xp1, xp1, y2) <= static_cast<Real>(1.0 / 16.0);
         int iter = 0;
+        Real escape_r2 = static_cast<Real>(0.0);
         if (in_cardioid || in_bulb) {
             iter = context.max_iterations;
         } else {
@@ -37,15 +39,16 @@ void render_row_scalar_impl(const RowContextT<Real>& context) {
                 ri = r * i;
                 ++iter;
             }
+            escape_r2 = r2 + i2;
         }
         if (iterations != nullptr) {
             iterations[col] = iter;
         }
         if (context.row_ptr != nullptr) {
             uint8_t* const pixel_ptr = context.row_ptr + (col * 3);
-            pixel_ptr[0] = context.color_map[iter][0];
-            pixel_ptr[1] = context.color_map[iter][1];
-            pixel_ptr[2] = context.color_map[iter][2];
+            mandelbrot::write_pixel_color(pixel_ptr, context.color_map,
+                                          context.max_iterations, iter,
+                                          static_cast<double>(escape_r2), smooth);
         }
     }
 }

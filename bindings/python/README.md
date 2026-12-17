@@ -109,6 +109,30 @@ me.write_video("custom.mp4", 1280, 720, fps=30, duration=5,
 不传 `center`/`start_zoom`/`end_zoom`/`easing` 时使用与 CLI 相同的默认动画（默认缓动
 `smoothstep`）；每帧倍率由帧数推算，最后一帧精确到达 `end_zoom`。
 
+配色（上下文方法与属性，以及 `render_frame` / `render_image` / `write_video` 的关键字参数）：
+
+```python
+with me.Mandelbrot(640, 360) as m:
+    m.set_palette_stops("#000000@0,#ff0000@0.25,#ffffff@1")  # 同时选中 custom
+    # 均匀写法也可以：m.set_palette_stops("#000000,#ff0000,#ffffff")
+    m.set_palette_cycle(64)       # 0 = 按 max_iterations 归一化
+    m.set_smooth_color(True)      # 默认关闭
+    m.set_interior_color("#102030")
+    colors = m.render()
+
+    print(m.palette, m.palette_stops, m.palette_cycle,
+          m.smooth_color, m.interior_color)
+
+colors = me.render_frame(
+    640, 360, palette="custom",
+    palette_stops="#000000@0,#ff0000@0.25,#ffffff@1",
+    palette_cycle=64, smooth_color=True, interior_color="#102030")
+```
+
+`palette` 可为 `blackbody|grayscale|classic|custom`；自定义色标 2–16 个，位置在 `[0,1]` 内严格
+递增，或全部省略位置自动均匀分布（两种写法不可混用）。平滑着色默认关闭，使用与 C++/GPU 相同的
+512 段分段线性修正表（不做逐像素 `log(log(...))`）。
+
 超过 `double` 的深缩放（高精度中心 + `mpfr_float` 参考轨道 + 扰动）目前只在 CLI 中提供
 （`-DMANDELBROT_EXPLORER_WITH_HP=ON`）；Python/C ABI 的 `center` 仍是 `double`，尚未暴露
 高精度字符串中心 API。

@@ -227,11 +227,7 @@ void VideoExporter::run(RenderSettings settings, double fps, double frame_count,
         } else if (settings.precision == "double-single") {
             mandelbrot->set_precision(Mandelbrot::Precision::DoubleSingle);
         }
-        mandelbrot->set_palette(settings.palette == "grayscale"
-                                    ? Mandelbrot::Palette::Grayscale
-                                    : (settings.palette == "classic"
-                                           ? Mandelbrot::Palette::Classic
-                                           : Mandelbrot::Palette::BlackBody));
+        mandelbrot->set_color_settings(settings.color);
         mandelbrot->set_pixel_order(Mandelbrot::PixelOrder::Bgr);
 
         std::unique_ptr<RenderBackend> backend;

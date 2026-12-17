@@ -27,10 +27,10 @@ endif()
 find_package(Threads REQUIRED)
 
 add_library(mandelbrot_explorer_core STATIC
+    src/ColorPalette.cpp
+    src/ColorPalette.h
     src/CommandLine.cpp
     src/CommandLine.h
-    src/ConfigFile.cpp
-    src/ConfigFile.h
     src/ExitStatus.h
     src/BlaTable.cpp
     src/BlaTable.h
@@ -249,6 +249,20 @@ if(MANDELBROT_EXPLORER_WITH_HP)
     endif()
 endif()
 
+# Unified config file and preview persistence use vendored toml++ (header-only).
+# Kept out of mandelbrot_explorer_core so the core and C ABI stay free of the
+# TOML header; CLI and preview targets link this library.
+add_library(mandelbrot_explorer_config STATIC
+    src/ConfigFile.cpp
+    src/ConfigFile.h
+    src/TomlConfigHelpers.h
+    src/PreviewConfig.cpp
+    src/PreviewConfig.h)
+target_link_libraries(mandelbrot_explorer_config PUBLIC mandelbrot_explorer_core)
+target_include_directories(mandelbrot_explorer_config SYSTEM PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/tomlplusplus)
+set_target_properties(mandelbrot_explorer_config PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 # UI-independent progressive preview renderer and controller. It is a
 # separate static library (not part of the dependency-free core/C ABI) so
 # headless tests and the optional preview window can share it without pulling
@@ -256,15 +270,13 @@ endif()
 add_library(mandelbrot_explorer_preview_core STATIC
     src/ProgressiveRenderer.cpp
     src/ProgressiveRenderer.h
-    src/PreviewConfig.cpp
-    src/PreviewConfig.h
     src/PreviewController.cpp
     src/PreviewController.h
     src/PreviewImageExport.cpp
     src/PreviewImageExport.h
     src/PreviewSelftest.cpp
     src/PreviewSelftest.h)
-target_link_libraries(mandelbrot_explorer_preview_core PUBLIC mandelbrot_explorer_core)
+target_link_libraries(mandelbrot_explorer_preview_core PUBLIC mandelbrot_explorer_core mandelbrot_explorer_config)
 if(MANDELBROT_EXPLORER_WITH_GPU)
     target_link_libraries(mandelbrot_explorer_preview_core PUBLIC mandelbrot_explorer_gpu)
     target_compile_definitions(mandelbrot_explorer_preview_core PRIVATE MANDELBROT_EXPLORER_WITH_GPU=1)
@@ -357,7 +369,7 @@ if(MANDELBROT_EXPLORER_WITH_VIDEO)
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mandelbrot_explorer)
 
     add_executable(MandelbrotExplorerCLI src/main.cpp)
-    target_link_libraries(MandelbrotExplorerCLI PRIVATE mandelbrot_explorer_core ${OpenCV_LIBS})
+    target_link_libraries(MandelbrotExplorerCLI PRIVATE mandelbrot_explorer_core mandelbrot_explorer_config ${OpenCV_LIBS})
     if(MANDELBROT_EXPLORER_WITH_GPU)
         target_link_libraries(MandelbrotExplorerCLI PRIVATE mandelbrot_explorer_gpu)
         target_compile_definitions(MandelbrotExplorerCLI PRIVATE MANDELBROT_EXPLORER_WITH_GPU=1)
@@ -436,7 +448,7 @@ install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/MandelbrotExplorerConfigVersion.cmake
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/MandelbrotExplorer)
 
-set(_mandelbrot_targets mandelbrot_explorer_core mandelbrot_explorer mandelbrot_explorer_preview_core)
+set(_mandelbrot_targets mandelbrot_explorer_core mandelbrot_explorer_config mandelbrot_explorer mandelbrot_explorer_preview_core)
 if(MANDELBROT_EXPLORER_WITH_VIDEO)
     list(APPEND _mandelbrot_targets mandelbrot_explorer_preview_video)
 endif()
@@ -538,7 +550,7 @@ if(BUILD_TESTING)
 
     if(MANDELBROT_EXPLORER_WITH_VIDEO)
         add_executable(mandelbrot_tests tests/mandelbrot_tests.cpp)
-        target_link_libraries(mandelbrot_tests PRIVATE mandelbrot_explorer_core ${OpenCV_LIBS})
+        target_link_libraries(mandelbrot_tests PRIVATE mandelbrot_explorer_core mandelbrot_explorer_config ${OpenCV_LIBS})
         add_test(NAME unit COMMAND mandelbrot_tests)
 
         add_executable(mandelbrot_benchmark tests/benchmark.cpp)
@@ -563,7 +575,7 @@ if(BUILD_TESTING)
         add_test(NAME cli_version COMMAND MandelbrotExplorerCLI --version)
         add_test(NAME cli_export_config
                  COMMAND MandelbrotExplorerCLI -s 64x64 --maxiter 8 --fps 2 --duration 1
-                         --easing linear --export-config ctest_config.ini)
+                         --easing linear --export-config ctest_config.toml)
         set_tests_properties(cli_export_config PROPERTIES
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 

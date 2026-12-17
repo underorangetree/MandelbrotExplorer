@@ -12,6 +12,7 @@
 #include <vector>
 #include <cuda.h>
 #include "CudaPtxData.h"
+#include "ColorPalette.h"
 #include "SecondaryReferenceGpu.h"
 #include "SeriesApproximationGpu.h"
 
@@ -28,6 +29,34 @@ namespace {
 
 static_assert(sizeof(mandelbrot::BlaEntry) == 48,
               "BlaEntry layout must match mandelbrot_bla_f64");
+
+constexpr std::size_t smooth_table_word_count =
+    static_cast<std::size_t>(mandelbrot::smooth_table_segments) + 1;
+
+auto color_map_word_count(int max_iterations) -> std::size_t {
+    return static_cast<std::size_t>(max_iterations) + 1 + smooth_table_word_count;
+}
+
+void pack_cuda_color_map(const std::array<std::uint8_t, 3>* color_map, int max_iterations,
+                         std::vector<std::uint32_t>& packed) {
+    packed.resize(color_map_word_count(max_iterations));
+    for (int index = 0; index <= max_iterations; ++index) {
+        const std::array<std::uint8_t, 3>& color = color_map[index];
+        packed[static_cast<std::size_t>(index)] =
+            static_cast<std::uint32_t>(color[0]) |
+            (static_cast<std::uint32_t>(color[1]) << 8) |
+            (static_cast<std::uint32_t>(color[2]) << 16);
+    }
+    const auto& table = mandelbrot::smooth_table();
+    std::uint32_t* const target =
+        packed.data() + static_cast<std::size_t>(max_iterations) + 1;
+    for (std::size_t index = 0; index < smooth_table_word_count; ++index) {
+        const float value = table[index];
+        std::uint32_t bits = 0;
+        std::memcpy(&bits, &value, sizeof(bits));
+        target[index] = bits;
+    }
+}
 
 using CuInit = CUresult (CUDAAPI*)(unsigned int);
 using CuDeviceGetCount = CUresult (CUDAAPI*)(int*);
@@ -524,7 +553,7 @@ struct CudaBackend::Impl {
         i_size = height * coordinate_size;
         color_size = pixels * 3;
         iteration_size = pixels * 4;
-        color_map_size = (static_cast<std::size_t>(job.max_iterations) + 1) * 4;
+        color_map_size = color_map_word_count(job.max_iterations) * 4;
         const std::size_t sizes[buffer_count] = {r_size, i_size, color_size, iteration_size, color_map_size};
         for (int index = 0; index < buffer_count; ++index) {
             if (!allocate(buffers[index], sizes[index], "cuMemAlloc")) {
@@ -581,14 +610,7 @@ struct CudaBackend::Impl {
                           "cuMemcpyHtoD(i_data)")) {
             return false;
         }
-        packed_color_map.resize(static_cast<std::size_t>(job.max_iterations) + 1);
-        for (int index = 0; index <= job.max_iterations; ++index) {
-            const std::array<std::uint8_t, 3>& color = job.color_map[index];
-            packed_color_map[static_cast<std::size_t>(index)] =
-                static_cast<std::uint32_t>(color[0]) |
-                (static_cast<std::uint32_t>(color[1]) << 8) |
-                (static_cast<std::uint32_t>(color[2]) << 16);
-        }
+        pack_cuda_color_map(job.color_map, job.max_iterations, packed_color_map);
         return check(api.memcpy_h_to_d(color_map_buffer, packed_color_map.data(), color_map_size),
                      "cuMemcpyHtoD(color_map)");
     }
@@ -673,7 +695,7 @@ struct CudaBackend::Impl {
         bla_orbit_imag_size = bla_orbit_real_size;
         bla_color_size = pixels * 3;
         bla_iteration_size = pixels * 4;
-        bla_color_map_size = (static_cast<std::size_t>(job.max_iterations) + 1) * 4;
+        bla_color_map_size = color_map_word_count(job.max_iterations) * 4;
         bla_entries_size = static_cast<std::size_t>(job.entry_count) * sizeof(mandelbrot::BlaEntry);
         bla_offsets_size =
             (static_cast<std::size_t>(job.reference_points) + 1) * sizeof(std::int32_t);
@@ -723,14 +745,7 @@ struct CudaBackend::Impl {
                    "cuMemcpyHtoD(BLA offsets)")) {
             return false;
         }
-        packed_color_map.resize(static_cast<std::size_t>(job.max_iterations) + 1);
-        for (int index = 0; index <= job.max_iterations; ++index) {
-            const std::array<std::uint8_t, 3>& color = job.color_map[index];
-            packed_color_map[static_cast<std::size_t>(index)] =
-                static_cast<std::uint32_t>(color[0]) |
-                (static_cast<std::uint32_t>(color[1]) << 8) |
-                (static_cast<std::uint32_t>(color[2]) << 16);
-        }
+        pack_cuda_color_map(job.color_map, job.max_iterations, packed_color_map);
         mandelbrot::SeriesApproximationGpu sa{};
         if (job.sa != nullptr && job.sa->skip_iterations >= 1 && job.sa->term_count > 0) {
             sa.skip_iterations = job.sa->skip_iterations;
@@ -860,7 +875,9 @@ struct CudaBackend::Impl {
         double delta = job.delta;
         double glitch_g = 1e-8;
         CUdeviceptr sa = bla_sa;
-        int write_mask = (job.iterations != nullptr ? 1 : 0) | (job.color != nullptr ? 2 : 0);
+        int write_mask = (job.iterations != nullptr ? 1 : 0) |
+                         (job.color != nullptr ? 2 : 0) |
+                         (job.smooth_color ? 4 : 0);
         void* arguments[] = {
             &z_real, &z_imag, &entries, &entry_offsets, &color_map, &colors, &iterations,
             &width, &height, &frame_height, &first_row, &max_iterations, &reference_points,
@@ -920,7 +937,9 @@ struct CudaBackend::Impl {
         int width = job.width;
         int height = job.height;
         int max_iterations = job.max_iterations;
-        int write_mask = (job.iterations != nullptr ? 1 : 0) | (job.color != nullptr ? 2 : 0);
+        int write_mask = (job.iterations != nullptr ? 1 : 0) |
+                         (job.color != nullptr ? 2 : 0) |
+                         (job.smooth_color ? 4 : 0);
         void* arguments[] = {&r, &i, &color_map, &colors, &iterations,
                              &width, &height, &max_iterations, &write_mask};
         const CUfunction function = job.float32

@@ -59,7 +59,10 @@ const std::unordered_map<std::string, int> subcommand_index = {
     {"--palette", 19},
     {"--easing", 20},
     {"--config", 21},
-    {"--export-config", 22}
+    {"--export-config", 22},
+    {"--palette-stops", 23},
+    {"--palette-cycle", 24},
+    {"--interior-color", 25}
 };
 
 auto parse_int(const std::string& value, const std::string& arg, int min_value, int max_value) -> std::optional<int> {
@@ -136,7 +139,14 @@ void print_usage(const char* program) {
               << "                         when a high-precision orbit is available (default: " << defaults.perturbation_threshold_ulps << ")\n"
               << "  --force-direct         Disable high-precision/perturbation (timing/debug only)\n"
               << "  --gpu-bla              Force GPU BLA (default auto: fast-FP64 GPUs at 4K/8K, else CPU BLA)\n"
-              << "  --palette <name>       Color palette: blackbody|grayscale|classic (default: " << defaults.palette << ")\n";
+              << "  --palette <name>       Color palette: blackbody|grayscale|classic|custom (default: "
+              << defaults.color.palette << ")\n"
+              << "  --palette-stops <list> Custom palette stops: #RRGGBB,... or #RRGGBB@pos,...\n"
+              << "  --palette-cycle <n>    Custom palette cycle iterations, 0 = over max iterations (default: "
+              << defaults.color.cycle << ")\n"
+              << "  --smooth-color         Enable smooth continuous iteration coloring (default: off)\n"
+              << "  --interior-color <hex> Interior color #RRGGBB (default: "
+              << mandelbrot::format_hex_color(defaults.color.interior_color) << ")\n";
 }
 
 } // namespace
@@ -385,12 +395,13 @@ auto parse_command_line(std::span<char* const> args, RenderConfig& config) -> st
                     config.frame_times_file = value;
                     break;
                 case 19:
-                    if (value != "blackbody" && value != "grayscale" && value != "classic") {
+                    if (value != "blackbody" && value != "grayscale" && value != "classic" &&
+                        value != "custom") {
                         std::cerr << "Unknown palette for " << arg << ": " << value
-                                  << " (expected blackbody, grayscale, or classic)\n";
+                                  << " (expected blackbody, grayscale, classic, or custom)\n";
                         return ExitStatus::InvalidArgument;
                     }
-                    config.palette = value;
+                    config.color.palette = value;
                     break;
                 case 20:
                     if (!mandelbrot::zoom_easing_from_name(value, config.animation.easing)) {
@@ -409,6 +420,31 @@ auto parse_command_line(std::span<char* const> args, RenderConfig& config) -> st
                     }
                     config.export_config_file = value;
                     break;
+                case 23: {
+                    std::string parse_error;
+                    if (!mandelbrot::parse_palette_stops(value, config.color.stops, parse_error)) {
+                        std::cerr << "Invalid palette stops for " << arg << ": "
+                                  << parse_error << "\n";
+                        return ExitStatus::InvalidArgument;
+                    }
+                    config.color.palette = "custom";
+                    break;
+                }
+                case 24: {
+                    auto parsed = parse_int(value, arg, 0, mandelbrot::max_palette_cycle);
+                    if (!parsed) {
+                        return ExitStatus::InvalidArgument;
+                    }
+                    config.color.cycle = *parsed;
+                    break;
+                }
+                case 25:
+                    if (!mandelbrot::parse_hex_color(value, config.color.interior_color)) {
+                        std::cerr << "Invalid interior color for " << arg << ": " << value
+                                  << " (expected #RRGGBB)\n";
+                        return ExitStatus::InvalidArgument;
+                    }
+                    break;
                 default:
                     std::cerr << "Unsolved argument: " << arg << "\nPlease report this bug.\n";
                     return ExitStatus::Bug;
@@ -421,6 +457,8 @@ auto parse_command_line(std::span<char* const> args, RenderConfig& config) -> st
             config.force_direct = true;
         } else if (arg == "--gpu-bla") {
             config.gpu_bla = true;
+        } else if (arg == "--smooth-color") {
+            config.color.smooth = true;
         } else if (arg == "-v" || arg == "--version") {
             print_version();
             return ExitStatus::Success;
@@ -440,6 +478,11 @@ auto parse_command_line(std::span<char* const> args, RenderConfig& config) -> st
                       << "; please pass an explicit --end-zoom.\n";
             return ExitStatus::InvalidArgument;
         }
+    }
+    std::string color_error;
+    if (!mandelbrot::validate_color_settings(config.color, color_error)) {
+        std::cerr << "Invalid color settings: " << color_error << "\n";
+        return ExitStatus::InvalidArgument;
     }
     return std::nullopt;
 }

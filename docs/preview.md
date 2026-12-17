@@ -65,6 +65,10 @@ vcpkg 动态 `glfw3.dll` 并随应用包复制；应用包还会在临时目录�
   （`double-single|float32|float64`，预览默认 `double-single`）、调色板、CPU 内核、
   max iterations（数值输入框，点击后可直接输入数字，输入即应用，范围 1–1,000,000）、
   线程数、多参考 rebasing、强制 GPU BLA，以及重试已失败的 GPU 后端。
+- **配色**：Palette 下拉框支持 `blackbody|grayscale|classic|custom`；`custom` 下可增删色标、
+  用取色器编辑 RGB 并输入 `0..1` 严格递增位置；`Smooth coloring` 复选框启用分段线性查表平滑
+  着色（默认关闭）；`Interior color` 设置内部色。修改即时请求重新渲染，并随预览/统一 TOML
+  配置保存与导出导入。
 - **中文输入法**：Windows 下无输入框焦点时临时解除窗口 IME 关联，所以中文输入法开启时
   `H`/`R`/`Space`/方向键等单键快捷键不会被当作输入；点击 ImGui 文本框时恢复原 IME 上下文
   以正常输入中文，失去焦点后再次解除关联。
@@ -91,12 +95,12 @@ vcpkg 动态 `glfw3.dll` 并随应用包复制；应用包还会在临时目录�
   中文界面建议安装任一 CJK 字体，未找到时回退 ImGui 默认字体。
 - **窗口与配置**：Windows 启用 Per-Monitor V2 DPI 感知，ImGui 按内容缩放调整字体/间距，
   窗口带程序生成的图标，`F11` 切换无边框窗口全屏。窗口支持 `--config <file>` 在启动时导入
-  统一配置。配置保存在平台默认路径（Windows `%APPDATA%\MandelbrotExplorer\preview.ini`，
-  Linux `$XDG_CONFIG_HOME/mandelbrot-explorer/preview.ini` 或 `~/.config/...`，macOS
-  `~/Library/Application Support/MandelbrotExplorer/preview.ini`）；可用环境变量
-  `MB_PREVIEW_CONFIG` 指定其它路径。配置包含分辨率、侧边栏开关/宽度与语言选择以及动画
-  缓动（`animation_easing`）；旧配置缺少 `sidebar_width` 时使用默认 360 像素，缺少
-  `animation_easing` 时默认 `smoothstep`，旧配置的 `show_hud` 字段会兼容读取为侧边栏开关。
+  统一配置。配置以 TOML（`version = 1`）保存在平台默认路径（Windows
+  `%APPDATA%\MandelbrotExplorer\preview.toml`，Linux
+  `$XDG_CONFIG_HOME/mandelbrot-explorer/preview.toml` 或 `~/.config/...`，macOS
+  `~/Library/Application Support/MandelbrotExplorer/preview.toml`）；可用环境变量
+  `MB_PREVIEW_CONFIG` 指定其它路径。配置包含 `[render]`、`[animation]`、`[color]`、
+  `[export]`、`[preview]` 节与 `[[bookmarks]]`；测试版不再读取旧 `preview.ini`（1.0 前再考虑兼容）。
 
 ## 渲染流程与精度策略
 
@@ -139,14 +143,17 @@ UI 线程只负责 GLFW/ImGui 输入、OpenGL 纹理上传与显示；渲染工�
 
 - `src/ProgressiveRenderer.{h,cpp}`：与 UI 无关的渐进渲染/取消/最新帧管线。
 - `src/PreviewController.{h,cpp}`：交互、动画与设置状态机，可无显示单元测试。
-- `src/PreviewConfig.{h,cpp}`：无 GUI 依赖的预览配置序列化/加载（校验、原子写入、平台默认路径
-  与 `MB_PREVIEW_CONFIG` 覆盖）、内置预设与书签结构；与 CLI 共用 `src/ConfigFile.{h,cpp}` 的渲染
-  字段命名，并提供 `PreviewConfig` 与统一 `RenderJobConfig` 的相互转换。
+- `src/PreviewConfig.{h,cpp}`（`mandelbrot_explorer_config` 静态库）：无 GUI 依赖的 TOML 预览
+  配置序列化/加载（校验、原子写入、平台默认路径与 `MB_PREVIEW_CONFIG` 覆盖）、内置预设与书签
+  结构；与 CLI 共用 `src/ConfigFile.{h,cpp}` 的 `RenderJobConfig` 与 `ColorSettings`，并提供
+  `PreviewConfig` 与统一 `RenderJobConfig` 的相互转换。TOML 使用仓库内置的 header-only
+  `toml++`（`third_party/tomlplusplus/`），核心库/C ABI 不链接该库。
 - **统一配置（GUI/CLI）**：左侧面板的 Config file 区域填写路径后点击 **Export config** 导出当前
-  渲染/动画/视频导出参数，或点击 **Import config** 导入 CLI 或 GUI 导出的配置文件；导入会应用
-  渲染/动画/导出参数，同时保留当前侧边栏、语言、书签与单帧输出路径。启动参数 `--config <file>`
-  可直接导入；`MandelbrotExplorerCLI --config <file>` 和 `--export-config <file>` 使用同一配置
-  格式与解析器（详见 README 的“统一配置文件（GUI/CLI）”一节）。
+  渲染/配色/动画/视频导出参数，或点击 **Import config** 导入 CLI 或 GUI 导出的 TOML 配置文件；
+  导入会应用渲染/配色/动画/导出参数，同时保留当前侧边栏、语言、书签与单帧输出路径。启动参数
+  `--config <file>` 可直接导入；`MandelbrotExplorerCLI --config <file>` 和
+  `--export-config <file>` 使用同一 TOML 格式与解析器（详见 README 的“统一配置文件（GUI/CLI）”
+  一节）。
 - `src/PreviewImageExport.{h,cpp}`：无 OpenCV 依赖的 RGB 帧导出（PNG stored deflate / 24 位
   BMP），预览核心与 headless 构建同样可用。
 - `src/PreviewVideoExport.{h,cpp}`：OpenCV 视频导出 worker（`-DMANDELBROT_EXPLORER_WITH_VIDEO=ON`
@@ -154,7 +161,7 @@ UI 线程只负责 GLFW/ImGui 输入、OpenGL 纹理上传与显示；渲染工�
 - `src/PreviewApp.cpp`：GLFW/ImGui/OpenGL 前端、预设/书签/导出 UI、DPI/图标/标题栏进度、
   侧边栏开关（H）、无边框窗口全屏（F11）、导出分辨率输入与 `--selftest`。
 - `src/PreviewSelftest.{h,cpp}`：headless 冒烟测试，覆盖 CPU 渐进、交互、动画、调色板、
-  GPU/回退、深层精度路径、预设、PNG 导出与配置往返。
+  GPU/回退、深层精度路径、预设、PNG 导出与 TOML 配置往返。
 - `tests/preview_tests.cpp`（ctest `preview`）：覆盖渐进阶段、取消/最新帧优先、增量平移
   （重叠区复用、新条带像素数、深层 HP 平移与新鲜渲染一致）、显示变换（平移/缩放/帧到达
   复位、缩放差超过 4 倍时弃用旧帧）、控制器、配置往返（缺失/损坏文件、书签、导出设置）、

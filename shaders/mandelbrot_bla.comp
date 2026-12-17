@@ -1,4 +1,5 @@
 #version 460
+#extension GL_GOOGLE_include_directive : require
 #extension GL_ARB_gpu_shader_fp64 : require
 #extension GL_EXT_shader_8bit_storage : require
 
@@ -9,6 +10,8 @@ layout(set = 0, binding = 1) readonly buffer ZImag { double z_imag[]; };
 layout(set = 0, binding = 2) writeonly buffer Colors { uint8_t colors[]; };
 layout(set = 0, binding = 3) writeonly buffer Iterations { int iterations[]; };
 layout(set = 0, binding = 4) readonly buffer ColorMap { uint color_map[]; };
+
+#include "color_common.glsl"
 
 struct BlaEntry {
     int start;
@@ -64,7 +67,8 @@ layout(push_constant) uniform Push {
 } pc;
 
 int run_with_secondary(int reference_index, double dc_real, double dc_imag,
-                       int max_iterations) {
+                       int max_iterations, out double escape_r2) {
+    escape_r2 = 0.0;
     const SecondaryInfo info = secondary_infos[reference_index];
     if (info.points <= max_iterations) {
         return -1;
@@ -78,6 +82,7 @@ int run_with_secondary(int reference_index, double dc_real, double dc_imag,
         const double zi = point.imag + dzi;
         const double magnitude = zr * zr + zi * zi;
         if (magnitude >= 4.0) {
+            escape_r2 = magnitude;
             break;
         }
         if (iter > 0) {
@@ -122,6 +127,7 @@ void main() {
     double dzr = 0.0;
     double dzi = 0.0;
     int iter = 0;
+    double escape_r2 = 0.0;
 
     const int sa_skip = sa.skip_iterations;
     const int sa_terms = min(sa.term_count, 8);
@@ -157,6 +163,7 @@ void main() {
             const double zi = z_imag[iter] + dzi;
             const double magnitude = zr * zr + zi * zi;
             if (magnitude >= 4.0) {
+                escape_r2 = magnitude;
                 break;
             }
             const double ref_real = z_real[iter];
@@ -170,9 +177,11 @@ void main() {
                     const SecondaryInfo info = secondary_infos[index];
                     const double sec_dc_real = dc_real - info.offset_real;
                     const double sec_dc_imag = dc_imag - info.offset_imag;
+                    double secondary_r2 = 0.0;
                     resolved = run_with_secondary(index, sec_dc_real, sec_dc_imag,
-                                                  max_iterations);
+                                                  max_iterations, secondary_r2);
                     if (resolved >= 0) {
+                        escape_r2 = secondary_r2;
                         break;
                     }
                 }
@@ -193,6 +202,10 @@ void main() {
                     zi_direct = (2.0 * zr_direct * zi_direct) + ci;
                     zr_direct = (zr2 - zi2) + cr;
                     ++iter;
+                }
+                if (iter < max_iterations) {
+                    escape_r2 =
+                        zr_direct * zr_direct + zi_direct * zi_direct;
                 }
                 break;
             }
@@ -251,7 +264,9 @@ void main() {
         iterations[index] = iter;
     }
     if ((pc.write_mask & 2u) != 0u) {
-        const uint color = color_map[iter];
+        const bool smooth_enabled = (pc.write_mask & 4u) != 0u;
+        const uint color =
+            mb_color_for_pixel(pc.max_iterations, iter, escape_r2, smooth_enabled);
         const uint offset = index * 3u;
         colors[offset + 0u] = uint8_t(color & 0xFFu);
         colors[offset + 1u] = uint8_t((color >> 8u) & 0xFFu);

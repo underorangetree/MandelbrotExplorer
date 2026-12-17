@@ -10,7 +10,8 @@
 // Wider groups are more conservative than AVX2, so the default "bla" kernel
 // stays on AVX2 and this one is available as "bla-avx512" for benchmarking.
 void render_row_perturbation_bla_avx512(const PerturbationRowContext& context) {
-    if (context.bla == nullptr || context.reference_points <= context.max_iterations ||
+    if (context.smooth_color || context.bla == nullptr ||
+        context.reference_points <= context.max_iterations ||
         context.reference_points <= 1 || context.x_end - context.x_begin < 8) {
         render_row_perturbation_bla(context);
         return;

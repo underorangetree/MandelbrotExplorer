@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 #include <vulkan/vulkan.h>
+#include "ColorPalette.h"
 #include "SecondaryReferenceGpu.h"
 #include "SeriesApproximationGpu.h"
 #include "VulkanShaderData.h"
@@ -101,6 +102,31 @@ struct BlaPushConstants {
 
 static_assert(sizeof(BlaPushConstants) == 72,
               "BlaPushConstants layout must match mandelbrot_bla.comp");
+
+constexpr std::size_t smooth_table_word_count =
+    static_cast<std::size_t>(mandelbrot::smooth_table_segments) + 1;
+
+void pack_color_map(const std::array<std::uint8_t, 3>* color_map, int max_iterations,
+                    std::uint32_t* packed) {
+    for (int index = 0; index <= max_iterations; ++index) {
+        const std::array<std::uint8_t, 3>& color = color_map[index];
+        packed[index] = static_cast<std::uint32_t>(color[0]) |
+                        (static_cast<std::uint32_t>(color[1]) << 8) |
+                        (static_cast<std::uint32_t>(color[2]) << 16);
+    }
+    const auto& table = mandelbrot::smooth_table();
+    std::uint32_t* const target = packed + max_iterations + 1;
+    for (std::size_t index = 0; index < smooth_table_word_count; ++index) {
+        const float value = table[index];
+        std::uint32_t bits = 0;
+        std::memcpy(&bits, &value, sizeof(bits));
+        target[index] = bits;
+    }
+}
+
+auto color_map_word_count(int max_iterations) -> std::size_t {
+    return static_cast<std::size_t>(max_iterations) + 1 + smooth_table_word_count;
+}
 
 auto secondary_reference_totals(const PerturbationFrameJob& job, std::size_t& total_points) -> bool {
     if (job.secondary_orbit_count < 0) {
@@ -807,7 +833,7 @@ struct VulkanBackend::Impl {
         i_size = height * coordinate_size;
         color_size = pixels * 3;
         iteration_size = pixels * 4;
-        color_map_size = (static_cast<VkDeviceSize>(job.max_iterations) + 1) * 4;
+        color_map_size = color_map_word_count(job.max_iterations) * 4;
         const VkDeviceSize sizes[buffer_count] = {r_size, i_size, color_size, iteration_size, color_map_size};
 
         VkPhysicalDeviceProperties properties{};
@@ -889,12 +915,7 @@ struct VulkanBackend::Impl {
             std::memcpy(base + r_size, job.i_data, static_cast<std::size_t>(job.height) * coordinate_size);
         }
         auto* const packed_map = reinterpret_cast<std::uint32_t*>(base + r_size + i_size);
-        for (int index = 0; index <= job.max_iterations; ++index) {
-            const std::array<std::uint8_t, 3>& color = job.color_map[index];
-            packed_map[index] = static_cast<std::uint32_t>(color[0]) |
-                                (static_cast<std::uint32_t>(color[1]) << 8) |
-                                (static_cast<std::uint32_t>(color[2]) << 16);
-        }
+        pack_color_map(job.color_map, job.max_iterations, packed_map);
     }
 
     auto ensure_bla_resources(const PerturbationFrameJob& job) -> bool {
@@ -941,7 +962,7 @@ struct VulkanBackend::Impl {
         bla_orbit_imag_size = bla_orbit_real_size;
         bla_color_size = pixels * 3;
         bla_iteration_size = pixels * 4;
-        bla_color_map_size = (static_cast<VkDeviceSize>(job.max_iterations) + 1) * 4;
+        bla_color_map_size = color_map_word_count(job.max_iterations) * 4;
         bla_entries_size = static_cast<VkDeviceSize>(job.entry_count) * sizeof(mandelbrot::BlaEntry);
         bla_offsets_size = (static_cast<VkDeviceSize>(job.reference_points) + 1) * sizeof(std::int32_t);
         const VkDeviceSize bla_sa_size = sizeof(mandelbrot::SeriesApproximationGpu);
@@ -1030,12 +1051,7 @@ struct VulkanBackend::Impl {
                     static_cast<std::size_t>(bla_orbit_imag_size));
         offset += bla_orbit_imag_size;
         auto* const packed_map = reinterpret_cast<std::uint32_t*>(base + offset);
-        for (int index = 0; index <= job.max_iterations; ++index) {
-            const std::array<std::uint8_t, 3>& color = job.color_map[index];
-            packed_map[index] = static_cast<std::uint32_t>(color[0]) |
-                                (static_cast<std::uint32_t>(color[1]) << 8) |
-                                (static_cast<std::uint32_t>(color[2]) << 16);
-        }
+        pack_color_map(job.color_map, job.max_iterations, packed_map);
         offset += bla_color_map_size;
         std::memcpy(base + offset, job.entries, static_cast<std::size_t>(bla_entries_size));
         offset += bla_entries_size;
@@ -1199,7 +1215,8 @@ struct VulkanBackend::Impl {
             static_cast<std::uint32_t>(job.height),
             static_cast<std::uint32_t>(job.max_iterations),
             static_cast<std::uint32_t>((job.iterations != nullptr ? 1U : 0U) |
-                                       (job.color != nullptr ? 2U : 0U)),
+                                       (job.color != nullptr ? 2U : 0U) |
+                                       (job.smooth_color ? 4U : 0U)),
             static_cast<std::uint32_t>(job.reference_points),
             static_cast<std::uint32_t>(job.first_row),
             static_cast<std::uint32_t>(job.entry_count),
@@ -1349,7 +1366,8 @@ struct VulkanBackend::Impl {
             static_cast<std::uint32_t>(job.height),
             static_cast<std::uint32_t>(job.max_iterations),
             static_cast<std::uint32_t>((job.iterations != nullptr ? 1U : 0U) |
-                                       (job.color != nullptr ? 2U : 0U))
+                                       (job.color != nullptr ? 2U : 0U) |
+                                       (job.smooth_color ? 4U : 0U))
         };
         vkCmdPushConstants(command_buffer, pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
         vkCmdDispatch(command_buffer,

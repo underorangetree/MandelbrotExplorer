@@ -9,6 +9,7 @@
 #include <opencv2/core.hpp>
 #include <opencv2/videoio.hpp>
 #include "BackendSelection.h"
+#include "ColorC.h"
 #include "Mandelbrot.h"
 #include "MandelbrotOpenCV.h"
 #include "VideoCodec.h"
@@ -63,6 +64,16 @@ constexpr std::size_t device_params_size =
     offsetof(mb_video_params, device) + sizeof(int);
 constexpr std::size_t easing_params_size =
     offsetof(mb_video_params, easing) + sizeof(mb_easing);
+constexpr std::size_t color_palette_params_size =
+    offsetof(mb_video_params, palette) + sizeof(const char*);
+constexpr std::size_t color_stops_params_size =
+    offsetof(mb_video_params, palette_stops) + sizeof(const char*);
+constexpr std::size_t palette_cycle_params_size =
+    offsetof(mb_video_params, palette_cycle) + sizeof(int);
+constexpr std::size_t smooth_color_params_size =
+    offsetof(mb_video_params, smooth_color) + sizeof(int);
+constexpr std::size_t interior_color_params_size =
+    offsetof(mb_video_params, interior_color) + sizeof(std::uint32_t);
 
 auto require_params(const mb_video_params* params) -> bool {
     if (params == nullptr) {
@@ -189,9 +200,29 @@ mb_status mb_write_video(const mb_video_params* params, const char* path) {
             return MB_INVALID_ARGUMENT;
         }
     }
+    const bool has_palette = params->struct_size >= color_palette_params_size;
+    const bool has_stops = params->struct_size >= color_stops_params_size;
+    const bool has_cycle = params->struct_size >= palette_cycle_params_size;
+    const bool has_smooth = params->struct_size >= smooth_color_params_size;
+    const bool has_interior = params->struct_size >= interior_color_params_size;
+    mandelbrot::ColorSettings color;
+    if (has_palette || has_stops || has_cycle || has_smooth || has_interior) {
+        try {
+            mandelbrot::apply_c_color_overrides(
+                color, has_palette ? params->palette : nullptr, has_palette,
+                has_stops ? params->palette_stops : nullptr, has_stops,
+                has_cycle ? params->palette_cycle : 0, has_cycle,
+                has_smooth ? params->smooth_color : 0, has_smooth,
+                has_interior ? params->interior_color : 0u, has_interior);
+        } catch (const std::invalid_argument& error) {
+            last_error = error.what();
+            return MB_INVALID_ARGUMENT;
+        }
+    }
     return guard([&] {
         std::unique_ptr<RenderBackend> backend;
         Mandelbrot impl(params->width, params->height, params->max_iterations, params->threads);
+        impl.set_color_settings(color);
         if (params->kernel != nullptr && !impl.set_kernel(params->kernel)) {
             throw std::invalid_argument(std::string("unknown or unsupported kernel: ") + params->kernel);
         }

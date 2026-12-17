@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include "ColorPalette.h"
 #include "ViewSequence.h"
 
 // Shared render configuration used by the CLI, the preview window and the
@@ -22,6 +23,6 @@ struct RenderSettings {
     std::string center_y_text = mandelbrot::animation_center_y_text;
     double perturbation_threshold_ulps = 4.0;
     bool gpu_bla = false;       // force GPU BLA; default auto policy
-    std::string palette = "blackbody"; // blackbody, grayscale, classic
+    mandelbrot::ColorSettings color;
     bool multi_reference = true;
 };

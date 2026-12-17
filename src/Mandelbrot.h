@@ -6,12 +6,14 @@
 #include <cstdint>
 #include <memory>
 #include <new>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 #include "ThreadPool.h"
 #include "MandelbrotKernel.h"
 #include "BlaTable.h"
+#include "ColorPalette.h"
 #include "SeriesApproximation.h"
 #include "ReferenceOrbit.h"
 #include "RenderBackend.h"
@@ -25,7 +27,7 @@ public:
     // count (often 1.3-2x throughput) but the float coordinates lose detail
     // once the view gets deeper than a few thousand times.
     enum class Precision : std::uint8_t { Float64, Float32, DoubleSingle };
-    enum class Palette : std::uint8_t { BlackBody, Grayscale, Classic };
+    enum class Palette : std::uint8_t { BlackBody, Grayscale, Classic, Custom };
     // Channel order of the rendered color frames. Bgr matches OpenCV/FFmpeg,
     // Rgb matches numpy/PIL conventions.
     enum class PixelOrder : std::uint8_t { Bgr, Rgb };
@@ -79,7 +81,7 @@ private:
     std::size_t iteration_step_ = 0;
     std::atomic<bool> cancel_requested_{false};
     PixelOrder pixel_order_ = PixelOrder::Bgr;
-    Palette palette_ = Palette::BlackBody;
+    mandelbrot::ColorSettings color_settings_;
     Precision precision_ = Precision::Float64;
     RowKernel kernel_ = nullptr;
     RowKernelF kernel_f32_ = nullptr;
@@ -154,15 +156,52 @@ public:
     // Float64; Float32 is faster but is not suitable for deep zooms.
     void set_precision(Precision precision) { precision_ = precision; }
     [[nodiscard]] auto precision() const -> Precision { return precision_; }
-    // Rebuilds the color map with a built-in palette; affects subsequent renders.
-    void set_palette(Palette palette) {
-        if (palette_ == palette) {
+    // Rebuilds the color map with a complete color configuration (palette,
+    // custom stops, smoothing and interior color). Throws invalid_argument on
+    // invalid custom palette settings; affects subsequent renders.
+    void set_color_settings(const mandelbrot::ColorSettings& color) {
+        std::string error;
+        if (!mandelbrot::validate_color_settings(color, error)) {
+            throw std::invalid_argument(error);
+        }
+        if (mandelbrot::color_settings_equal(color_settings_, color)) {
             return;
         }
-        palette_ = palette;
+        color_settings_ = color;
         rebuild_color_map();
     }
-    [[nodiscard]] auto palette() const -> Palette { return palette_; }
+    [[nodiscard]] auto color_settings() const -> const mandelbrot::ColorSettings& { return color_settings_; }
+    // Rebuilds the color map with a built-in palette; affects subsequent renders.
+    void set_palette(Palette palette) {
+        mandelbrot::ColorSettings updated = color_settings_;
+        switch (palette) {
+            case Palette::Grayscale: updated.palette = "grayscale"; break;
+            case Palette::Classic: updated.palette = "classic"; break;
+            case Palette::Custom: updated.palette = "custom"; break;
+            default: updated.palette = "blackbody"; break;
+        }
+        if (color_settings_.palette == updated.palette) {
+            return;
+        }
+        std::string error;
+        if (!mandelbrot::validate_color_settings(updated, error)) {
+            throw std::invalid_argument(error);
+        }
+        color_settings_ = std::move(updated);
+        rebuild_color_map();
+    }
+    [[nodiscard]] auto palette() const -> Palette {
+        if (color_settings_.palette == "grayscale") {
+            return Palette::Grayscale;
+        }
+        if (color_settings_.palette == "classic") {
+            return Palette::Classic;
+        }
+        if (color_settings_.palette == "custom") {
+            return Palette::Custom;
+        }
+        return Palette::BlackBody;
+    }
     // Installs a high-precision reference orbit for perturbation rendering.
     // The orbit is immutable plain double data, so the core stays independent
     // of Boost/MPFR. Pass nullptr to clear it and disable perturbation.

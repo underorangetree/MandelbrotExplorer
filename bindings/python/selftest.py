@@ -163,6 +163,50 @@ def main() -> int:
         ctx.set_precision("float64")
         check(ctx.precision == "float64", "precision can be switched back")
 
+        # Color configuration: builtins, custom stops, smoothing, interior color.
+        check(ctx.palette == "blackbody", "default palette")
+        check(ctx.palette_stops == "", "default palette stops")
+        check(ctx.palette_cycle == 0, "default palette cycle")
+        check(ctx.smooth_color is False, "smooth color defaults off")
+        check(ctx.interior_color == "#000000", "default interior color")
+        ctx.set_palette_stops("#000000@0,#ff0000@0.25,#ffffff@1")
+        check(ctx.palette == "custom", "palette stops select custom palette")
+        check(ctx.palette_stops == "#000000@0,#FF0000@0.25,#FFFFFF@1",
+              "canonical palette stops")
+        ctx.set_palette_cycle(16)
+        check(ctx.palette_cycle == 16, "palette cycle setter")
+        ctx.set_smooth_color(True)
+        check(ctx.smooth_color is True, "smooth color setter")
+        ctx.set_interior_color("#102030")
+        check(ctx.interior_color == "#102030", "interior color setter")
+        ctx.set_view(1.0, -0.5, 0.0)
+        colored = ctx.render()
+        check(tuple(int(v) for v in colored[16, 32]) == (0x30, 0x20, 0x10),
+              "interior pixel uses interior color in BGR order")
+        one_shot_colored = me.render_frame(
+            64, 32, max_iterations=64, threads=2, zoom=1.0, center=(-0.5, 0.0),
+            kernel="scalar", backend="cpu", palette="custom",
+            palette_stops="#000000@0,#ff0000@0.25,#ffffff@1",
+            palette_cycle=16, smooth_color=True, interior_color="#102030")
+        check(np.array_equal(colored, one_shot_colored),
+              "one-shot color parameters match the context API")
+        try:
+            ctx.set_palette_stops("bad")
+        except me.MandelbrotError:
+            pass
+        else:
+            raise AssertionError("invalid palette stops must raise MandelbrotError")
+        try:
+            ctx.set_interior_color("nope")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid interior color must raise ValueError")
+        ctx.set_palette("blackbody")
+        ctx.set_palette_cycle(0)
+        ctx.set_smooth_color(False)
+        ctx.set_interior_color("#000000")
+
     # Video export uses the optional mandelbrot_explorer_video library.
     try:
         me.write_video("unused.mp4", 64, 64, easing="bounce")
@@ -177,7 +221,10 @@ def main() -> int:
             me.write_video(clip, 160, 120, max_iterations=32, threads=2,
                                    fps=5.0, duration=1.0, kernel="scalar",
                                    center=(-0.5, 0.0), start_zoom=1.0, end_zoom=2.0,
-                                   easing="linear", device=0)
+                                   easing="linear", palette="custom",
+                                   palette_stops="#000000@0,#ff0000@0.25,#ffffff@1",
+                                   palette_cycle=16, smooth_color=True,
+                                   interior_color="#102030", device=0)
             me.write_video(still, 64, 64, max_iterations=16, threads=1,
                                    fps=1.0, duration=1.0, start_zoom=1.5, end_zoom=1.5,
                                    precision="float32")

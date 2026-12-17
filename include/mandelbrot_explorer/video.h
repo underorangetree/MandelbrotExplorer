@@ -81,6 +81,15 @@ typedef struct mb_video_params {
      * linear. Read only when struct_size covers it; older callers keep
      * MB_EASING_SMOOTHSTEP. */
     mb_easing easing;
+    /* Reserved (set to 0): keeps the appended color fields outside the
+     * previous struct's tail padding. */
+    uint32_t reserved4;
+    /* Appended color fields (same semantics as mb_render_params). */
+    const char* palette;
+    const char* palette_stops;
+    int palette_cycle;
+    int smooth_color;
+    uint32_t interior_color;
 } mb_video_params;
 
 /* Renders the animation and writes it to `path`. Returns MB_VIDEO_ERROR when

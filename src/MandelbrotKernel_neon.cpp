@@ -10,7 +10,8 @@ constexpr int chain_count = 2;
 constexpr int iteration_check_period = 2;
 }
 
-void render_row_neon(const RowContext& context) {
+template <bool Smooth>
+void render_row_neon_impl(const RowContext& context) {
     const int x_begin = context.x_begin;
     const int x_end = context.x_end;
     const int max_iterations = context.max_iterations;
@@ -20,6 +21,8 @@ void render_row_neon(const RowContext& context) {
     const double* const r_data = context.r_data;
     alignas(16) int64_t iterations_a[simd_size];
     alignas(16) int64_t iterations_b[simd_size];
+    alignas(16) double escape_a[simd_size];
+    alignas(16) double escape_b[simd_size];
     const float64x2_t y_vec = vdupq_n_f64(context.ci);
     const float64x2_t zeros = vdupq_n_f64(0.0);
     const float64x2_t sixteenth = vdupq_n_f64(1.0 / 16.0);
@@ -71,6 +74,8 @@ void render_row_neon(const RowContext& context) {
         float64x2_t r2_b = vreinterpretq_f64_u64(skip_b);
         float64x2_t i2_b = zeros;
         float64x2_t ri_b = zeros;
+        [[maybe_unused]] float64x2_t escape_mag_a = zeros;
+        [[maybe_unused]] float64x2_t escape_mag_b = zeros;
         for (int iter = 0; iter < max_iterations; ++iter) {
             const uint64x2_t alive_a = vcltq_f64(vaddq_f64(r2_a, i2_a), fours);
             const uint64x2_t alive_b = vcltq_f64(vaddq_f64(r2_b, i2_b), fours);
@@ -91,9 +96,21 @@ void render_row_neon(const RowContext& context) {
             i2_b = vmulq_f64(i_b, i_b);
             r2_b = vmulq_f64(r_b, r_b);
             ri_b = vmulq_f64(r_b, i_b);
+            if constexpr (Smooth) {
+                const float64x2_t mag_a = vaddq_f64(r2_a, i2_a);
+                const float64x2_t mag_b = vaddq_f64(r2_b, i2_b);
+                const uint64x2_t escaped_a = vandq_u64(alive_a, vcgeq_f64(mag_a, fours));
+                const uint64x2_t escaped_b = vandq_u64(alive_b, vcgeq_f64(mag_b, fours));
+                escape_mag_a = vbslq_f64(escaped_a, mag_a, escape_mag_a);
+                escape_mag_b = vbslq_f64(escaped_b, mag_b, escape_mag_b);
+            }
         }
         vst1q_s64(iterations_a, vreinterpretq_s64_u64(iteration_vec_a));
         vst1q_s64(iterations_b, vreinterpretq_s64_u64(iteration_vec_b));
+        if constexpr (Smooth) {
+            vst1q_f64(escape_a, escape_mag_a);
+            vst1q_f64(escape_b, escape_mag_b);
+        }
         if (iteration_out != nullptr) {
             for (int dx = 0; dx < simd_size; ++dx) {
                 iteration_out[x + dx] = static_cast<std::int32_t>(iterations_a[dx]);
@@ -101,27 +118,51 @@ void render_row_neon(const RowContext& context) {
             }
         }
         if (row_ptr != nullptr) {
-            for (int dx = 0; dx < simd_size; ++dx) {
-                uint8_t* const pixel_ptr = row_ptr + (x + dx) * 3;
-                int64_t iter = iterations_a[dx];
-                pixel_ptr[0] = color_map[iter][0];
-                pixel_ptr[1] = color_map[iter][1];
-                pixel_ptr[2] = color_map[iter][2];
-            }
-            for (int dx = 0; dx < simd_size; ++dx) {
-                uint8_t* const pixel_ptr = row_ptr + (x + simd_size + dx) * 3;
-                int64_t iter = iterations_b[dx];
-                pixel_ptr[0] = color_map[iter][0];
-                pixel_ptr[1] = color_map[iter][1];
-                pixel_ptr[2] = color_map[iter][2];
+            if constexpr (Smooth) {
+                for (int dx = 0; dx < simd_size; ++dx) {
+                    uint8_t* const pixel_ptr = row_ptr + (x + dx) * 3;
+                    mandelbrot::write_pixel_color(
+                        pixel_ptr, color_map, max_iterations,
+                        static_cast<int>(iterations_a[dx]), escape_a[dx], true);
+                }
+                for (int dx = 0; dx < simd_size; ++dx) {
+                    uint8_t* const pixel_ptr = row_ptr + (x + simd_size + dx) * 3;
+                    mandelbrot::write_pixel_color(
+                        pixel_ptr, color_map, max_iterations,
+                        static_cast<int>(iterations_b[dx]), escape_b[dx], true);
+                }
+            } else {
+                for (int dx = 0; dx < simd_size; ++dx) {
+                    uint8_t* const pixel_ptr = row_ptr + (x + dx) * 3;
+                    int64_t iter = iterations_a[dx];
+                    pixel_ptr[0] = color_map[iter][0];
+                    pixel_ptr[1] = color_map[iter][1];
+                    pixel_ptr[2] = color_map[iter][2];
+                }
+                for (int dx = 0; dx < simd_size; ++dx) {
+                    uint8_t* const pixel_ptr = row_ptr + (x + simd_size + dx) * 3;
+                    int64_t iter = iterations_b[dx];
+                    pixel_ptr[0] = color_map[iter][0];
+                    pixel_ptr[1] = color_map[iter][1];
+                    pixel_ptr[2] = color_map[iter][2];
+                }
             }
         }
     }
 }
 
+void render_row_neon(const RowContext& context) {
+    if (context.smooth_color && context.row_ptr != nullptr) {
+        render_row_neon_impl<true>(context);
+    } else {
+        render_row_neon_impl<false>(context);
+    }
+}
+
 // Float32 variant: same structure as the float64 kernel, with four lanes per
 // chain (two chains, eight columns per iteration).
-void render_row_neon_f32(const RowContextF& context) {
+template <bool Smooth>
+void render_row_neon_f32_impl(const RowContextF& context) {
     const int x_begin = context.x_begin;
     const int x_end = context.x_end;
     const int max_iterations = context.max_iterations;
@@ -131,6 +172,8 @@ void render_row_neon_f32(const RowContextF& context) {
     const float* const r_data = context.r_data;
     alignas(16) uint32_t iterations_a[simd_size_f32];
     alignas(16) uint32_t iterations_b[simd_size_f32];
+    alignas(16) float escape_a[simd_size_f32];
+    alignas(16) float escape_b[simd_size_f32];
     const float32x4_t y_vec = vdupq_n_f32(context.ci);
     const float32x4_t zeros = vdupq_n_f32(0.0F);
     const float32x4_t sixteenth = vdupq_n_f32(1.0F / 16.0F);
@@ -178,6 +221,8 @@ void render_row_neon_f32(const RowContextF& context) {
         float32x4_t r2_b = vreinterpretq_f32_u32(skip_b);
         float32x4_t i2_b = zeros;
         float32x4_t ri_b = zeros;
+        [[maybe_unused]] float32x4_t escape_mag_a = zeros;
+        [[maybe_unused]] float32x4_t escape_mag_b = zeros;
         for (int iter = 0; iter < max_iterations; ++iter) {
             const uint32x4_t alive_a = vcltq_f32(vaddq_f32(r2_a, i2_a), fours);
             const uint32x4_t alive_b = vcltq_f32(vaddq_f32(r2_b, i2_b), fours);
@@ -198,9 +243,21 @@ void render_row_neon_f32(const RowContextF& context) {
             i2_b = vmulq_f32(i_b, i_b);
             r2_b = vmulq_f32(r_b, r_b);
             ri_b = vmulq_f32(r_b, i_b);
+            if constexpr (Smooth) {
+                const float32x4_t mag_a = vaddq_f32(r2_a, i2_a);
+                const float32x4_t mag_b = vaddq_f32(r2_b, i2_b);
+                const uint32x4_t escaped_a = vandq_u32(alive_a, vcgeq_f32(mag_a, fours));
+                const uint32x4_t escaped_b = vandq_u32(alive_b, vcgeq_f32(mag_b, fours));
+                escape_mag_a = vbslq_f32(escaped_a, mag_a, escape_mag_a);
+                escape_mag_b = vbslq_f32(escaped_b, mag_b, escape_mag_b);
+            }
         }
         vst1q_u32(iterations_a, iteration_vec_a);
         vst1q_u32(iterations_b, iteration_vec_b);
+        if constexpr (Smooth) {
+            vst1q_f32(escape_a, escape_mag_a);
+            vst1q_f32(escape_b, escape_mag_b);
+        }
         if (iteration_out != nullptr) {
             for (int dx = 0; dx < simd_size_f32; ++dx) {
                 iteration_out[x + dx] = static_cast<std::int32_t>(iterations_a[dx]);
@@ -208,20 +265,45 @@ void render_row_neon_f32(const RowContextF& context) {
             }
         }
         if (row_ptr != nullptr) {
-            for (int dx = 0; dx < simd_size_f32; ++dx) {
-                uint8_t* const pixel_ptr = row_ptr + (x + dx) * 3;
-                const uint32_t iter = iterations_a[dx];
-                pixel_ptr[0] = color_map[iter][0];
-                pixel_ptr[1] = color_map[iter][1];
-                pixel_ptr[2] = color_map[iter][2];
-            }
-            for (int dx = 0; dx < simd_size_f32; ++dx) {
-                uint8_t* const pixel_ptr = row_ptr + (x + simd_size_f32 + dx) * 3;
-                const uint32_t iter = iterations_b[dx];
-                pixel_ptr[0] = color_map[iter][0];
-                pixel_ptr[1] = color_map[iter][1];
-                pixel_ptr[2] = color_map[iter][2];
+            if constexpr (Smooth) {
+                for (int dx = 0; dx < simd_size_f32; ++dx) {
+                    uint8_t* const pixel_ptr = row_ptr + (x + dx) * 3;
+                    mandelbrot::write_pixel_color(
+                        pixel_ptr, color_map, max_iterations,
+                        static_cast<int>(iterations_a[dx]),
+                        static_cast<double>(escape_a[dx]), true);
+                }
+                for (int dx = 0; dx < simd_size_f32; ++dx) {
+                    uint8_t* const pixel_ptr = row_ptr + (x + simd_size_f32 + dx) * 3;
+                    mandelbrot::write_pixel_color(
+                        pixel_ptr, color_map, max_iterations,
+                        static_cast<int>(iterations_b[dx]),
+                        static_cast<double>(escape_b[dx]), true);
+                }
+            } else {
+                for (int dx = 0; dx < simd_size_f32; ++dx) {
+                    uint8_t* const pixel_ptr = row_ptr + (x + dx) * 3;
+                    const uint32_t iter = iterations_a[dx];
+                    pixel_ptr[0] = color_map[iter][0];
+                    pixel_ptr[1] = color_map[iter][1];
+                    pixel_ptr[2] = color_map[iter][2];
+                }
+                for (int dx = 0; dx < simd_size_f32; ++dx) {
+                    uint8_t* const pixel_ptr = row_ptr + (x + simd_size_f32 + dx) * 3;
+                    const uint32_t iter = iterations_b[dx];
+                    pixel_ptr[0] = color_map[iter][0];
+                    pixel_ptr[1] = color_map[iter][1];
+                    pixel_ptr[2] = color_map[iter][2];
+                }
             }
         }
+    }
+}
+
+void render_row_neon_f32(const RowContextF& context) {
+    if (context.smooth_color && context.row_ptr != nullptr) {
+        render_row_neon_f32_impl<true>(context);
+    } else {
+        render_row_neon_f32_impl<false>(context);
     }
 }
