@@ -41,7 +41,7 @@
           <label class="row"><span>最大迭代次数</span>
             <input id="maxiter" type="number" min="1" max="100000" step="1" value="2000">
           </label>
-          <div class="hint">float64/float32 由 WASM CPU 直接渲染；double-single 通过 WebGPU/WebGL2 模拟约 48 位坐标精度（深层 MPFR/HP 仍不在浏览器内提供）。</div>
+          <div class="hint">float64/float32 由 WASM CPU 直接渲染；double-single 通过 WebGPU/WebGL2 模拟约 48 位坐标精度；深层缩放自动切换到 MPFR/HP 高精度 WASM 路径（不可用时回退并提示）。</div>
         </section>
 
         <section>

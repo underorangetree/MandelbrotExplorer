@@ -1,8 +1,9 @@
 # 浏览器内 WASM 静态页面
 
 `web/` 是 MandelbrotExplorer 的纯静态 Web 页面：浏览器通过 WebAssembly 运行裁剪后的
-`mandelbrot_explorer_core`，并可选使用 WebGPU/WebGL2 运行 double-single（约 48 位坐标精度）
-GPU 渲染；在本地完成交互渲染、调色板/动画控制，并可将图片或视频保存到本地。
+`mandelbrot_explorer_core`，可选使用 WebGPU/WebGL2 运行 double-single（约 48 位坐标精度）
+GPU 渲染，并在深层缩放时自动切换到 MPFR/HP 高精度 WASM 路径；在本地完成交互渲染、
+调色板/动画控制，并可将图片或视频保存到本地。
 页面不需要后端服务、账号或数据库，可直接部署到 GitHub Pages、Cloudflare Pages 等静态托管。
 
 ![Web 静态页面](images/web-static.png)
@@ -13,6 +14,20 @@ GPU 渲染；在本地完成交互渲染、调色板/动画控制，并可将图
 - **渲染设置**：float64/float32（WASM CPU）、double-single（WebGPU/WebGL2 GPU 模拟）、
   渲染后端选择（自动/WebGPU/WebGL2/WASM CPU）、最大迭代次数、内置/自定义调色板
   （2–16 个色标、位置、循环周期）、平滑着色、内部色；
+- **MPFR/HP 深层缩放**：
+  - 当 float64/double-single 坐标间距低于阈值（深层缩放）时，自动切换到独立的 MPFR/HP WASM
+    模块（`mandelbrot_hp.wasm`，直接使用 MPFR C API 计算参考轨道 + BLA/SA 标量扰动），
+    在交互预览和图片/视频导出中都可使用；
+  - HP 帧按 64×64 瓦片分给 HP Worker 池并行渲染（默认 `CPU 逻辑核心数 - 1`，上限 24；
+    可用 `?hpWorkers=N` 覆盖，1–32），每个 Worker 复用持久化的 `Mandelbrot` 对象并按视角
+    缓存参考轨道/BLA/SA，瓦片结果与整帧渲染逐字节一致；
+  - 若中心点位于附近子分形之外导致主参考轨道提前逃逸，会在视野网格内搜索不逃逸的高精度
+    参考点作为辅助参考轨道（从 iter 0 重试），避免子分形内部像素被回退到 double 中心色；
+  - 级数近似（SA）构建时会校验截断尾部递减性与样本点逃逸迭代一致性，在排斥轨道/近
+    Misiurewicz 视角下拒绝不安全的 SA，回退 BLA 或标量扰动；
+  - 模块缺失或失败时自动回退到直接渲染并显示精度警告；
+  - 深层拖动/滚轮缩放时用 BigInt 十进制定点更新中心坐标文本（不经过 double），保持 1e15 等深度的平移/缩放精度；
+  - MPFR/GMP 由 `tools/build_wasm_hp_deps.sh` 交叉编译为静态 WASM 库（可选跳过）；
 - **double-single GPU 渲染**：
   - 用两个 float32（hi/lo）模拟约 48 位坐标精度，复用与原生 Vulkan/CUDA double-single
     路径相同的迭代算法（Dekker/Veltkamp 乘法与 TwoSum 加法）；
@@ -30,8 +45,9 @@ GPU 渲染；在本地完成交互渲染、调色板/动画控制，并可将图
   - 优先使用 WebCodecs + `webm-muxer` 逐帧编码 WebM（VP9，回退 VP8），支持进度与取消；
   - 浏览器不支持 WebCodecs 时回退 `MediaRecorder`（实时录制 WebM；渲染慢时视频时长会拉长）；
   - 导出使用当前中心、动画起止缩放/缓动/时长/FPS、视频比特率和导出分辨率（视频宽高向下取偶）；
-- **多 Worker 并行**：每个 Web Worker 持有一份单线程 WASM 实例，主线程按 256×256 瓦片调度；
-  先渲染稀疏粗瓦片再补全，交互期间旧 generation 的结果会被丢弃；
+- **多 Worker 并行**：每个 Web Worker 持有一份单线程 WASM 实例；CPU 直接渲染由主线程按
+  256×256 瓦片调度（先渲染稀疏粗瓦片再补全），MPFR/HP 路径使用同一套 Worker 池机制按
+  64×64 瓦片并行；交互期间旧 generation 的结果会被丢弃；
 - **纯静态部署**：不依赖 `SharedArrayBuffer`/pthreads，不需要 COOP/COEP 响应头，GitHub Pages
   可直接运行。
 
@@ -41,13 +57,18 @@ GPU 渲染；在本地完成交互渲染、调色板/动画控制，并可将图
 |---|---|---|
 | `float64` | WASM CPU | 默认；约 53 位有效精度，深层缩放仍受 double 坐标 ULP 限制 |
 | `float32` | WASM CPU | 更快，浅层缩放；坐标量化在深层会明显失真 |
-| `double-single` | WebGPU / WebGL2 | 两个 float32 模拟约 48 位精度，适合中等深度（约 `1e6`–`1e9`，更深处会显示 ULP 警告）；失败时回退 WASM CPU `float64` |
+| `double-single` | WebGPU / WebGL2 | 两个 float32 模拟约 48 位精度，适合中等深度（约 `1e6`–`1e9`）；失败时回退 WASM CPU `float64` |
+| 深层自动 MPFR/HP | HP WASM Worker 池（64px 瓦片） | 坐标间距低于阈值时自动启用（按视角选择 64–4096 bits），约 278 KB raw WASM；Worker 数默认 `CPU 核心数 - 1`（上限 24），模块不可用时回退直接渲染 |
 
 - GPU 后端只实现 `double-single`；`float64`/`float32` 始终使用 WASM CPU，此时后端下拉框禁用。
 - double-single 与 CPU `float64` 在分形边界像素上可能存在少量差异（与原生 GPU double-single
   测试的容差一致），非边界区域/配色一致。
-- 浏览器端仍**不包含 MPFR/HP 高精度参考轨道、Vulkan/CUDA 或 OpenCV 视频编码**；需要极深缩放
-  （超过约 `1e12`，或 double 坐标极限）时请使用桌面 CLI/GUI 的 HP 构建或后续离线瓦片方案。
+- MPFR/HP 路径使用 `Mandelbrot` 参考轨道 + BLA/SA 标量扰动（主参考轨道提前逃逸时搜索
+  不逃逸的辅助参考点，SA 不可靠时自动跳过），并按 64×64 瓦片分给 HP Worker 池并行（每
+  Worker 独立 WASM 实例、约 8 MB 初始内存，按需增长）；WebGL/WebGPU 的 double-single
+  在更深缩放下会自动让位于 MPFR/HP。
+- 浏览器端仍**不包含原生 Vulkan/CUDA 后端或 OpenCV 视频编码**；需要极深缩放时自动走
+  MPFR/HP（或桌面 CLI/GUI 的 HP 构建）。
 
 ## 本地构建
 
@@ -78,10 +99,12 @@ bash tools/build_web.sh
 
 1. 用 Emscripten 工具链配置 `wasm/CMakeLists.txt` 到 `build/wasm-emscripten-web`；
 2. 生成 `mandelbrot_core.js` + `mandelbrot_core.wasm`；
-3. 把 `web/` 静态资源复制到 `web/dist/`（包含 `wasm/`）。
+3. 交叉编译 GMP/MPFR 到 `build/wasm-deps/prefix-wasm`（首次下载源码并编译；已存在则复用），
+   再构建 `mandelbrot_hp.js/.wasm`（设置 `MANDELBROT_WEB_HP=0` 可跳过）；
+4. 把 `web/` 静态资源复制到 `web/dist/`（包含 `wasm/`）。
 
 如果 `emcc`/`emcmake` 已在 PATH 中，脚本会自动使用；Windows 也可通过 `-Emsdk <emsdk目录>`
-指定路径。
+指定路径。`tools/build_web.ps1` 只构建核心模块；没有 HP 模块时页面会自动回退到直接渲染。
 
 ## 本地预览
 
@@ -102,14 +125,16 @@ python3 -m http.server 8000 --directory web/dist
 ```text
 wasm/
 ├── CMakeLists.txt       # Emscripten 构建目标 mandelbrot_core
-└── wasm_api.cpp         # C ABI：create/destroy/set_view/color/render_region/动画查询
+├── wasm_api.cpp         # C ABI：create/destroy/set_view/color/render_region/动画查询
+└── hp_render.cpp        # MPFR C API 参考轨道 + BLA/SA 高精度整帧/区域渲染模块
 
 web/
 ├── index.html
 ├── styles.css
 ├── src/
-│   ├── main.js          # UI、Canvas、瓦片调度、GPU/CPU 路径选择、图片/视频导出
+│   ├── main.js          # UI、Canvas、瓦片调度、GPU/CPU/HP 路径选择、图片/视频导出
 │   ├── worker.js        # Web Worker 内的 WASM 上下文与区域渲染
+│   ├── hp-worker.js     # MPFR/HP WASM Worker（由 HP Worker 池复用，渲染 64px 瓦片）
 │   ├── pool.js          # Worker 池、任务队列、过期 generation 丢弃
 │   ├── gpu.js           # WebGPU 计算着色器 + WebGL2 片元着色器 double-single 后端
 │   ├── palette.js       # ColorPalette.cpp 的 JS 镜像（GPU 调色板/平滑表）
@@ -131,14 +156,19 @@ WASM 核心只编译：
 - `SeriesApproximation.cpp`（符号依赖）
 
 并定义 `MANDELBROT_EXPLORER_SINGLE_THREAD`，让 `ThreadPool` 在单线程 WASM 实例内联执行任务；
-并行度由多个 Web Worker 提供，因此无需 pthreads/SharedArrayBuffer。
+并行度由多个 Web Worker 提供（CPU 直接渲染与 MPFR/HP 瓦片渲染各自使用 Worker 池），因此无需
+pthreads/SharedArrayBuffer。
 
 ## 浏览器支持与限制
 
 - **GPU 支持**：WebGPU 需要较新的浏览器（Chromium/Edge 最成熟，Firefox/Safari 逐步支持）；
   WebGL2 兼容面更广。页面启动时检测两者支持情况，渲染失败会自动回退 WASM CPU。
-- **精度**：WASM CPU 仅 direct `float64`/`float32`；GPU double-single 约 48 位（约 `1e12` 左右
-  开始出现 ULP 警告）。不含 MPFR/HP、Vulkan/CUDA、OpenCV 视频编码。
+- **精度**：WASM CPU 仅 direct `float64`/`float32`；GPU double-single 约 48 位；深层缩放
+  自动切换到 MPFR/HP WASM 模块（64–4096 bits，视视角而定），模块缺失/失败时回退并提示。
+  不含原生 Vulkan/CUDA、OpenCV 视频编码。
+- **侧边栏与撕裂**：侧边栏以浮层覆盖在 Canvas 上，折叠不会改变 Canvas 分辨率或触发重渲染；
+  CPU 瓦片先写入后台缓冲并整帧提交，交互时使用低分辨率整帧预览 + 旧帧 CSS 变换，避免部分
+  瓦片更新造成撕裂。
 - **图片**：PNG/JPEG/WebP 由浏览器 Canvas 编码；导出时按瓦片重新渲染最终分辨率，不会放大
   交互预览。GPU 导出失败时自动回退 WASM CPU 完成导出。
 - **视频**：
@@ -169,6 +199,11 @@ node web/tests/palette_test.mjs
 2. 切换 `classic`/`smooth`/自定义色标与预设；
 3. 精度选 `double-single`，分别选择 WebGPU、WebGL2、自动与 WASM CPU，确认状态栏显示实际后端，
    并检查深层预设（如 `1e6`、`1e9`）与精度警告；
+4. 缩放到约 `1e15` 以上（如 Misiurewicz 预设），确认自动切换 `high-precision (MPFR/HP)` 且
+   画面无块状；状态栏显示 HP Worker 池并行渲染，可用 `?hpWorkers=4` 对比单/多 Worker 速度；
+   检查侧边栏折叠不改变 Canvas 尺寸、不触发重渲染；
+5. 深层子分形检查：如 zoom `2.95455315769e28`、中心 `-0.1010963638456203519695216404525553259513969035448492, 0.9562865108091391905156731636799029591112557464958198` 附近，
+   中心在子分形外时子分形内部应为内部色而非中心色，中心移到子分形内时画面不应全黑；
 4. 设置较小导出分辨率保存 PNG/JPEG/WebP，确认下载文件尺寸正确且 GPU 与 CPU 结果一致/接近；
 5. 设置较短时长（如 0.5 秒、8 FPS）保存 WebM，确认可播放（可用 `ffprobe`/`ffmpeg` 验证），
    并测试取消导出；
@@ -188,3 +223,6 @@ node web/tests/palette_test.mjs
 - `web/vendor/webm-muxer.mjs`：vendored [webm-muxer](https://github.com/Vanilagy/webm-muxer)
   v5.1.4，MIT License（见 `web/vendor/webm-muxer.LICENSE`），用于把 WebCodecs 输出的 VP9/VP8
   数据封装为 WebM。
+- 可选的深层缩放 MPFR/HP WASM 模块静态链接 GMP 6.3.0（LGPLv3+/GPLv2+）与 MPFR 4.2.2
+  （LGPLv3+）；构建脚本 `tools/build_wasm_hp_deps.sh` 从源码构建。静态分发 WASM 时需遵守
+  对应 LGPL 的源码/重新链接要求；不需要时可设置 `MANDELBROT_WEB_HP=0` 跳过构建（页面自动回退）。

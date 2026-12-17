@@ -19,7 +19,7 @@
 - 🧵 多线程渲染 – 线程池配合按行的原子任务窃取，动态均衡各行的负载。
 - 🎨 彩色可视化 – 内置 `blackbody|grayscale|classic` 调色板与自定义渐变调色板（`#RRGGBB` 均匀色标或 `#RRGGBB@position` 显式位置），支持默认关闭的平滑迭代着色（分段线性查表近似，无逐像素 log 套 log）与独立内部色；CLI、预览、统一配置与 C ABI/Python 同步。
 - 🖥️ 可选实时预览窗口 – `-DMANDELBROT_EXPLORER_WITH_GUI=ON` 构建 `MandelbrotExplorer`（GLFW + Dear ImGui/OpenGL3）：CPU 渐进细化、动画播放/暂停/跳转、GPU 实时平移/缩放、侧边栏配色/参数即时调整与单帧/视频导出；默认关闭，不影响核心/C ABI/wheel（使用见 [docs/gui.md](docs/gui.md)，架构见 [docs/preview.md](docs/preview.md)）。
-- 🌐 浏览器内 WASM 静态页面 – `web/` 纯静态站点用 Emscripten 运行裁剪后的核心，支持交互平移/缩放、配色/自定义色标/平滑着色、预设、动画播放，并可把 PNG/JPEG/WebP 图片或 WebM 视频保存到本地；可选 WebGPU/WebGL2 double-single（约 48 位坐标精度）GPU 渲染，失败自动回退 WASM CPU；无需后端，支持 GitHub Pages（见 [docs/web.md](docs/web.md)）。
+- 🌐 浏览器内 WASM 静态页面 – `web/` 纯静态站点用 Emscripten 运行裁剪后的核心，支持交互平移/缩放、配色/自定义色标/平滑着色、预设、动画播放，并可把 PNG/JPEG/WebP 图片或 WebM 视频保存到本地；可选 WebGPU/WebGL2 double-single（约 48 位坐标精度）GPU 渲染，深层缩放自动切换 MPFR/HP 高精度 WASM，失败自动回退 WASM CPU；无需后端，支持 GitHub Pages（见 [docs/web.md](docs/web.md)）。
 - 🎥 视频导出 – 生成 MP4 视频，支持平滑缩放动画。
 
 ## 下载与安装
@@ -245,6 +245,8 @@ Web Worker 持有单线程实例并按瓦片渲染；支持拖动平移、滚轮
 用 WebCodecs + vendored `webm-muxer` 逐帧编码 VP9/VP8，不支持时回退 `MediaRecorder`。
 精度可选 `float64`/`float32`（WASM CPU）或 `double-single`（WebGPU 计算着色器 / WebGL2
 片元着色器模拟约 48 位坐标精度），可显式选择后端；GPU 不可用或失败时自动回退 WASM CPU。
+深层缩放（坐标间距低于阈值）会自动切换到 MPFR/HP WASM Worker 池（参考轨道 + BLA/SA
+标量扰动，按 64px 瓦片按 CPU 核心数并行），模块缺失或失败时回退直接渲染并提示。
 
 ![Web 静态页面](docs/images/web-static.png)
 
@@ -257,9 +259,10 @@ python3 -m http.server 8000 --directory web/dist
 ```
 
 输出在 `web/dist/`，可直接部署到 GitHub Pages/Cloudflare Pages；`.github/workflows/web.yml`
-会在 `main` 分支构建、测试并发布 Pages。WASM 版不含 MPFR/HP 或 OpenCV 视频编码，也没有原生
-CUDA/Vulkan 后端；GPU 仅提供 WebGPU/WebGL2 double-single（约 48 位），更深缩放仍受精度限制，
-完整构建、浏览器支持与限制见 [docs/web.md](docs/web.md)。
+会在 `main` 分支构建、测试并发布 Pages。`build_web.sh` 会下载并交叉编译 GMP/MPFR 以构建
+`mandelbrot_hp.wasm`（`MANDELBROT_WEB_HP=0` 可跳过；Windows `build_web.ps1` 只构建核心，
+页面自动回退直接渲染）。WASM 版不含原生 CUDA/Vulkan 或 OpenCV 视频编码；完整构建、浏览器
+支持与限制见 [docs/web.md](docs/web.md)。
 
 ## 从源码安装
 

@@ -7,6 +7,19 @@ namespace {
 
 constexpr double glitch_g = 1e-8;
 
+#if defined(MANDELBROT_EXPLORER_WASM_NO_FMA)
+// Emscripten's std::fma is a slow software implementation; WASM has no
+// hardware fma. Use a plain multiply-add in the WASM build (the browser path
+// is not required to be bit-identical to the native scalar reference).
+inline double perturbation_fma(double a, double b, double c) {
+    return (a * b) + c;
+}
+#else
+inline double perturbation_fma(double a, double b, double c) {
+    return std::fma(a, b, c);
+}
+#endif
+
 void write_pixel(const PerturbationRowContext& context, int col, int iteration,
                  double escape_r2 = 0.0) {
     if (context.iterations != nullptr) {
@@ -54,13 +67,13 @@ auto render_with_secondary_reference(const mandelbrot::SecondaryReferenceOrbit& 
         }
         const double two_zr = 2.0 * reference.real[static_cast<std::size_t>(iter)];
         const double two_zi = 2.0 * reference.imag[static_cast<std::size_t>(iter)];
-        double next_r = std::fma(two_zr, dzr, dc_real);
-        next_r = std::fma(-two_zi, dzi, next_r);
-        next_r = std::fma(dzr, dzr, next_r);
-        next_r = std::fma(-dzi, dzi, next_r);
-        double next_i = std::fma(two_zr, dzi, dc_imag);
-        next_i = std::fma(two_zi, dzr, next_i);
-        next_i = std::fma(2.0 * dzr, dzi, next_i);
+        double next_r = perturbation_fma(two_zr, dzr, dc_real);
+        next_r = perturbation_fma(-two_zi, dzi, next_r);
+        next_r = perturbation_fma(dzr, dzr, next_r);
+        next_r = perturbation_fma(-dzi, dzi, next_r);
+        double next_i = perturbation_fma(two_zr, dzi, dc_imag);
+        next_i = perturbation_fma(two_zi, dzr, next_i);
+        next_i = perturbation_fma(2.0 * dzr, dzi, next_i);
         dzr = next_r;
         dzi = next_i;
         ++iter;
@@ -158,13 +171,13 @@ void render_row_perturbation_scalar(const PerturbationRowContext& context) {
 
             const double two_zr = 2.0 * context.reference_real[iter];
             const double two_zi = 2.0 * context.reference_imag[iter];
-            double next_dzr = std::fma(two_zr, dzr, delta_real);
-            next_dzr = std::fma(-two_zi, dzi, next_dzr);
-            next_dzr = std::fma(dzr, dzr, next_dzr);
-            next_dzr = std::fma(-dzi, dzi, next_dzr);
-            double next_dzi = std::fma(two_zr, dzi, delta_imag);
-            next_dzi = std::fma(two_zi, dzr, next_dzi);
-            next_dzi = std::fma(2.0 * dzr, dzi, next_dzi);
+            double next_dzr = perturbation_fma(two_zr, dzr, delta_real);
+            next_dzr = perturbation_fma(-two_zi, dzi, next_dzr);
+            next_dzr = perturbation_fma(dzr, dzr, next_dzr);
+            next_dzr = perturbation_fma(-dzi, dzi, next_dzr);
+            double next_dzi = perturbation_fma(two_zr, dzi, delta_imag);
+            next_dzi = perturbation_fma(two_zi, dzr, next_dzi);
+            next_dzi = perturbation_fma(2.0 * dzr, dzi, next_dzi);
             dzr = next_dzr;
             dzi = next_dzi;
             ++iter;
@@ -296,13 +309,13 @@ void render_row_perturbation_bla(const PerturbationRowContext& context) {
                         }
                         const double two_zr = 2.0 * context.reference_real[iter];
                         const double two_zi = 2.0 * context.reference_imag[iter];
-                        double next_r = std::fma(two_zr, dzr, c_real);
-                        next_r = std::fma(-two_zi, dzi, next_r);
-                        next_r = std::fma(dzr, dzr, next_r);
-                        next_r = std::fma(-dzi, dzi, next_r);
-                        double next_i = std::fma(two_zr, dzi, c_imag);
-                        next_i = std::fma(two_zi, dzr, next_i);
-                        next_i = std::fma(2.0 * dzr, dzi, next_i);
+                        double next_r = perturbation_fma(two_zr, dzr, c_real);
+                        next_r = perturbation_fma(-two_zi, dzi, next_r);
+                        next_r = perturbation_fma(dzr, dzr, next_r);
+                        next_r = perturbation_fma(-dzi, dzi, next_r);
+                        double next_i = perturbation_fma(two_zr, dzi, c_imag);
+                        next_i = perturbation_fma(two_zi, dzr, next_i);
+                        next_i = perturbation_fma(2.0 * dzr, dzi, next_i);
                         dzr = next_r;
                         dzi = next_i;
                         ++iter;
@@ -317,13 +330,13 @@ void render_row_perturbation_bla(const PerturbationRowContext& context) {
 
             const double two_zr = 2.0 * context.reference_real[iter];
             const double two_zi = 2.0 * context.reference_imag[iter];
-            double next_r = std::fma(two_zr, dzr, c_real);
-            next_r = std::fma(-two_zi, dzi, next_r);
-            next_r = std::fma(dzr, dzr, next_r);
-            next_r = std::fma(-dzi, dzi, next_r);
-            double next_i = std::fma(two_zr, dzi, c_imag);
-            next_i = std::fma(two_zi, dzr, next_i);
-            next_i = std::fma(2.0 * dzr, dzi, next_i);
+            double next_r = perturbation_fma(two_zr, dzr, c_real);
+            next_r = perturbation_fma(-two_zi, dzi, next_r);
+            next_r = perturbation_fma(dzr, dzr, next_r);
+            next_r = perturbation_fma(-dzi, dzi, next_r);
+            double next_i = perturbation_fma(two_zr, dzi, c_imag);
+            next_i = perturbation_fma(two_zi, dzr, next_i);
+            next_i = perturbation_fma(2.0 * dzr, dzi, next_i);
             dzr = next_r;
             dzi = next_i;
             ++iter;

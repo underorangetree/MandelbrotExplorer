@@ -8,6 +8,7 @@ on:
       - "web/**"
       - "src/**"
       - "tools/build_web.sh"
+      - "tools/build_wasm_hp_deps.sh"
       - ".github/workflows/web.yml"
   pull_request:
     paths:
@@ -15,6 +16,7 @@ on:
       - "web/**"
       - "src/**"
       - "tools/build_web.sh"
+      - "tools/build_wasm_hp_deps.sh"
       - ".github/workflows/web.yml"
   workflow_dispatch:
 

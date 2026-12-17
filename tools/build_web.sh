@@ -40,5 +40,34 @@ mkdir -p "$out_dir/wasm"
 cp "$repo/web/index.html" "$repo/web/styles.css" "$out_dir/"
 cp -R "$repo/web/src" "$repo/web/vendor" "$out_dir/"
 cp "$build_dir/mandelbrot_core.js" "$build_dir/mandelbrot_core.wasm" "$out_dir/wasm/"
+
+if [ "${MANDELBROT_WEB_HP:-1}" != "0" ]; then
+    deps_dir="$repo/build/wasm-deps"
+    prefix="$deps_dir/prefix-wasm"
+    bash "$repo/tools/build_wasm_hp_deps.sh" "$deps_dir"
+    echo "Building high-precision (MPFR/HP) WASM module..."
+    em++ -std=c++20 -O3 -fexceptions -ffp-contract=off \
+        -DMANDELBROT_EXPLORER_SINGLE_THREAD=1 \
+        -DMANDELBROT_EXPLORER_WASM_NO_FMA=1 \
+        -I "$repo/src" -I "$prefix/include" \
+        "$repo/wasm/hp_render.cpp" \
+        "$repo/src/ColorPalette.cpp" \
+        "$repo/src/Mandelbrot.cpp" \
+        "$repo/src/MandelbrotKernel.cpp" \
+        "$repo/src/MandelbrotKernel_scalar.cpp" \
+        "$repo/src/MandelbrotPerturbation.cpp" \
+        "$repo/src/BlaTable.cpp" \
+        "$repo/src/SeriesApproximation.cpp" \
+        "$prefix/lib/libmpfr.a" \
+        "$prefix/lib/libgmp.a" \
+        -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createMandelbrotHp \
+        -sENVIRONMENT=web,worker,node \
+        -sALLOW_MEMORY_GROWTH=1 -sFILESYSTEM=0 -sSTACK_SIZE=1048576 \
+        -sINITIAL_MEMORY=8388608 \
+        -sEXPORTED_FUNCTIONS=_malloc,_free,_mbh_render,_mbh_render_region,_mbh_color_reset,_mbh_color_set_palette,_mbh_color_set_cycle,_mbh_color_set_smooth,_mbh_color_set_interior,_mbh_color_add_stop,_mbh_color_commit,_mbh_last_ms,_mbh_last_bits,_mbh_last_error \
+        -sEXPORTED_RUNTIME_METHODS=ccall,cwrap \
+        -o "$out_dir/wasm/mandelbrot_hp.js"
+fi
+
 echo "Built static web site: $out_dir"
 echo "Serve locally with: python3 -m http.server 8000 --directory \"$out_dir\""

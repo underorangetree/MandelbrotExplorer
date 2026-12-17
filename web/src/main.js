@@ -13,21 +13,45 @@ const DEFAULT_CENTER = {
   x: -0.7436438870371587,
   y: 0.13182590420531197,
 };
-const DEFAULT_VIEW = { zoom: 0.8, cx: DEFAULT_CENTER.x, cy: DEFAULT_CENTER.y };
+const DEFAULT_CENTER_TEXT = {
+  x: '-0.743643887037158704752191506114774',
+  y: '0.131825904205311970493132056385139',
+};
+const DEFAULT_VIEW = {
+  zoom: 0.8,
+  cx: DEFAULT_CENTER.x,
+  cy: DEFAULT_CENTER.y,
+  cxText: DEFAULT_CENTER_TEXT.x,
+  cyText: DEFAULT_CENTER_TEXT.y,
+};
 const DEFAULT_STOPS = [
   { color: '#000000', position: 0.0 },
   { color: '#ffffff', position: 1.0 },
 ];
 const TILE_SIZE = 256;
+const HP_TILE_SIZE = 64;
+const HP_PREVIEW_TILE_SIZE = 64;
 const MAX_EXPORT_DIMENSION = 4096;
 const MAX_EXPORT_PIXELS = 16 * 1024 * 1024;
 const MAX_VIDEO_FRAMES = 1800;
 
 const PRESETS = {
-  default: { zoom: 0.8, cx: DEFAULT_CENTER.x, cy: DEFAULT_CENTER.y },
-  deep: { zoom: 1e6, cx: DEFAULT_CENTER.x, cy: DEFAULT_CENTER.y },
-  misiurewicz: { zoom: 1e9, cx: -0.10109636384562, cy: 0.95628651080914 },
-  elephant: { zoom: 200, cx: 0.281717, cy: 0.577135 },
+  default: { ...DEFAULT_VIEW },
+  deep: { ...DEFAULT_VIEW, zoom: 1e6 },
+  misiurewicz: {
+    zoom: 1e9,
+    cx: -0.10109636384562,
+    cy: 0.95628651080914,
+    cxText: '-0.10109636384562',
+    cyText: '0.95628651080914',
+  },
+  elephant: {
+    zoom: 200,
+    cx: 0.281717,
+    cy: 0.577135,
+    cxText: '0.281717',
+    cyText: '0.577135',
+  },
 };
 
 const state = {
@@ -61,6 +85,12 @@ const state = {
 const canvas = $('canvas');
 const viewport = $('viewport');
 const ctx2d = canvas.getContext('2d', { alpha: false });
+const PREVIEW_SCALE = 0.25;
+const previewCanvas = document.createElement('canvas');
+const previewCtx = previewCanvas.getContext('2d', { alpha: false });
+let previewBackBuffer = null;
+let fullBackBuffer = null;
+let presentedView = null;
 let pool = null;
 let poolPromise = null;
 let renderGeneration = 0;
@@ -74,6 +104,10 @@ let playbackFrame = 0;
 const gpuRenderers = new Map();
 const failedGpuBackends = new Map();
 let gpuSupport = null;
+let hpPool = null;
+let hpPoolPromise = null;
+let hpFailed = false;
+let hpFailureReason = '';
 
 function hexToRgb(hex) {
   const match = /^#?([0-9a-f]{6})$/i.exec(String(hex).trim());
@@ -89,6 +123,118 @@ function rgbToHex(rgb) {
 function formatNumber(value) {
   if (!Number.isFinite(value)) return '0';
   return Number(value.toPrecision(12)).toString();
+}
+
+function formatCenterDouble(value) {
+  return Number.isFinite(value) ? String(value) : '0';
+}
+
+function decimalParts(text) {
+  const trimmed = String(text ?? '').trim();
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(trimmed);
+  if (!match) return null;
+  const intPart = match[2] || '';
+  const fracPart = match[3] || '';
+  if (!intPart && !fracPart) return null;
+  const exp = match[4] ? Number(match[4]) : 0;
+  if (!Number.isFinite(exp)) return null;
+  return {
+    negative: match[1] === '-',
+    digits: (intPart + fracPart).replace(/^0+(?=\d)/, '') || '0',
+    fracLength: fracPart.length,
+    exp,
+  };
+}
+
+function decimalFractionDigits(text) {
+  const parts = decimalParts(text);
+  if (!parts) return 0;
+  return Math.max(0, parts.fracLength - parts.exp);
+}
+
+function parseDecimalScaled(text, scale) {
+  const parts = decimalParts(text);
+  if (!parts) return null;
+  const shift = parts.exp - parts.fracLength + scale;
+  const magnitude = BigInt(parts.digits);
+  let scaled;
+  if (shift >= 0) {
+    scaled = magnitude * (10n ** BigInt(shift));
+  } else {
+    scaled = magnitude / (10n ** BigInt(-shift));
+  }
+  return parts.negative ? -scaled : scaled;
+}
+
+function formatScaledDecimal(value, scale) {
+  const negative = value < 0n;
+  let digits = (negative ? -value : value).toString();
+  if (digits.length <= scale) {
+    digits = '0'.repeat(scale - digits.length + 1) + digits;
+  }
+  const intPart = digits.slice(0, digits.length - scale) || '0';
+  const fracPart = digits.slice(digits.length - scale).replace(/0+$/, '');
+  return (negative ? '-' : '') + intPart + (fracPart ? `.${fracPart}` : '');
+}
+
+function decimalScaleFor(zoom, ...texts) {
+  const zoomDigits = Math.ceil(Math.log10(Math.max(1, zoom))) + 24;
+  let scale = Math.max(24, Number.isFinite(zoomDigits) ? zoomDigits : 24);
+  for (const text of texts) {
+    scale = Math.max(scale, decimalFractionDigits(text));
+  }
+  return Math.min(scale, 2000);
+}
+
+function doubleToScaled(value, scale) {
+  if (!Number.isFinite(value) || value === 0) return 0n;
+  return parseDecimalScaled(value.toExponential(20), scale);
+}
+
+// Adds a double offset to a decimal center string without losing precision at
+// deep zooms, where a single pixel step is far below one double ULP.
+function shiftCenterText(text, offset, zoom, otherText = '') {
+  if (!Number.isFinite(offset) || offset === 0) return text;
+  const scale = decimalScaleFor(zoom, text, otherText);
+  const base = parseDecimalScaled(text, scale);
+  const delta = doubleToScaled(offset, scale);
+  if (base === null || delta === null) {
+    return formatCenterDouble(Number(text) + offset);
+  }
+  return formatScaledDecimal(base + delta, scale);
+}
+
+function shiftViewCenter(offsetX, offsetY) {
+  const zoom = state.view.zoom;
+  const cxText = state.view.cxText ?? formatCenterDouble(state.view.cx);
+  const cyText = state.view.cyText ?? formatCenterDouble(state.view.cy);
+  state.view.cxText = shiftCenterText(cxText, offsetX, zoom, cyText);
+  state.view.cyText = shiftCenterText(cyText, offsetY, zoom, cxText);
+  // Keep numeric fields as a coarse fallback for direct rendering; the
+  // decimal texts are authoritative for HP and display-transform math.
+  state.view.cx += offsetX;
+  state.view.cy += offsetY;
+}
+
+// Returns a - b in the c-plane as doubles (used for the CSS display
+// transform; the subtraction itself is done on the decimal center strings).
+function centerDifference(a, b, zoom) {
+  const ax = a.cxText ?? formatCenterDouble(a.cx);
+  const ay = a.cyText ?? formatCenterDouble(a.cy);
+  const bx = b.cxText ?? formatCenterDouble(b.cx);
+  const by = b.cyText ?? formatCenterDouble(b.cy);
+  const scale = decimalScaleFor(zoom, ax, ay, bx, by);
+  const axs = parseDecimalScaled(ax, scale);
+  const bxs = parseDecimalScaled(bx, scale);
+  const ays = parseDecimalScaled(ay, scale);
+  const bys = parseDecimalScaled(by, scale);
+  if (axs === null || bxs === null || ays === null || bys === null) {
+    return [a.cx - b.cx, a.cy - b.cy];
+  }
+  return [
+    Number(formatScaledDecimal(axs - bxs, scale)),
+    Number(formatScaledDecimal(ays - bys, scale)),
+  ];
 }
 
 function setStatus(message, kind = '') {
@@ -166,6 +312,14 @@ function estimateMinStepUlps(width, height, zoom, cx, cy, precision) {
   return ulp > 0 ? delta / ulp : 0;
 }
 
+function shouldUseHp(view = state.view, width = canvas.width, height = canvas.height) {
+  if (hpFailed) return false;
+  const precision = state.render.precision;
+  if (precision !== 'float64' && precision !== 'double-single') return false;
+  const ulps = estimateMinStepUlps(width, height, view.zoom, view.cx, view.cy, precision);
+  return ulps > 0 && ulps < 4;
+}
+
 function updatePrecisionWarning() {
   const warning = $('precision-warning');
   const precision = state.render.precision;
@@ -175,11 +329,15 @@ function updatePrecisionWarning() {
   if (ulps > 0 && ulps < threshold) {
     warning.hidden = false;
     const ulpText = ulps < 0.01 ? ulps.toExponential(1) : ulps.toFixed(2);
-    warning.textContent = precision === 'float32'
-      ? `当前 float32 坐标间距仅约 ${ulpText} ULP，可能出现块状/量化；请切换到 float64。`
-      : precision === 'double-single'
-        ? `当前 double-single（约 48 位）坐标间距仅约 ${ulpText} ULP，深层结果可能失真；可切换到 float64 (WASM CPU) 或使用桌面 HP 构建。`
-        : `当前 double 坐标间距仅约 ${ulpText} ULP，深层结果可能失真；浏览器 WASM 不含 MPFR 高精度路径。`;
+    if (precision === 'float32') {
+      warning.textContent = `当前 float32 坐标间距仅约 ${ulpText} ULP，可能出现块状/量化；请切换到 float64。`;
+    } else if (!hpFailed) {
+      warning.textContent = `当前 ${precision} 坐标间距仅约 ${ulpText} ULP，直接渲染会失真；将使用 MPFR/HP 高精度路径。`;
+    } else if (precision === 'double-single') {
+      warning.textContent = `当前 double-single（约 48 位）坐标间距仅约 ${ulpText} ULP，深层结果可能失真；MPFR/HP 不可用${hpFailureReason ? `（${hpFailureReason}）` : ''}。`;
+    } else {
+      warning.textContent = `当前 double 坐标间距仅约 ${ulpText} ULP，直接渲染会失真；MPFR/HP 模块不可用${hpFailureReason ? `（${hpFailureReason}）` : ''}。`;
+    }
   } else {
     warning.hidden = true;
   }
@@ -214,6 +372,8 @@ function makeRenderConfig(width, height, viewOverride = null) {
     zoom: view.zoom,
     cx: view.cx,
     cy: view.cy,
+    cxText: view.cxText ?? formatCenterDouble(view.cx),
+    cyText: view.cyText ?? formatCenterDouble(view.cy),
     color,
     colorKey,
   };
@@ -291,7 +451,110 @@ async function getGpuRenderer(backend) {
   return gpuRenderers.get(backend);
 }
 
-function chooseRenderPath() {
+function defaultHpWorkerCount() {
+  const override = new URLSearchParams(location.search).get('hpWorkers');
+  if (override) {
+    const parsed = Math.trunc(Number(override));
+    if (parsed >= 1 && parsed <= 32) return parsed;
+  }
+  const hardware = typeof navigator !== 'undefined' && navigator.hardwareConcurrency
+    ? navigator.hardwareConcurrency
+    : 2;
+  // Leave one hardware thread for the UI/main thread and cap the pool so
+  // each worker's WASM heap stays reasonable on high-core-count machines.
+  return Math.max(1, Math.min(24, (hardware || 2) - 1 || 1));
+}
+
+function markHpFailed(error) {
+  let message = error && error.message ? error.message : String(error);
+  if (message === 'cancelled' && hpPool && hpPool.lastWorkerError) {
+    message = hpPool.lastWorkerError;
+  }
+  if (!hpFailed) {
+    hpFailed = true;
+    hpFailureReason = message;
+  }
+  if (hpPool) {
+    try { hpPool.terminate(); } catch { /* ignore */ }
+    hpPool = null;
+    hpPoolPromise = null;
+  }
+  updatePrecisionWarning();
+  updateGpuSupportHint();
+}
+
+async function getHpPool() {
+  if (hpFailed) {
+    throw new Error(hpFailureReason || 'high-precision renderer unavailable');
+  }
+  if (!hpPool) {
+    const instance = new RenderPool(defaultHpWorkerCount(), {
+      workerUrl: new URL('./hp-worker.js', import.meta.url),
+    });
+    hpPool = instance;
+    hpPoolPromise = instance.init().catch((error) => {
+      if (hpPool === instance) {
+        hpPool = null;
+        hpPoolPromise = null;
+      }
+      throw error;
+    });
+  }
+  await hpPoolPromise;
+  if (hpFailed) {
+    throw new Error(hpFailureReason || 'high-precision renderer unavailable');
+  }
+  return hpPool;
+}
+
+async function renderHpFrameTiles(width, height, config, options = {}) {
+  const {
+    preview = false,
+    jobGeneration = 0,
+    shouldCancel = () => false,
+    onProgress = null,
+  } = options;
+  if (shouldCancel()) return null;
+  const activePool = await getHpPool();
+  if (shouldCancel()) return null;
+  const tileSize = activePool.workerCount > 1
+    ? (preview ? HP_PREVIEW_TILE_SIZE : HP_TILE_SIZE)
+    : Math.max(width, height);
+  const tiles = buildTiles(width, height, tileSize);
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  let completed = 0;
+  let bits = 0;
+  const jobConfig = {
+    width,
+    height,
+    zoom: config.zoom,
+    cx: config.cx,
+    cy: config.cy,
+    cxText: config.cxText ?? formatCenterDouble(config.cx),
+    cyText: config.cyText ?? formatCenterDouble(config.cy),
+    maxIterations: config.maxIterations,
+    multi: 1,
+    color: config.color,
+    colorKey: config.colorKey,
+  };
+  await Promise.all(tiles.map(async (tile) => {
+    if (shouldCancel()) return;
+    const result = await activePool.renderTile(tile, jobConfig, undefined, jobGeneration);
+    if (!result || shouldCancel()) return;
+    const source = new Uint8ClampedArray(result.pixels);
+    copyTileRgba(pixels, width, tile, source, tile.width, tile.height);
+    if (result.bits) bits = result.bits;
+    completed += 1;
+    if (onProgress) onProgress(completed / tiles.length);
+  }));
+  if (shouldCancel()) return null;
+  return { pixels, bits, completed, total: tiles.length };
+}
+
+function chooseRenderPath(view = state.view, width = canvas.width, height = canvas.height) {
+  if (shouldUseHp(view, width, height)) {
+    return { kind: 'hp', precision: 'float64', label: 'high-precision (MPFR/HP)' };
+  }
   const precision = state.render.precision;
   if (precision !== 'double-single') {
     return { kind: 'cpu', precision, label: `${precision} (WASM CPU)` };
@@ -338,13 +601,19 @@ function updateGpuSupportHint() {
   const element = $('gpu-support');
   if (!element) return;
   if (state.render.precision !== 'double-single') {
-    element.textContent = gpuSupport
-      ? `GPU double-single：WebGPU ${gpuSupport.webgpu ? '可用' : '不可用'} · WebGL2 ${gpuSupport.webgl ? '可用' : '不可用'}；当前精度使用 WASM CPU。`
-      : '正在检测 WebGPU / WebGL2 支持…';
+    if (shouldUseHp()) {
+      element.textContent = '当前深度 float64 精度不足，将使用 MPFR/HP 高精度渲染。';
+    } else {
+      element.textContent = gpuSupport
+        ? `GPU double-single：WebGPU ${gpuSupport.webgpu ? '可用' : '不可用'} · WebGL2 ${gpuSupport.webgl ? '可用' : '不可用'}；当前精度使用 WASM CPU。`
+        : '正在检测 WebGPU / WebGL2 支持…';
+    }
     return;
   }
   const path = chooseRenderPath();
-  if (path.kind === 'gpu') {
+  if (path.kind === 'hp') {
+    element.textContent = '当前深度 double-single 精度不足，将使用 MPFR/HP 高精度渲染。';
+  } else if (path.kind === 'gpu') {
     element.textContent = `double-single 将使用 ${gpuBackendLabel(path.gpuBackend)}（约 48 位坐标精度，失败时回退 WASM CPU）。`;
   } else {
     element.textContent = `double-single 不可用，回退 WASM CPU float64${path.fallbackReason ? `：${path.fallbackReason}` : ''}`;
@@ -357,6 +626,88 @@ function syncBackendControls() {
   select.disabled = !gpuPrecision;
   select.value = state.render.backend;
   updateGpuSupportHint();
+}
+
+function getBackBuffer(kind, width, height) {
+  let buffer = kind === 'preview' ? previewBackBuffer : fullBackBuffer;
+  if (!buffer || buffer.width !== width || buffer.height !== height) {
+    buffer = { width, height, pixels: new Uint8ClampedArray(width * height * 4) };
+    if (kind === 'preview') {
+      previewBackBuffer = buffer;
+    } else {
+      fullBackBuffer = buffer;
+    }
+  }
+  return buffer;
+}
+
+// Shows the last complete frame transformed to the current view while the
+// next frame is being rendered. This gives immediate pan/zoom feedback without
+// exposing partial tile updates.
+function updateCanvasTransform() {
+  if (!presentedView || presentedView.width !== canvas.width || presentedView.height !== canvas.height) {
+    canvas.style.transform = '';
+    return;
+  }
+  const size = Math.max(canvas.width, canvas.height);
+  const delta0 = 4 / size / presentedView.zoom;
+  const delta = 4 / size / state.view.zoom;
+  if (!(delta0 > 0) || !(delta > 0) || !Number.isFinite(delta0) || !Number.isFinite(delta)) {
+    canvas.style.transform = '';
+    return;
+  }
+  const scale = delta0 / delta;
+  const [dxWorld, dyWorld] = centerDifference(presentedView, state.view, state.view.zoom);
+  const tx = (canvas.width / 2) * (1 - scale) + dxWorld / delta;
+  const ty = (canvas.height / 2) * (1 - scale) + dyWorld / delta;
+  if (!Number.isFinite(scale) || scale <= 0 || !Number.isFinite(tx) || !Number.isFinite(ty)) {
+    canvas.style.transform = '';
+    return;
+  }
+  if (Math.abs(scale - 1) < 1e-9 && Math.abs(tx) < 1e-6 && Math.abs(ty) < 1e-6) {
+    canvas.style.transform = '';
+    return;
+  }
+  const cssWidth = canvas.clientWidth || canvas.width;
+  const cssHeight = canvas.clientHeight || canvas.height;
+  const cssX = tx * (cssWidth / canvas.width);
+  const cssY = ty * (cssHeight / canvas.height);
+  canvas.style.transformOrigin = '0 0';
+  canvas.style.transform = `translate(${cssX}px, ${cssY}px) scale(${scale})`;
+}
+
+function presentFullPixels(pixels, width, height, view) {
+  ctx2d.putImageData(new ImageData(pixels, width, height), 0, 0);
+  presentedView = {
+    zoom: view.zoom,
+    cx: view.cx,
+    cy: view.cy,
+    cxText: view.cxText ?? formatCenterDouble(view.cx),
+    cyText: view.cyText ?? formatCenterDouble(view.cy),
+    width: canvas.width,
+    height: canvas.height,
+  };
+  updateCanvasTransform();
+}
+
+function presentPreviewPixels(pixels, width, height, view) {
+  if (previewCanvas.width !== width || previewCanvas.height !== height) {
+    previewCanvas.width = width;
+    previewCanvas.height = height;
+  }
+  previewCtx.putImageData(new ImageData(pixels, width, height), 0, 0);
+  ctx2d.imageSmoothingEnabled = true;
+  ctx2d.drawImage(previewCanvas, 0, 0, canvas.width, canvas.height);
+  presentedView = {
+    zoom: view.zoom,
+    cx: view.cx,
+    cy: view.cy,
+    cxText: view.cxText ?? formatCenterDouble(view.cx),
+    cyText: view.cyText ?? formatCenterDouble(view.cy),
+    width: canvas.width,
+    height: canvas.height,
+  };
+  updateCanvasTransform();
 }
 
 async function renderInteractiveGpu(generation, width, height, config, path) {
@@ -376,14 +727,20 @@ async function renderInteractiveGpu(generation, width, height, config, path) {
     shouldSkip: () => generation !== renderGeneration || exporting,
   });
   if (!pixels || generation !== renderGeneration || exporting) return;
-  ctx2d.putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0);
+  presentFullPixels(new Uint8ClampedArray(pixels), width, height, config);
   setLoading(false);
   setProgress(1);
   setStatus(`渲染完成 · ${width}×${height} · ${path.label}`);
 }
 
-async function renderInteractiveCpu(generation, width, height, tiles, config, path) {
-  setStatus(`正在渲染 ${tiles.length} 个瓦片…`);
+async function renderInteractiveCpu(generation, width, height, config, path, preview) {
+  const renderWidth = preview ? Math.max(64, Math.round(width * PREVIEW_SCALE)) : width;
+  const renderHeight = preview ? Math.max(64, Math.round(height * PREVIEW_SCALE)) : height;
+  const tiles = orderedTiles(renderWidth, renderHeight, false);
+  const jobConfig = { ...config, width: renderWidth, height: renderHeight };
+  const backBuffer = getBackBuffer(preview ? 'preview' : 'full', renderWidth, renderHeight);
+  const pixels = backBuffer.pixels;
+  setStatus(preview ? '正在渲染低分辨率预览…' : `正在渲染 ${tiles.length} 个瓦片…`);
   let completed = 0;
   const activePool = await getPool();
   if (generation !== renderGeneration || exporting) return;
@@ -391,24 +748,75 @@ async function renderInteractiveCpu(generation, width, height, tiles, config, pa
     if (generation !== renderGeneration || exporting) return;
     let result = null;
     try {
-      result = await activePool.renderTile(tile, config, undefined, generation);
+      result = await activePool.renderTile(tile, jobConfig, undefined, generation);
     } catch (error) {
       if (generation !== renderGeneration || exporting) return;
       throw error;
     }
     if (!result || generation !== renderGeneration || exporting) return;
-    const image = new ImageData(new Uint8ClampedArray(result.pixels), result.width, result.height);
-    ctx2d.putImageData(image, tile.x, tile.y);
+    const source = new Uint8ClampedArray(result.pixels);
+    const rowBytes = tile.width * 4;
+    for (let row = 0; row < tile.height; row += 1) {
+      const destination = ((tile.y + row) * renderWidth + tile.x) * 4;
+      pixels.set(source.subarray(row * rowBytes, (row + 1) * rowBytes), destination);
+    }
     completed += 1;
     if (generation === renderGeneration && !exporting) {
       setProgress(completed / tiles.length);
-      setStatus(`正在渲染 ${completed}/${tiles.length} 个瓦片…`);
+      setStatus(preview
+        ? `正在渲染低分辨率预览 ${completed}/${tiles.length}…`
+        : `正在渲染 ${completed}/${tiles.length} 个瓦片…`);
     }
   }));
-  if (generation === renderGeneration && !exporting) {
+  if (generation !== renderGeneration || exporting) return;
+  if (preview) {
+    presentPreviewPixels(pixels, renderWidth, renderHeight, config);
+    setLoading(false);
+    setProgress(1);
+    setStatus(`预览已更新 · ${width}×${height} · ${path.label}`);
+  } else {
+    presentFullPixels(pixels, width, height, config);
     setLoading(false);
     setProgress(1);
     setStatus(`渲染完成 · ${width}×${height} · ${path.label}`);
+  }
+}
+
+async function renderInteractiveHp(generation, width, height, config, path, preview) {
+  const renderWidth = preview ? Math.max(64, Math.round(width * PREVIEW_SCALE)) : width;
+  const renderHeight = preview ? Math.max(64, Math.round(height * PREVIEW_SCALE)) : height;
+  const activePool = await getHpPool();
+  if (generation !== renderGeneration || exporting) return;
+  setStatus(preview
+    ? `正在使用 MPFR/HP 渲染预览（${activePool.workerCount} 个 Worker）…`
+    : `正在使用 MPFR/HP 高精度渲染（${activePool.workerCount} 个 Worker）…`);
+  const result = await renderHpFrameTiles(renderWidth, renderHeight, config, {
+    preview,
+    jobGeneration: generation,
+    shouldCancel: () => generation !== renderGeneration || exporting,
+    onProgress: (fraction) => {
+      if (generation === renderGeneration && !exporting) {
+        setProgress(fraction);
+        if (!preview) {
+          setStatus(`正在使用 MPFR/HP 高精度渲染 ${Math.round(fraction * 100)}%…`);
+        }
+      }
+    },
+  });
+  if (!result || generation !== renderGeneration || exporting) return;
+  const pixels = result.pixels;
+  if (preview) {
+    presentPreviewPixels(pixels, renderWidth, renderHeight, config);
+    setLoading(false);
+    setProgress(1);
+    setStatus(`预览已更新 · ${width}×${height} · ${path.label}`);
+  } else {
+    presentFullPixels(pixels, width, height, config);
+    setLoading(false);
+    setProgress(1);
+    setStatus(
+      `渲染完成 · ${width}×${height} · ${path.label}${result.bits ? ` · ${result.bits} bits` : ''}`,
+    );
   }
 }
 
@@ -416,16 +824,26 @@ async function scheduleRender({ coarseOnly = false } = {}) {
   if (exporting) return;
   const generation = ++renderGeneration;
   if (pool) pool.dropStale(generation);
+  if (hpPool) hpPool.dropStale(generation);
   const width = canvas.width;
   const height = canvas.height;
   if (width <= 0 || height <= 0) return;
-  const tiles = orderedTiles(width, height, coarseOnly);
   const baseConfig = makeRenderConfig(width, height);
   setLoading(true);
   try {
     for (;;) {
       if (generation !== renderGeneration || exporting) return;
       const path = chooseRenderPath();
+      if (path.kind === 'hp') {
+        try {
+          await renderInteractiveHp(generation, width, height, baseConfig, path, coarseOnly);
+          return;
+        } catch (error) {
+          if (generation !== renderGeneration || exporting) return;
+          markHpFailed(error);
+          continue;
+        }
+      }
       if (path.kind === 'gpu') {
         try {
           await renderInteractiveGpu(generation, width, height, baseConfig, path);
@@ -437,7 +855,7 @@ async function scheduleRender({ coarseOnly = false } = {}) {
         }
       }
       const config = { ...baseConfig, precision: path.precision };
-      await renderInteractiveCpu(generation, width, height, tiles, config, path);
+      await renderInteractiveCpu(generation, width, height, config, path, coarseOnly);
       return;
     }
   } catch (error) {
@@ -467,9 +885,10 @@ function requestFullRender(delay = 0) {
 
 function syncViewInputs() {
   $('zoom').value = formatNumber(state.view.zoom);
-  $('center-x').value = formatNumber(state.view.cx);
-  $('center-y').value = formatNumber(state.view.cy);
+  $('center-x').value = state.view.cxText ?? formatCenterDouble(state.view.cx);
+  $('center-y').value = state.view.cyText ?? formatCenterDouble(state.view.cy);
   updatePrecisionWarning();
+  updateCanvasTransform();
 }
 
 function animationFrameCount() {
@@ -533,6 +952,8 @@ function applyView(view, schedule = true) {
   state.view.zoom = view.zoom;
   state.view.cx = view.cx;
   state.view.cy = view.cy;
+  state.view.cxText = view.cxText ?? formatCenterDouble(view.cx);
+  state.view.cyText = view.cyText ?? formatCenterDouble(view.cy);
   syncViewInputs();
   if (schedule) requestFullRender(0);
 }
@@ -587,6 +1008,7 @@ function setExporting(active) {
     stopPlayback();
     clearTimeout(fullRenderTimer);
     renderGeneration += 1;
+    if (hpPool) hpPool.dropStale(renderGeneration);
     setLoading(false);
     if (pool) {
       try { pool.terminate(); } catch { /* ignore */ }
@@ -605,6 +1027,7 @@ function cancelExport() {
   if (exportAbort.pool) {
     try { exportAbort.pool.terminate(); } catch { /* ignore */ }
   }
+  if (hpPool) hpPool.cancelQueued();
   setStatus('正在取消导出…');
 }
 
@@ -686,6 +1109,25 @@ async function renderGpuFullFrame(renderer, width, height, view, config, onProgr
   return pixels;
 }
 
+async function renderHpFullFrame(width, height, view, config, onProgress, abort) {
+  if (abort.cancelled) throw new Error('cancelled');
+  const frameConfig = {
+    ...config,
+    zoom: view.zoom,
+    cx: view.cx,
+    cy: view.cy,
+  };
+  const result = await renderHpFrameTiles(width, height, frameConfig, {
+    preview: false,
+    jobGeneration: renderGeneration,
+    shouldCancel: () => abort.cancelled,
+    onProgress,
+  });
+  if (abort.cancelled) throw new Error('cancelled');
+  if (!result) throw new Error('cancelled');
+  return result.pixels;
+}
+
 function createExportSession(width, height, renderConfig, abort) {
   let path = chooseRenderPath();
   let gpuRenderer = null;
@@ -710,6 +1152,19 @@ function createExportSession(width, height, renderConfig, abort) {
   const renderFrame = async (view, onProgress) => {
     for (;;) {
       if (abort.cancelled) throw new Error('cancelled');
+      if (path.kind !== 'hp' && shouldUseHp(view, width, height)) {
+        path = { kind: 'hp', precision: 'float64', label: 'high-precision (MPFR/HP)' };
+      }
+      if (path.kind === 'hp') {
+        try {
+          return await renderHpFullFrame(width, height, view, renderConfig, onProgress, abort);
+        } catch (error) {
+          if (abort.cancelled) throw new Error('cancelled');
+          markHpFailed(error);
+          path = chooseRenderPath(view, width, height);
+          continue;
+        }
+      }
       if (path.kind === 'gpu') {
         try {
           if (!gpuRenderer) {
@@ -721,7 +1176,7 @@ function createExportSession(width, height, renderConfig, abort) {
         } catch (error) {
           if (abort.cancelled) throw new Error('cancelled');
           markGpuFailed(path.gpuBackend, error);
-          path = chooseRenderPath();
+          path = chooseRenderPath(view, width, height);
           gpuRenderer = null;
           continue;
         }
@@ -978,6 +1433,7 @@ function bindEvents() {
     const value = Number(event.target.value);
     if (Number.isFinite(value)) {
       state.view.cx = value;
+      state.view.cxText = event.target.value.trim();
       syncViewInputs();
       requestFullRender(0);
     } else {
@@ -988,6 +1444,7 @@ function bindEvents() {
     const value = Number(event.target.value);
     if (Number.isFinite(value)) {
       state.view.cy = value;
+      state.view.cyText = event.target.value.trim();
       syncViewInputs();
       requestFullRender(0);
     } else {
@@ -998,6 +1455,8 @@ function bindEvents() {
   $('fit-view').addEventListener('click', () => {
     state.view.cx = DEFAULT_CENTER.x;
     state.view.cy = DEFAULT_CENTER.y;
+    state.view.cxText = DEFAULT_CENTER_TEXT.x;
+    state.view.cyText = DEFAULT_CENTER_TEXT.y;
     syncViewInputs();
     requestFullRender(0);
   });
@@ -1081,15 +1540,14 @@ function bindEvents() {
   });
   viewport.addEventListener('pointermove', (event) => {
     if (!drag || event.pointerId !== drag.pointerId) return;
-    const rect = canvas.getBoundingClientRect();
+    const rect = viewport.getBoundingClientRect();
     const scaleX = canvas.width / Math.max(1, rect.width);
     const scaleY = canvas.height / Math.max(1, rect.height);
     const dx = (event.clientX - drag.lastX) * scaleX;
     const dy = (event.clientY - drag.lastY) * scaleY;
     if (dx !== 0 || dy !== 0) {
       const delta = 4 / Math.max(canvas.width, canvas.height) / state.view.zoom;
-      state.view.cx -= dx * delta;
-      state.view.cy -= dy * delta;
+      shiftViewCenter(-dx * delta, -dy * delta);
       drag.lastX = event.clientX;
       drag.lastY = event.clientY;
       drag.moved = true;
@@ -1109,18 +1567,17 @@ function bindEvents() {
   viewport.addEventListener('wheel', (event) => {
     event.preventDefault();
     stopPlayback();
-    const rect = canvas.getBoundingClientRect();
+    const rect = viewport.getBoundingClientRect();
     const px = ((event.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width;
     const py = ((event.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height;
     const delta = 4 / Math.max(canvas.width, canvas.height) / state.view.zoom;
-    const worldX = state.view.cx + (px - canvas.width / 2) * delta;
-    const worldY = state.view.cy + (py - canvas.height / 2) * delta;
     const factor = Math.pow(1.25, -event.deltaY / 100);
     const nextZoom = Math.max(1e-12, Math.min(1e300, state.view.zoom * factor));
     const nextDelta = 4 / Math.max(canvas.width, canvas.height) / nextZoom;
+    const offsetX = (px - canvas.width / 2) * (delta - nextDelta);
+    const offsetY = (py - canvas.height / 2) * (delta - nextDelta);
     state.view.zoom = nextZoom;
-    state.view.cx = worldX - (px - canvas.width / 2) * nextDelta;
-    state.view.cy = worldY - (py - canvas.height / 2) * nextDelta;
+    shiftViewCenter(offsetX, offsetY);
     syncViewInputs();
     scheduleCoarseRender();
     requestFullRender(180);
@@ -1150,6 +1607,8 @@ function resizeCanvas() {
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;
+    presentedView = null;
+    canvas.style.transform = '';
     ctx2d.fillStyle = '#000000';
     ctx2d.fillRect(0, 0, width, height);
     updatePrecisionWarning();

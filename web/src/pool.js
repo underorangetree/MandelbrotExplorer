@@ -1,21 +1,23 @@
 // Worker pool: each worker owns one single-threaded WASM instance and renders
 // one tile at a time. Main thread schedules tiles and ignores stale generations.
 export class RenderPool {
-  constructor(workerCount = 2) {
+  constructor(workerCount = 2, options = {}) {
     this.workerCount = Math.max(1, workerCount);
+    this.workerUrl = options.workerUrl || new URL('./worker.js', import.meta.url);
     this.workers = [];
     this.queue = [];
     this.jobs = new Map();
     this.nextId = 1;
     this.terminated = false;
     this.lastInitError = null;
+    this.lastWorkerError = null;
   }
 
   async init() {
     if (this.workers.length > 0) return;
     const readyPromises = [];
     for (let index = 0; index < this.workerCount; index += 1) {
-      const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+      const worker = new Worker(this.workerUrl, { type: 'module' });
       const slot = { worker, busy: false, job: null, index, readyResolve: null, readyReject: null };
       readyPromises.push(new Promise((resolve, reject) => {
         slot.readyResolve = resolve;
@@ -67,6 +69,7 @@ export class RenderPool {
 
   onWorkerError(slot, event) {
     const message = (event && event.message) || 'worker error';
+    this.lastWorkerError = message;
     if (slot.readyReject) {
       this.lastInitError = message;
       slot.readyReject(new Error(message));
@@ -134,6 +137,15 @@ export class RenderPool {
       if (job.generation < generation) {
         job.cancelled = true;
       }
+    }
+  }
+
+  cancelQueued() {
+    for (const job of this.queue) {
+      job.cancelled = true;
+    }
+    for (const slot of this.workers) {
+      this.pump(slot);
     }
   }
 

@@ -25,12 +25,17 @@ html, body {
 }
 
 #app {
-  display: flex;
+  position: relative;
   width: 100%;
   height: 100%;
+  overflow: hidden;
 }
 
 #sidebar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
   width: 370px;
   min-width: 300px;
   max-width: 70vw;
@@ -39,7 +44,7 @@ html, body {
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  z-index: 2;
+  z-index: 3;
   box-shadow: 8px 0 24px rgba(0, 0, 0, 0.35);
 }
 
@@ -260,9 +265,9 @@ button.icon-button { background: transparent; border: 0; font-size: 18px; paddin
 .footer a { color: var(--accent-2); text-decoration: none; }
 
 #viewport {
-  position: relative;
-  flex: 1;
-  min-width: 0;
+  position: absolute;
+  inset: 0;
+  width: 100%;
   height: 100%;
   background: #000;
   overflow: hidden;

@@ -18,8 +18,9 @@ directory.
 | `frame_time_chart.py` | Plot a `--frame-times` CSV as a frame-vs-render-time SVG | Python standard library only |
 | `compare_frame_times.py` | Merge pure-direct, BLA, and optional SA+BLA timing CSVs into one log-scale comparison chart | Python standard library only |
 | `maxiter_summary.py` | Summarize direct-vs-BLA time and speedup across several `maxiter` levels | Python standard library only |
-| `build_web.ps1` | Build the Emscripten WASM core and copy the static site to `web/dist/` | Requires an activated Emscripten SDK; Windows PowerShell |
-| `build_web.sh` | Same as above for Linux/macOS/WSL | Requires `emcc`/`emcmake` or `EMSDK` |
+| `build_web.ps1` | Build the Emscripten WASM core and copy the static site to `web/dist/` | Requires an activated Emscripten SDK; Windows PowerShell; core only (no HP module) |
+| `build_web.sh` | Same as above for Linux/macOS/WSL, plus the optional MPFR/HP WASM module | Requires `emcc`/`emcmake` or `EMSDK`; `MANDELBROT_WEB_HP=0` skips HP |
+| `build_wasm_hp_deps.sh` | Cross-compile GMP/MPFR static WASM libraries into `build/wasm-deps/prefix-wasm` | Called by `build_web.sh`; downloads source tarballs |
 
 ## Timing workflow
 
