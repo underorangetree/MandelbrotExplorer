@@ -240,13 +240,16 @@ cmake --build --preset linux-gcc-gui-release --target MandelbrotExplorer
 ### 浏览器内 WASM 静态页面（`web/`）
 
 `web/` 提供纯静态、无后端的浏览器交互页面：Emscripten 把裁剪后的核心编译为 WASM，每个
-Web Worker 持有单线程实例并按瓦片渲染；支持拖动平移、滚轮缩放、调色板/自定义色标/平滑着色/
-内部色、预设、动画播放，以及**把图片（PNG/JPEG/WebP）和视频（WebM）保存到本地**。视频优先
-用 WebCodecs + vendored `webm-muxer` 逐帧编码 VP9/VP8，不支持时回退 `MediaRecorder`。
-精度可选 `float64`/`float32`（WASM CPU）或 `double-single`（WebGPU 计算着色器 / WebGL2
-片元着色器模拟约 48 位坐标精度），可显式选择后端；GPU 不可用或失败时自动回退 WASM CPU。
-深层缩放（坐标间距低于阈值）会自动切换到 MPFR/HP WASM Worker 池（参考轨道 + BLA/SA
-标量扰动，按 64px 瓦片按 CPU 核心数并行），模块缺失或失败时回退直接渲染并提示。
+Web Worker 持有单线程实例并按瓦片渲染；支持拖动/单指平移、滚轮/双指捏合缩放、调色板/自定义
+色标/平滑着色/内部色、预设、动画播放，以及**把图片（PNG/JPEG/WebP）和视频（WebM）保存到
+本地**、复制图片到剪贴板、移动端 Web Share 文件分享和导出分辨率预设。视频优先用 WebCodecs
++ vendored `webm-muxer` 逐帧编码 VP9/VP8，不支持时回退 `MediaRecorder`。当前视角保持高精度
+十进制中心并同步到 URL hash（可分享/复制链接、支持前进后退）；页面带 manifest 与 Service
+Worker，支持安装到主屏幕和离线打开。精度可选 `float64`/`float32`（WASM CPU）或
+`double-single`（WebGPU 计算着色器 / WebGL2 片元着色器模拟约 48 位坐标精度），可显式选择
+后端；GPU 不可用或失败时自动回退 WASM CPU。深层缩放（坐标间距低于阈值）会自动切换到
+MPFR/HP WASM Worker 池（参考轨道 + BLA/SA 标量扰动，按 64px 瓦片按 CPU 核心数并行），
+模块缺失或失败时回退直接渲染并提示。
 
 ![Web 静态页面](docs/images/web-static.png)
 

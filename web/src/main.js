@@ -34,6 +34,12 @@ const HP_PREVIEW_TILE_SIZE = 64;
 const MAX_EXPORT_DIMENSION = 4096;
 const MAX_EXPORT_PIXELS = 16 * 1024 * 1024;
 const MAX_VIDEO_FRAMES = 1800;
+const EXPORT_PRESETS = {
+  '720p': { width: 1280, height: 720 },
+  '1080p': { width: 1920, height: 1080 },
+  '1440p': { width: 2560, height: 1440 },
+  '4k': { width: 3840, height: 2160 },
+};
 
 const PRESETS = {
   default: { ...DEFAULT_VIEW },
@@ -108,6 +114,12 @@ let hpPool = null;
 let hpPoolPromise = null;
 let hpFailed = false;
 let hpFailureReason = '';
+let pendingExport = null;
+let wakeLockSentinel = null;
+let urlSyncScheduled = false;
+let urlSyncSuppressed = false;
+let lastAppliedHash = '';
+let wheelHistoryTimer = null;
 
 function hexToRgb(hex) {
   const match = /^#?([0-9a-f]{6})$/i.exec(String(hex).trim());
@@ -256,6 +268,296 @@ function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function buildPermalinkHash() {
+  const params = new URLSearchParams();
+  params.set('cx', state.view.cxText ?? formatCenterDouble(state.view.cx));
+  params.set('cy', state.view.cyText ?? formatCenterDouble(state.view.cy));
+  params.set('zoom', String(state.view.zoom));
+  params.set('iter', String(state.render.maxIterations));
+  params.set('precision', state.render.precision);
+  params.set('backend', state.render.backend);
+  params.set('palette', state.render.palette);
+  params.set('smooth', state.render.smooth ? '1' : '0');
+  params.set('interior', state.render.interiorColor);
+  params.set('cycle', String(state.render.cycle));
+  if (state.render.palette === 'custom') {
+    params.set(
+      'stops',
+      state.render.stops.map((stop) => `${stop.color}@${stop.position}`).join(','),
+    );
+  }
+  return '#' + params.toString();
+}
+
+function updateViewUrlHash({ push = false } = {}) {
+  const hash = buildPermalinkHash();
+  if (location.hash === hash) {
+    lastAppliedHash = hash;
+    return;
+  }
+  try {
+    if (push && history.pushState) {
+      history.pushState(null, '', hash);
+    } else if (history.replaceState) {
+      history.replaceState(null, '', hash);
+    } else {
+      location.hash = hash;
+    }
+  } catch {
+    return;
+  }
+  lastAppliedHash = hash;
+}
+
+function scheduleUrlSync() {
+  if (urlSyncScheduled || urlSyncSuppressed) return;
+  urlSyncScheduled = true;
+  requestAnimationFrame(() => {
+    urlSyncScheduled = false;
+    if (!exporting && !urlSyncSuppressed) updateViewUrlHash();
+  });
+}
+
+function parseStopsFromUrl(text) {
+  if (!text) return null;
+  const items = text.split(',');
+  if (items.length < 2 || items.length > 16) return null;
+  const stops = [];
+  let previous = -Infinity;
+  for (const item of items) {
+    const separator = item.lastIndexOf('@');
+    if (separator <= 0) return null;
+    const color = item.slice(0, separator).trim().toLowerCase();
+    const position = Number(item.slice(separator + 1));
+    if (!/^#[0-9a-f]{6}$/i.test(color)) return null;
+    if (!Number.isFinite(position) || position < 0 || position > 1 || position <= previous) {
+      return null;
+    }
+    stops.push({ color, position });
+    previous = position;
+  }
+  return stops;
+}
+
+function applyStateFromHash(hash = location.hash) {
+  const raw = String(hash || '').replace(/^#/, '');
+  if (!raw) return false;
+  const params = new URLSearchParams(raw);
+  let changed = false;
+  const cx = params.get('cx');
+  const cy = params.get('cy');
+  if (cx !== null && cy !== null &&
+      Number.isFinite(Number(cx)) && Number.isFinite(Number(cy))) {
+    state.view.cx = Number(cx);
+    state.view.cy = Number(cy);
+    state.view.cxText = cx.trim();
+    state.view.cyText = cy.trim();
+    changed = true;
+  }
+  if (params.has('zoom')) {
+    const zoom = Number(params.get('zoom'));
+    if (Number.isFinite(zoom) && zoom > 0) {
+      state.view.zoom = Math.max(1e-12, Math.min(1e300, zoom));
+      changed = true;
+    }
+  }
+  if (params.has('iter')) {
+    const iterations = Number(params.get('iter'));
+    if (Number.isFinite(iterations)) {
+      state.render.maxIterations = Math.max(1, Math.min(100000, Math.trunc(iterations)));
+      changed = true;
+    }
+  }
+  const precision = params.get('precision');
+  if (['float64', 'float32', 'double-single'].includes(precision)) {
+    state.render.precision = precision;
+    changed = true;
+  }
+  const backend = params.get('backend');
+  if (['auto', 'webgpu', 'webgl', 'cpu'].includes(backend)) {
+    state.render.backend = backend;
+    changed = true;
+  }
+  const palette = params.get('palette');
+  if (['blackbody', 'grayscale', 'classic', 'custom'].includes(palette)) {
+    state.render.palette = palette;
+    changed = true;
+  }
+  if (params.has('smooth')) {
+    const smooth = params.get('smooth');
+    state.render.smooth = smooth === '1' || smooth === 'true';
+    changed = true;
+  }
+  if (params.has('interior')) {
+    const interior = params.get('interior');
+    if (/^#[0-9a-f]{6}$/i.test(interior)) {
+      state.render.interiorColor = interior.toLowerCase();
+      changed = true;
+    }
+  }
+  if (params.has('cycle')) {
+    const cycle = Number(params.get('cycle'));
+    if (Number.isFinite(cycle)) {
+      state.render.cycle = Math.max(0, Math.min(1000000, Math.trunc(cycle)));
+      changed = true;
+    }
+  }
+  const stops = parseStopsFromUrl(params.get('stops'));
+  if (stops != null) {
+    state.render.stops = stops;
+    changed = true;
+  }
+  return changed;
+}
+
+async function acquireWakeLock() {
+  if (wakeLockSentinel) return;
+  try {
+    if (navigator.wakeLock && typeof navigator.wakeLock.request === 'function') {
+      wakeLockSentinel = await navigator.wakeLock.request('screen');
+      wakeLockSentinel.addEventListener('release', () => {
+        wakeLockSentinel = null;
+      });
+    }
+  } catch {
+    wakeLockSentinel = null;
+  }
+}
+
+function releaseWakeLock() {
+  if (!wakeLockSentinel) return;
+  try {
+    wakeLockSentinel.release();
+  } catch { /* ignore */ }
+  wakeLockSentinel = null;
+}
+
+function isLikelyMobile() {
+  if (navigator.userAgentData && navigator.userAgentData.mobile === true) {
+    return true;
+  }
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  const mobileUserAgent = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+  return coarse || mobileUserAgent;
+}
+
+function canShareFile(file) {
+  if (!file || typeof navigator.share !== 'function' ||
+      typeof navigator.canShare !== 'function') {
+    return false;
+  }
+  try {
+    return Boolean(navigator.canShare({ files: [file] }));
+  } catch {
+    return false;
+  }
+}
+
+function deliverExportBlob(blob, filename, detail, kind) {
+  let file = null;
+  try {
+    const type = blob.type || (kind === 'video' ? 'video/webm' : 'image/png');
+    file = new File([blob], filename, { type });
+  } catch {
+    file = null;
+  }
+  if (isLikelyMobile() && canShareFile(file)) {
+    pendingExport = { blob, filename, file, detail, kind };
+    const button = $('share-export');
+    button.textContent = kind === 'video' ? '分享 / 保存视频' : '分享 / 保存图片';
+    button.hidden = false;
+    setStatus(
+      `已生成 ${filename}（${formatBytes(blob.size)}，${detail}），请点击“分享 / 保存”`,
+      'success',
+    );
+    return;
+  }
+  pendingExport = null;
+  $('share-export').hidden = true;
+  downloadBlob(blob, filename);
+  setStatus(`已保存 ${filename}（${formatBytes(blob.size)}，${detail}）`, 'success');
+}
+
+async function sharePendingExport() {
+  if (!pendingExport) return;
+  const { blob, filename, file, detail } = pendingExport;
+  if (!canShareFile(file)) {
+    downloadBlob(blob, filename);
+    pendingExport = null;
+    $('share-export').hidden = true;
+    setStatus(`已保存 ${filename}（${formatBytes(blob.size)}，${detail}）`, 'success');
+    return;
+  }
+  try {
+    await navigator.share({ files: [file], title: filename, text: 'Mandelbrot Explorer 导出' });
+    pendingExport = null;
+    $('share-export').hidden = true;
+    setStatus(`已分享 ${filename}（${formatBytes(blob.size)}）`, 'success');
+  } catch (error) {
+    if (error && error.name === 'AbortError') return;
+    downloadBlob(blob, filename);
+    pendingExport = null;
+    $('share-export').hidden = true;
+    setStatus(
+      `无法调起系统分享，已开始下载 ${filename}（${formatBytes(blob.size)}）`,
+      'success',
+    );
+  }
+}
+
+async function shareOrCopyLink() {
+  updateViewUrlHash();
+  const url = location.href;
+  if (isLikelyMobile() && typeof navigator.share === 'function') {
+    try {
+      await navigator.share({ title: 'Mandelbrot Explorer', url });
+      setStatus('已分享当前视角链接', 'success');
+      return;
+    } catch (error) {
+      if (error && error.name === 'AbortError') return;
+    }
+  }
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function' &&
+        window.isSecureContext) {
+      await navigator.clipboard.writeText(url);
+      setStatus('已复制当前视角链接到剪贴板', 'success');
+      return;
+    }
+  } catch { /* fall back below */ }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = url;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const copied = document.execCommand('copy');
+    textarea.remove();
+    if (!copied) throw new Error('copy failed');
+    setStatus('已复制当前视角链接到剪贴板', 'success');
+  } catch (error) {
+    setStatus(`复制链接失败：${error.message || error}`, 'error');
+  }
+}
+
+function restoreFromLocationHash() {
+  if (location.hash === lastAppliedHash) return;
+  lastAppliedHash = location.hash;
+  if (!applyStateFromHash(location.hash)) return;
+  syncRenderInputs();
+  requestFullRender(0);
+}
+
+function registerServiceWorker() {
+  if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
+  if (new URLSearchParams(location.search).has('no-sw')) return;
+  navigator.serviceWorker
+    .register(new URL('../sw.js', import.meta.url))
+    .catch(() => { /* offline support is optional */ });
 }
 
 function animationZoom(frame, frameCount, animation) {
@@ -822,6 +1124,7 @@ async function renderInteractiveHp(generation, width, height, config, path, prev
 
 async function scheduleRender({ coarseOnly = false } = {}) {
   if (exporting) return;
+  scheduleUrlSync();
   const generation = ++renderGeneration;
   if (pool) pool.dropStale(generation);
   if (hpPool) hpPool.dropStale(generation);
@@ -889,6 +1192,22 @@ function syncViewInputs() {
   $('center-y').value = state.view.cyText ?? formatCenterDouble(state.view.cy);
   updatePrecisionWarning();
   updateCanvasTransform();
+  scheduleUrlSync();
+}
+
+function syncRenderInputs() {
+  $('maxiter').value = String(state.render.maxIterations);
+  $('cycle').value = String(state.render.cycle);
+  $('smooth').checked = state.render.smooth;
+  $('interior-color').value = state.render.interiorColor;
+  $('palette').value = state.render.palette;
+  $('precision').value = state.render.precision;
+  $('backend').value = state.render.backend;
+  renderStops();
+  syncPaletteVisibility();
+  syncBackendControls();
+  syncViewInputs();
+  updatePrecisionWarning();
 }
 
 function animationFrameCount() {
@@ -955,6 +1274,7 @@ function applyView(view, schedule = true) {
   state.view.cxText = view.cxText ?? formatCenterDouble(view.cx);
   state.view.cyText = view.cyText ?? formatCenterDouble(view.cy);
   syncViewInputs();
+  updateViewUrlHash({ push: true });
   if (schedule) requestFullRender(0);
 }
 
@@ -1002,19 +1322,25 @@ function startPlayback() {
 function setExporting(active) {
   exporting = active;
   $('export-image').disabled = active;
+  $('copy-image').disabled = active;
   $('export-video').disabled = active;
   $('cancel-export').hidden = !active;
   if (active) {
+    acquireWakeLock();
     stopPlayback();
     clearTimeout(fullRenderTimer);
     renderGeneration += 1;
     if (hpPool) hpPool.dropStale(renderGeneration);
     setLoading(false);
+    pendingExport = null;
+    $('share-export').hidden = true;
     if (pool) {
       try { pool.terminate(); } catch { /* ignore */ }
       pool = null;
       poolPromise = null;
     }
+  } else {
+    releaseWakeLock();
   }
 }
 
@@ -1201,6 +1527,19 @@ function createExportSession(width, height, renderConfig, abort) {
   };
 }
 
+function syncExportPresetFromInputs() {
+  const width = Math.trunc(Number($('export-width').value));
+  const height = Math.trunc(Number($('export-height').value));
+  let matched = 'custom';
+  for (const [name, preset] of Object.entries(EXPORT_PRESETS)) {
+    if (preset.width === width && preset.height === height) {
+      matched = name;
+      break;
+    }
+  }
+  $('export-preset').value = matched;
+}
+
 function readExportDimensions() {
   const width = Math.trunc(Number($('export-width').value));
   const height = Math.trunc(Number($('export-height').value));
@@ -1214,7 +1553,7 @@ function readExportDimensions() {
   return { width, height };
 }
 
-async function exportImage() {
+async function exportImage(action = 'download') {
   if (exporting) return;
   let dimensions;
   try {
@@ -1224,7 +1563,7 @@ async function exportImage() {
     return;
   }
   const { width, height } = dimensions;
-  const format = $('image-format').value;
+  const format = action === 'clipboard' ? 'png' : $('image-format').value;
   const quality = Number($('image-quality').value);
   const viewSnapshot = { ...state.view };
   const renderConfig = makeRenderConfig(width, height, viewSnapshot);
@@ -1232,7 +1571,7 @@ async function exportImage() {
   exportAbort = abort;
   setExporting(true);
   setProgress(0);
-  setStatus('正在渲染图片…');
+  setStatus(action === 'clipboard' ? '正在渲染并复制图片…' : '正在渲染图片…');
   const session = createExportSession(width, height, renderConfig, abort);
   try {
     const pixels = await session.renderFrame(
@@ -1252,16 +1591,32 @@ async function exportImage() {
       );
     });
     if (abort.cancelled) throw new Error('cancelled');
-    const extension = format === 'jpeg' ? 'jpg' : format;
-    const filename = `mandelbrot-${width}x${height}.${extension}`;
-    downloadBlob(blob, filename);
-    setProgress(1);
-    setStatus(`已保存 ${filename}（${formatBytes(blob.size)}，${session.activePath().label}）`, 'success');
+    if (action === 'clipboard') {
+      if (typeof ClipboardItem === 'undefined' || !navigator.clipboard ||
+          typeof navigator.clipboard.write !== 'function') {
+        throw new Error('当前浏览器不支持复制图片到剪贴板');
+      }
+      await navigator.clipboard.write([new ClipboardItem({ [mime]: blob })]);
+      if (abort.cancelled) throw new Error('cancelled');
+      setProgress(1);
+      setStatus(
+        `已复制图片到剪贴板（${width}×${height}，${formatBytes(blob.size)}，${session.activePath().label}）`,
+        'success',
+      );
+    } else {
+      const extension = format === 'jpeg' ? 'jpg' : format;
+      const filename = `mandelbrot-${width}x${height}.${extension}`;
+      deliverExportBlob(blob, filename, session.activePath().label, 'image');
+      setProgress(1);
+    }
   } catch (error) {
     if (abort.cancelled) {
-      setStatus('图片导出已取消');
+      setStatus(action === 'clipboard' ? '图片复制已取消' : '图片导出已取消');
     } else {
-      setStatus(`图片导出失败：${error.message || error}`, 'error');
+      setStatus(
+        `${action === 'clipboard' ? '图片复制失败' : '图片导出失败'}：${error.message || error}`,
+        'error',
+      );
     }
   } finally {
     session.terminate();
@@ -1336,12 +1691,8 @@ async function exportVideo() {
     const blob = await writer.finish();
     if (abort.cancelled) throw new Error('cancelled');
     const filename = `mandelbrot-${width}x${height}-${totalFrames}f.webm`;
-    downloadBlob(blob, filename);
+    deliverExportBlob(blob, filename, `${session.activePath().label}，${modeText}`, 'video');
     setProgress(1);
-    setStatus(
-      `已保存 ${filename}（${formatBytes(blob.size)}，${session.activePath().label}，${modeText}）`,
-      'success',
-    );
   } catch (error) {
     if (abort.cancelled) {
       setStatus('视频导出已取消');
@@ -1458,6 +1809,7 @@ function bindEvents() {
     state.view.cxText = DEFAULT_CENTER_TEXT.x;
     state.view.cyText = DEFAULT_CENTER_TEXT.y;
     syncViewInputs();
+    updateViewUrlHash({ push: true });
     requestFullRender(0);
   });
   $('apply-preset').addEventListener('click', () => {
@@ -1514,12 +1866,30 @@ function bindEvents() {
     scheduleCoarseRender();
     requestFullRender(180);
   });
+  $('export-preset').addEventListener('change', (event) => {
+    const preset = EXPORT_PRESETS[event.target.value];
+    if (!preset) return;
+    $('export-width').value = String(preset.width);
+    $('export-height').value = String(preset.height);
+  });
+  for (const id of ['export-width', 'export-height']) {
+    $(id).addEventListener('input', syncExportPresetFromInputs);
+    $(id).addEventListener('change', syncExportPresetFromInputs);
+  }
   $('image-quality').addEventListener('input', () => {
     // Quality only affects the final encode; no rerender needed.
   });
-  $('export-image').addEventListener('click', exportImage);
+  $('export-image').addEventListener('click', () => exportImage('download'));
+  $('copy-image').addEventListener('click', () => exportImage('clipboard'));
   $('export-video').addEventListener('click', exportVideo);
   $('cancel-export').addEventListener('click', cancelExport);
+  $('share-export').addEventListener('click', sharePendingExport);
+  $('share-link').addEventListener('click', shareOrCopyLink);
+  window.addEventListener('popstate', restoreFromLocationHash);
+  window.addEventListener('hashchange', restoreFromLocationHash);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && exporting) acquireWakeLock();
+  });
   $('toggle-sidebar').addEventListener('click', () => {
     $('sidebar').classList.add('collapsed');
   });
@@ -1606,6 +1976,7 @@ function bindEvents() {
     } catch { /* ignore */ }
     if (activePointers.size === 0) {
       gestureMoved = false;
+      urlSyncSuppressed = true;
     }
     activePointers.set(event.pointerId, {
       id: event.pointerId,
@@ -1658,8 +2029,10 @@ function bindEvents() {
       drag = null;
       pinch = null;
       viewport.classList.remove('dragging');
+      urlSyncSuppressed = false;
       if (gestureMoved) {
         gestureMoved = false;
+        updateViewUrlHash({ push: true });
         requestFullRender(80);
       }
     } else {
@@ -1685,6 +2058,12 @@ function bindEvents() {
     syncViewInputs();
     scheduleCoarseRender();
     requestFullRender(180);
+    urlSyncSuppressed = true;
+    clearTimeout(wheelHistoryTimer);
+    wheelHistoryTimer = setTimeout(() => {
+      urlSyncSuppressed = false;
+      updateViewUrlHash({ push: true });
+    }, 250);
   }, { passive: false });
   viewport.addEventListener('dblclick', resetView);
 
@@ -1723,6 +2102,10 @@ function resizeCanvas() {
 }
 
 function init() {
+  applyStateFromHash(location.hash);
+  lastAppliedHash = location.hash;
+  $('maxiter').value = String(state.render.maxIterations);
+  $('cycle').value = String(state.render.cycle);
   $('smooth').checked = state.render.smooth;
   $('interior-color').value = state.render.interiorColor;
   $('palette').value = state.render.palette;
@@ -1730,12 +2113,14 @@ function init() {
   $('backend').value = state.render.backend;
   $('easing').value = state.animation.easing;
   $('video-support').textContent = describeVideoSupport();
+  syncExportPresetFromInputs();
   renderStops();
   syncPaletteVisibility();
   syncBackendControls();
   syncViewInputs();
   updateTimeline();
   bindEvents();
+  registerServiceWorker();
   resizeCanvas();
   if (typeof ResizeObserver !== 'undefined') {
     new ResizeObserver(() => resizeCanvas()).observe(viewport);

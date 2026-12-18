@@ -600,9 +600,9 @@ void ProgressiveRenderer::ensure_orbit(const Request& request) {
             };
         }
         orbit_set_ = std::make_shared<mandelbrot::ReferenceOrbitSet>(
-            mandelbrot::compute_reference_orbit_set(
+            mandelbrot::compute_reference_orbit_set_in_view(
                 {center_x_text, center_y_text}, settings.max_iterations, bits,
-                secondary_offsets));
+                secondary_offsets, max_zoom, settings.width, settings.height));
         const auto& primary = orbit_set_->primary;
         if (!primary.escaped && settings.max_iterations >= 256 &&
             primary.size() > static_cast<std::size_t>(settings.max_iterations)) {

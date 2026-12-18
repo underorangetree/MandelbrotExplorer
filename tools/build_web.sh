@@ -37,8 +37,9 @@ fi
 
 rm -rf "$out_dir"
 mkdir -p "$out_dir/wasm"
-cp "$repo/web/index.html" "$repo/web/styles.css" "$out_dir/"
-cp -R "$repo/web/src" "$repo/web/vendor" "$out_dir/"
+cp "$repo/web/index.html" "$repo/web/styles.css" "$repo/web/manifest.webmanifest" \
+   "$repo/web/sw.js" "$out_dir/"
+cp -R "$repo/web/src" "$repo/web/vendor" "$repo/web/icons" "$out_dir/"
 cp "$build_dir/mandelbrot_core.js" "$build_dir/mandelbrot_core.wasm" "$out_dir/wasm/"
 
 if [ "${MANDELBROT_WEB_HP:-1}" != "0" ]; then

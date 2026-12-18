@@ -12,6 +12,12 @@ GPU 渲染，并在深层缩放时自动切换到 MPFR/HP 高精度 WASM 路径�
 
 - **浏览器内交互渲染**：拖动/单指平移、双指捏合缩放（以双指中点为中心并同时支持平移）、
   滚轮以光标为中心缩放、双击/`R` 重置、预设视角；侧边栏折叠后左上角浮动按钮可重新打开；
+- **视角链接与历史**：当前完整十进制中心、zoom、精度/后端、调色板/平滑/内部色/循环周期会同步到
+  URL hash；打开链接可恢复视角，“分享 / 复制链接”支持移动端系统分享与剪贴板复制，预设切换
+  使用 `pushState`，支持浏览器后退/前进；
+- **PWA / 离线**：`manifest.webmanifest` + Service Worker（`sw.js`）预缓存页面壳、脚本与
+  WASM 模块；支持“添加到主屏幕”，在线使用 network-first 获取最新构建，离线回退缓存；
+  `?no-sw=1` 可临时跳过 Service Worker 注册；
 - **渲染设置**：float64/float32（WASM CPU）、double-single（WebGPU/WebGL2 GPU 模拟）、
   渲染后端选择（自动/WebGPU/WebGL2/WASM CPU）、最大迭代次数、内置/自定义调色板
   （2–16 个色标、位置、循环周期）、平滑着色、内部色；
@@ -24,6 +30,8 @@ GPU 渲染，并在深层缩放时自动切换到 MPFR/HP 高精度 WASM 路径�
     缓存参考轨道/BLA/SA，瓦片结果与整帧渲染逐字节一致；
   - 若中心点位于附近子分形之外导致主参考轨道提前逃逸，会在视野网格内搜索不逃逸的高精度
     参考点作为辅助参考轨道（从 iter 0 重试），避免子分形内部像素被回退到 double 中心色；
+    该逻辑同样已同步到 native HP 的 `compute_reference_orbit_set_in_view()`，供 CLI/预览/
+    视频导出使用；
   - 级数近似（SA）构建时会校验截断尾部递减性与样本点逃逸迭代一致性，在排斥轨道/近
     Misiurewicz 视角下拒绝不安全的 SA，回退 BLA 或标量扰动；
   - 模块缺失或失败时自动回退到直接渲染并显示精度警告；
@@ -41,11 +49,15 @@ GPU 渲染，并在深层缩放时自动切换到 MPFR/HP 高精度 WASM 路径�
     误差项代数化简掉；
 - **动画**：`smoothstep`/`linear` 缓动、起止缩放、时长、FPS、播放/停止/时间轴；
 - **保存图片到本地**：PNG（无损）、JPEG/WebP（可调质量），导出分辨率可设置（默认
-  1920×1080，上限 4096 边长 / 16 MP）；GPU 导出按 1024×1024 瓦片渲染；
+  1920×1080，提供 720p/1080p/1440p/4K 预设，上限 4096 边长 / 16 MP）；GPU 导出按 1024×1024
+  瓦片渲染；支持“复制图片”到剪贴板（PNG）；
 - **保存视频到本地**：
   - 优先使用 WebCodecs + `webm-muxer` 逐帧编码 WebM（VP9，回退 VP8），支持进度与取消；
   - 浏览器不支持 WebCodecs 时回退 `MediaRecorder`（实时录制 WebM；渲染慢时视频时长会拉长）；
   - 导出使用当前中心、动画起止缩放/缓动/时长/FPS、视频比特率和导出分辨率（视频宽高向下取偶）；
+- **移动端导出**：支持的移动浏览器生成文件后显示“分享 / 保存”按钮，通过 Web Share API
+  （文件分享）保存到相册或发送；不支持时仍按普通下载处理；导出期间尝试申请 Screen Wake Lock
+  避免锁屏；
 - **多 Worker 并行**：每个 Web Worker 持有一份单线程 WASM 实例；CPU 直接渲染由主线程按
   256×256 瓦片调度（先渲染稀疏粗瓦片再补全），MPFR/HP 路径使用同一套 Worker 池机制按
   64×64 瓦片并行；交互期间旧 generation 的结果会被丢弃；
@@ -70,6 +82,9 @@ GPU 渲染，并在深层缩放时自动切换到 MPFR/HP 高精度 WASM 路径�
   在更深缩放下会自动让位于 MPFR/HP。
 - 浏览器端仍**不包含原生 Vulkan/CUDA 后端或 OpenCV 视频编码**；需要极深缩放时自动走
   MPFR/HP（或桌面 CLI/GUI 的 HP 构建）。
+- **PWA 缓存更新**：Service Worker 对同源请求使用 network-first，在线时获取最新页面/脚本/
+  WASM 并更新缓存，离线时回退缓存；如更改静态资源清单需更新 `web/sw.js` 的缓存版本与
+  `PRECACHE` 列表。
 
 ## 本地构建
 
@@ -102,7 +117,7 @@ bash tools/build_web.sh
 2. 生成 `mandelbrot_core.js` + `mandelbrot_core.wasm`；
 3. 交叉编译 GMP/MPFR 到 `build/wasm-deps/prefix-wasm`（首次下载源码并编译；已存在则复用），
    再构建 `mandelbrot_hp.js/.wasm`（设置 `MANDELBROT_WEB_HP=0` 可跳过）；
-4. 把 `web/` 静态资源复制到 `web/dist/`（包含 `wasm/`）。
+4. 把 `web/` 静态资源（含 `manifest.webmanifest`、`sw.js`、`icons/`）复制到 `web/dist/`（包含 `wasm/`）。
 
 如果 `emcc`/`emcmake` 已在 PATH 中，脚本会自动使用；Windows 也可通过 `-Emsdk <emsdk目录>`
 指定路径。`tools/build_web.ps1` 只构建核心模块；没有 HP 模块时页面会自动回退到直接渲染。
@@ -132,8 +147,11 @@ wasm/
 web/
 ├── index.html
 ├── styles.css
+├── manifest.webmanifest # PWA 清单（standalone、主题色、192/512/maskable 图标）
+├── sw.js                # Service Worker（network-first + 离线缓存）
+├── icons/               # PWA 图标 PNG
 ├── src/
-│   ├── main.js          # UI、Canvas、瓦片调度、GPU/CPU/HP 路径选择、图片/视频导出
+│   ├── main.js          # UI、URL hash、Canvas、瓦片调度、GPU/CPU/HP 路径选择、导出/分享
 │   ├── worker.js        # Web Worker 内的 WASM 上下文与区域渲染
 │   ├── hp-worker.js     # MPFR/HP WASM Worker（由 HP Worker 池复用，渲染 64px 瓦片）
 │   ├── pool.js          # Worker 池、任务队列、过期 generation 丢弃
@@ -199,7 +217,8 @@ node web/tests/palette_test.mjs
 
 浏览器手动/自动化检查：
 
-1. 打开静态页，确认交互平移/缩放与瓦片渲染正常；
+1. 打开静态页，确认交互平移/缩放与瓦片渲染正常；修改视角/设置后 URL hash 同步，刷新可恢复；
+   复制/分享链接按钮可用；预设切换后浏览器后退/前进可恢复视角；
 2. 切换 `classic`/`smooth`/自定义色标与预设；
 3. 精度选 `double-single`，分别选择 WebGPU、WebGL2、自动与 WASM CPU，确认状态栏显示实际后端，
    并检查深层预设（如 `1e6`、`1e9`）与精度警告；
@@ -210,9 +229,12 @@ node web/tests/palette_test.mjs
 6. 深层子分形检查：如 zoom `2.95455315769e28`、中心 `-0.1010963638456203519695216404525553259513969035448492, 0.9562865108091391905156731636799029591112557464958198` 附近，
    中心在子分形外时子分形内部应为内部色而非中心色，中心移到子分形内时画面不应全黑；
 7. 设置较小导出分辨率保存 PNG/JPEG/WebP，确认下载文件尺寸正确且 GPU 与 CPU 结果一致/接近；
+   测试导出分辨率预设（720p/1080p/1440p/4K）与自定义尺寸，测试“复制图片”到剪贴板；
 8. 设置较短时长（如 0.5 秒、8 FPS）保存 WebM，确认可播放（可用 `ffprobe`/`ffmpeg` 验证），
-   并测试取消导出；
-9. 检查浏览器控制台无错误。
+   并测试取消导出；移动端支持文件分享时确认出现“分享 / 保存”按钮并能调起系统分享；
+9. PWA：首次在线打开后确认 Service Worker 激活并缓存资源，刷新/离线重新打开仍可渲染；
+   支持安装到主屏幕的浏览器确认 manifest 与图标可用；
+10. 检查浏览器控制台无错误。
 
 ## 部署
 

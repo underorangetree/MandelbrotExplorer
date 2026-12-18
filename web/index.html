@@ -3,8 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#0e1116">
   <meta name="color-scheme" content="dark">
+  <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="data:,">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
   <title>Mandelbrot Explorer · Web</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -88,6 +91,7 @@
           <div class="button-row">
             <button id="reset-view" type="button">重置视图 (R)</button>
             <button id="fit-view" type="button">居中</button>
+            <button id="share-link" type="button">分享 / 复制链接</button>
           </div>
           <label class="row"><span>预设</span>
             <select id="preset">
@@ -130,6 +134,15 @@
 
         <section>
           <h2>导出图片</h2>
+          <label class="row"><span>分辨率预设</span>
+            <select id="export-preset">
+              <option value="720p">1280×720</option>
+              <option value="1080p" selected>1920×1080</option>
+              <option value="1440p">2560×1440</option>
+              <option value="4k">3840×2160</option>
+              <option value="custom">自定义</option>
+            </select>
+          </label>
           <div class="row"><span>宽度</span><input id="export-width" type="number" min="16" max="4096" step="1" value="1920"></div>
           <div class="row"><span>高度</span><input id="export-height" type="number" min="16" max="4096" step="1" value="1080"></div>
           <label class="row"><span>格式</span>
@@ -142,7 +155,10 @@
           <label class="row"><span>质量</span>
             <input id="image-quality" type="range" min="0.5" max="1" step="0.01" value="0.92">
           </label>
-          <button id="export-image" type="button" class="primary">保存图片到本地</button>
+          <div class="button-row">
+            <button id="export-image" type="button" class="primary">保存图片到本地</button>
+            <button id="copy-image" type="button">复制图片</button>
+          </div>
         </section>
 
         <section>
@@ -161,6 +177,7 @@
           <div class="progress-wrap">
             <div id="progress-bar" class="progress-bar" style="width:0%"></div>
           </div>
+          <button id="share-export" type="button" class="primary" hidden>分享 / 保存刚导出的文件</button>
           <button id="cancel-export" type="button" hidden>取消导出</button>
         </section>
 

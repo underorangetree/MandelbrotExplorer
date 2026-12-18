@@ -232,9 +232,9 @@ static auto run(const RenderConfig& config, double progress_update_interval) -> 
                 };
             }
             auto orbit_set = std::make_shared<mandelbrot::ReferenceOrbitSet>(
-                mandelbrot::compute_reference_orbit_set(
-                    {config.center_x_text, config.center_y_text}, config.max_iterations, bits,
-                    secondary_offsets));
+                mandelbrot::compute_reference_orbit_set_in_view(
+                    {config.center_x_text, config.center_y_text}, config.max_iterations,
+                    bits, secondary_offsets, deepest_zoom, config.width, config.height));
             auto orbit = std::shared_ptr<mandelbrot::ReferenceOrbit>(
                 orbit_set, &orbit_set->primary);
             const std::size_t points = orbit->size();

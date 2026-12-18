@@ -191,9 +191,10 @@ mb_status mb_write_video(const mb_video_params* params, const char* path) {
     }
     const bool has_easing = params->struct_size >= easing_params_size;
     if (has_easing) {
-        if (params->easing == MB_EASING_LINEAR) {
+        const int easing = static_cast<int>(params->easing);
+        if (easing == MB_EASING_LINEAR) {
             animation.easing = mandelbrot::ZoomEasing::Linear;
-        } else if (params->easing == MB_EASING_SMOOTHSTEP) {
+        } else if (easing == MB_EASING_SMOOTHSTEP) {
             animation.easing = mandelbrot::ZoomEasing::Smoothstep;
         } else {
             last_error = "unknown easing";

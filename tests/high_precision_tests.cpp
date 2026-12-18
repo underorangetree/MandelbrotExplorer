@@ -630,6 +630,76 @@ void test_early_escape_secondary_reference() {
     CHECK(differences == 0);
 }
 
+void test_bounded_secondary_search() {
+    // Near c = 0.26 the primary orbit escapes early; the corner secondaries are
+    // not supplied here, so the view-grid search must find a bounded reference
+    // covering max_iterations and the scalar fallback must render exact counts.
+    constexpr int width = 32;
+    constexpr int height = 32;
+    constexpr int max_iterations = 64;
+    constexpr std::uint32_t bits = 128;
+    constexpr double zoom = 100.0;
+    const mandelbrot::HighPrecisionCenter center{"0.26", "0"};
+    const auto set = mandelbrot::compute_reference_orbit_set_in_view(
+        center, max_iterations, bits, {}, zoom, width, height);
+    CHECK(set.primary.escaped);
+    CHECK(!set.secondary.empty());
+    CHECK(set.secondary.front().real.size() > static_cast<std::size_t>(max_iterations));
+
+    auto orbit_set = std::make_shared<mandelbrot::ReferenceOrbitSet>(set);
+    Mandelbrot perturbed(width, height, max_iterations, 1);
+    perturbed.set_reference_orbits(orbit_set);
+    perturbed.set_perturbation_enabled(true);
+    CHECK(perturbed.set_perturbation_kernel("scalar"));
+    perturbed.setView(zoom, std::stod(center.x), std::stod(center.y));
+    const auto actual = render_iterations(perturbed, height);
+    const double delta = 4.0 / static_cast<double>(std::max(width, height)) / zoom;
+    int differences = 0;
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width; ++col) {
+            const double offset_real = (col - (width / 2)) * delta;
+            const double offset_imag = (row - (height / 2)) * delta;
+            const int expected = mandelbrot::compute_pixel_iterations(
+                center, offset_real, offset_imag, max_iterations, bits);
+            const int value = actual[static_cast<std::size_t>(row) * width + col];
+            differences += expected != value ? 1 : 0;
+        }
+    }
+    if (differences != 0) {
+        std::fprintf(stderr, "bounded secondary search differences: %d\n", differences);
+    }
+    CHECK(differences == 0);
+
+    bool threw = false;
+    try {
+        (void)mandelbrot::compute_reference_orbit_set_in_view(
+            center, max_iterations, bits, {}, 0.0, width, height);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    CHECK(threw);
+}
+
+void test_series_approximation_rejects_repelling() {
+    // Near this mini-Mandelbrot the bounded reference orbit is repelling and
+    // the low-order series tail grows faster than it shrinks; the builder must
+    // reject the unsafe approximation instead of skipping to max_iterations.
+    const std::string x =
+        "-0.1010963638456203519695216404479978670537525976266505257";
+    const std::string y =
+        "0.9562865108091391905156731636715731347436237474242878617";
+    constexpr double zoom = 2.95455315769e28;
+    constexpr int max_iterations = 2000;
+    constexpr std::uint32_t bits = 160;
+    const auto orbit = mandelbrot::compute_reference_orbit(
+        {x, y}, max_iterations, bits);
+    CHECK(!orbit.escaped);
+    CHECK(orbit.size() > static_cast<std::size_t>(max_iterations));
+    const auto approximation = mandelbrot::build_auto_series_approximation(
+        orbit, 3.0 / zoom, 4, mandelbrot::max_series_terms, 1e-8);
+    CHECK(approximation == nullptr);
+}
+
 void test_shift_center_precision() {
     const mandelbrot::HighPrecisionCenter base{"0", "0"};
     const auto simple = mandelbrot::shift_center(base, 1e-17, -2e-17, 256);
@@ -685,6 +755,8 @@ auto main() -> int {
     test_series_approximation_matches_scalar();
     test_auto_series_approximation();
     test_early_escape_secondary_reference();
+    test_bounded_secondary_search();
+    test_series_approximation_rejects_repelling();
     test_shift_center_precision();
     test_float64_ulp_diagnostic();
     std::puts("high precision tests passed");

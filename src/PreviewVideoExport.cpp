@@ -307,9 +307,9 @@ void VideoExporter::run(RenderSettings settings, double fps, double frame_count,
                 };
             }
             auto orbit_set = std::make_shared<mandelbrot::ReferenceOrbitSet>(
-                mandelbrot::compute_reference_orbit_set(
+                mandelbrot::compute_reference_orbit_set_in_view(
                     {center_x_text, center_y_text}, settings.max_iterations, bits,
-                    secondary_offsets));
+                    secondary_offsets, deepest_zoom, settings.width, settings.height));
             mandelbrot->set_reference_orbits(orbit_set);
             const auto& primary = orbit_set->primary;
             if (!primary.escaped && settings.max_iterations >= 256 &&

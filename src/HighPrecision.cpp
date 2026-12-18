@@ -175,12 +175,51 @@ auto compute_reference_orbit(const HighPrecisionCenter& center,
     return orbit;
 }
 
-auto compute_reference_orbit_set(
+namespace {
+
+// Checks whether a pixel perturbation stays below the escape radius until an
+// early-escaping primary reference orbit ends. Candidates that pass this cheap
+// screen are then evaluated with a full MPFR orbit.
+auto survives_primary_reference(const ReferenceOrbit& primary, int max_iterations,
+                                double dc_real, double dc_imag) -> bool {
+    const int points = static_cast<int>(primary.size());
+    const int limit = std::min(points, max_iterations);
+    double dzr = 0.0;
+    double dzi = 0.0;
+    for (int iter = 0; iter < limit; ++iter) {
+        const double zr = primary.real[static_cast<std::size_t>(iter)] + dzr;
+        const double zi = primary.imag[static_cast<std::size_t>(iter)] + dzi;
+        const double magnitude = (zr * zr) + (zi * zi);
+        if (!std::isfinite(magnitude) || magnitude >= 4.0) {
+            return false;
+        }
+        if (iter + 1 >= points) {
+            return true;
+        }
+        const double two_zr = 2.0 * primary.real[static_cast<std::size_t>(iter)];
+        const double two_zi = 2.0 * primary.imag[static_cast<std::size_t>(iter)];
+        const double next_r =
+            (two_zr * dzr) - (two_zi * dzi) + (dzr * dzr) - (dzi * dzi) + dc_real;
+        const double next_i =
+            (two_zr * dzi) + (two_zi * dzr) + (2.0 * dzr * dzi) + dc_imag;
+        if (!std::isfinite(next_r) || !std::isfinite(next_i)) {
+            return false;
+        }
+        dzr = next_r;
+        dzi = next_i;
+    }
+    return true;
+}
+
+auto compute_reference_orbit_set_impl(
     const HighPrecisionCenter& center,
     int max_iterations,
     std::uint32_t bits,
-    const std::vector<std::pair<double, double>>& secondary_offsets)
-    -> ReferenceOrbitSet {
+    const std::vector<std::pair<double, double>>& secondary_offsets,
+    double zoom,
+    int width,
+    int height,
+    bool search_bounded) -> ReferenceOrbitSet {
     validate_center(center, max_iterations, bits);
     for (const auto& offset : secondary_offsets) {
         if (!std::isfinite(offset.first) || !std::isfinite(offset.second)) {
@@ -206,8 +245,8 @@ auto compute_reference_orbit_set(
     compute_orbit(parsed_real, parsed_imag, max_iterations, digits, primary.real,
                   primary.imag, primary.escaped);
 
-    set.secondary.reserve(secondary_offsets.size());
-    for (const auto& [offset_real, offset_imag] : secondary_offsets) {
+    const auto make_secondary = [&](double offset_real, double offset_imag,
+                                    bool& escaped) -> SecondaryReferenceOrbit {
         mpfr_float cr(0, digits);
         mpfr_float ci(0, digits);
         mpfr_float dr(0, digits);
@@ -219,12 +258,124 @@ auto compute_reference_orbit_set(
         SecondaryReferenceOrbit secondary;
         secondary.offset_real = offset_real;
         secondary.offset_imag = offset_imag;
-        bool escaped = false;
         compute_orbit(cr, ci, max_iterations, digits, secondary.real, secondary.imag,
                       escaped);
-        set.secondary.push_back(std::move(secondary));
+        return secondary;
+    };
+
+    set.secondary.reserve(secondary_offsets.size());
+    for (const auto& [offset_real, offset_imag] : secondary_offsets) {
+        bool escaped = false;
+        set.secondary.push_back(make_secondary(offset_real, offset_imag, escaped));
+    }
+
+    bool has_covering_secondary = false;
+    for (const auto& secondary : set.secondary) {
+        if (!secondary.empty() &&
+            secondary.real.size() > static_cast<std::size_t>(max_iterations)) {
+            has_covering_secondary = true;
+            break;
+        }
+    }
+    if (search_bounded && primary.escaped && !has_covering_secondary &&
+        std::isfinite(zoom) && zoom > 0.0 && width > 0 && height > 0) {
+        const double delta =
+            4.0 / static_cast<double>(std::max(width, height)) / zoom;
+        const double half_w = 0.5 * static_cast<double>(width) * delta;
+        const double half_h = 0.5 * static_cast<double>(height) * delta;
+        constexpr int grid_steps = 15; // 31x31 coarse grid over the view
+        struct Candidate {
+            double fx;
+            double fy;
+        };
+        std::vector<Candidate> candidates;
+        candidates.reserve(static_cast<std::size_t>((2 * grid_steps + 1) *
+                                                    (2 * grid_steps + 1)));
+        for (int ix = -grid_steps; ix <= grid_steps; ++ix) {
+            for (int iy = -grid_steps; iy <= grid_steps; ++iy) {
+                if (ix == 0 && iy == 0) {
+                    continue;
+                }
+                candidates.push_back({
+                    static_cast<double>(ix) / static_cast<double>(grid_steps),
+                    static_cast<double>(iy) / static_cast<double>(grid_steps),
+                });
+            }
+        }
+        std::sort(candidates.begin(), candidates.end(),
+                  [](const Candidate& a, const Candidate& b) {
+                      const double da = (a.fx * a.fx) + (a.fy * a.fy);
+                      const double db = (b.fx * b.fx) + (b.fy * b.fy);
+                      if (da != db) {
+                          return da < db;
+                      }
+                      if (a.fx != b.fx) {
+                          return a.fx < b.fx;
+                      }
+                      return a.fy < b.fy;
+                  });
+        int attempts = 0;
+        for (const Candidate& candidate : candidates) {
+            if (attempts >= 8) {
+                break;
+            }
+            const double dc_real = candidate.fx * half_w;
+            const double dc_imag = candidate.fy * half_h;
+            bool duplicate = false;
+            for (const auto& offset : secondary_offsets) {
+                if (offset.first == dc_real && offset.second == dc_imag) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (duplicate) {
+                continue;
+            }
+            if (!survives_primary_reference(primary, max_iterations, dc_real, dc_imag)) {
+                continue;
+            }
+            ++attempts;
+            bool escaped = false;
+            auto secondary = make_secondary(dc_real, dc_imag, escaped);
+            if (!escaped &&
+                secondary.real.size() > static_cast<std::size_t>(max_iterations)) {
+                set.secondary.insert(set.secondary.begin(), std::move(secondary));
+                break;
+            }
+        }
     }
     return set;
+}
+
+} // namespace
+
+auto compute_reference_orbit_set(
+    const HighPrecisionCenter& center,
+    int max_iterations,
+    std::uint32_t bits,
+    const std::vector<std::pair<double, double>>& secondary_offsets)
+    -> ReferenceOrbitSet {
+    return compute_reference_orbit_set_impl(center, max_iterations, bits,
+                                            secondary_offsets, 0.0, 0, 0, false);
+}
+
+auto compute_reference_orbit_set_in_view(
+    const HighPrecisionCenter& center,
+    int max_iterations,
+    std::uint32_t bits,
+    const std::vector<std::pair<double, double>>& secondary_offsets,
+    double zoom,
+    int width,
+    int height) -> ReferenceOrbitSet {
+    validate_center(center, max_iterations, bits);
+    if (!std::isfinite(zoom) || zoom <= 0.0) {
+        throw std::invalid_argument("high-precision view zoom must be finite and positive");
+    }
+    if (width <= 0 || height <= 0) {
+        throw std::invalid_argument("high-precision view dimensions must be positive");
+    }
+    return compute_reference_orbit_set_impl(center, max_iterations, bits,
+                                            secondary_offsets, zoom, width, height, true);
 }
 
 auto compute_pixel_iterations(const HighPrecisionCenter& center,

@@ -46,8 +46,11 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $OutDir "wasm") | Out-Null
 Copy-Item (Join-Path $repo "web\index.html") $OutDir
 Copy-Item (Join-Path $repo "web\styles.css") $OutDir
+Copy-Item (Join-Path $repo "web\manifest.webmanifest") $OutDir
+Copy-Item (Join-Path $repo "web\sw.js") $OutDir
 Copy-Item (Join-Path $repo "web\src") (Join-Path $OutDir "src") -Recurse
 Copy-Item (Join-Path $repo "web\vendor") (Join-Path $OutDir "vendor") -Recurse
+Copy-Item (Join-Path $repo "web\icons") (Join-Path $OutDir "icons") -Recurse
 Copy-Item $moduleJs (Join-Path $OutDir "wasm\mandelbrot_core.js")
 Copy-Item $moduleWasm (Join-Path $OutDir "wasm\mandelbrot_core.wasm")
 Write-Output "Built static web site: $OutDir"

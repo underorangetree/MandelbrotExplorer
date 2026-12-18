@@ -27,7 +27,11 @@ extern "C" {
 
 /* Animation easing curve for the exponential zoom between start_zoom and
  * end_zoom. */
+#ifdef __cplusplus
+typedef enum mb_easing : int {
+#else
 typedef enum mb_easing {
+#endif
     MB_EASING_SMOOTHSTEP = 0, /* cubic-Bezier smoothstep (default) */
     MB_EASING_LINEAR = 1,     /* constant per-frame zoom ratio */
 } mb_easing;

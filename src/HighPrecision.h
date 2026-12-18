@@ -50,6 +50,21 @@ auto compute_reference_orbit_set(
     const std::vector<std::pair<double, double>>& secondary_offsets)
     -> ReferenceOrbitSet;
 
+// Like compute_reference_orbit_set(), and when the primary reference orbit
+// escapes early, searches a coarse grid over the view (`zoom`, `width`,
+// `height`, with the center at the view center) for a bounded secondary
+// reference orbit covering max_iterations and inserts it first. This lets the
+// scalar perturbation fallback render bounded pixels near a mini-Mandelbrot
+// even when the view center itself lies outside that copy.
+auto compute_reference_orbit_set_in_view(
+    const HighPrecisionCenter& center,
+    int max_iterations,
+    std::uint32_t bits,
+    const std::vector<std::pair<double, double>>& secondary_offsets,
+    double zoom,
+    int width,
+    int height) -> ReferenceOrbitSet;
+
 // Adds a double offset to a decimal center at `bits` precision and returns
 // enough decimal digits to preserve that precision; used by the preview for
 // deep pan/zoom where double coordinates cannot represent sub-ULP movement.
